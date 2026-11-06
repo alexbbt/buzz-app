@@ -2961,6 +2961,14 @@ export class AgentsService extends Service implements Agents {
       this.listeners.delete(listener);
     };
   };
+  /** Whether agents this copy runs are working, for the update notice to wait
+   * on: a restart stops their turns. Read-only, and not part of `Agents`. */
+  readonly work = Object.freeze({
+    isWorking: () => runnersOf(this).isWorking(),
+    workingCount: () => runnersOf(this).workingCount(),
+    subscribeWorking: (listener: () => void) =>
+      runnersOf(this).subscribeWorking(listener),
+  });
   resumeInterrupted = () => {
     runnersOf(this).resumeInterrupted(this.interruptedKeys());
     this.update();
