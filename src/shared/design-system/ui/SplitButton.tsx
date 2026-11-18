@@ -12,6 +12,7 @@ export type SplitButtonProps = Pick<
   | "aria-disabled"
   | "aria-busy"
   | "focusableWhenDisabled"
+  | "title"
 > & {
   /** The main action's label, which names the menu's current choice. */
   children: ReactNode;
