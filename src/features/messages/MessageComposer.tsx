@@ -24,6 +24,7 @@ import { restoreChatLinks } from "./composer-chat-cards";
 import {
   fetchPastedImages,
   pastedFiles,
+  pastedHtml,
   pastedInlineImages,
 } from "./composer-clipboard";
 import { pastedMentionResolver } from "./pasted-mentions";
@@ -5292,7 +5293,7 @@ function Composer({
                 }
                 mutedPlace={outsidePlace}
                 onSemanticPaste={(data) => {
-                  const reference = pastedForward(data);
+                  const reference = pastedForward(pastedHtml(data));
                   if (reference) {
                     if (editing.target || submission) {
                       setError(
