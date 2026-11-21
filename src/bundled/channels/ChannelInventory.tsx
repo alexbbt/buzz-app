@@ -176,7 +176,6 @@ import {
 } from "../../features/channel-navigation/ChannelNavigationState";
 import { splitPartition } from "../../features/relay/partition";
 import styles from "./Channels.module.css";
-import { dmIdentity } from "../../features/identity-names/participant-order";
 import {
   unreadsFirst,
   useSidebarUnreadsFirst,
@@ -2785,15 +2784,11 @@ export function ChannelInventory({
                                       section.key);
                                 const rowActionsOpen =
                                   rowMenuMatches && !!rowMenu.triggerId;
-                                const identity =
-                                  channel.channelType === "dm"
-                                    ? dmIdentity(channel.participants ?? [])
-                                    : undefined;
                                 return (
                                   <ChannelSidebarItem
-                                    profile={
-                                      identity && "face" in identity
-                                        ? dmProfiles.get(identity.face)
+                                    profiles={
+                                      channel.channelType === "dm"
+                                        ? dmProfiles
                                         : undefined
                                     }
                                     key={channel.id}

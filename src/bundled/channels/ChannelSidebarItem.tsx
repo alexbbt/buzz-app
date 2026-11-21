@@ -31,7 +31,7 @@ import { ChannelSidebarRow } from "./ChannelSidebarRow";
 import {
   ConversationRowIdentity,
   ConversationTileIdentity,
-  conversationOthers,
+  useConversationIdentity,
 } from "./ConversationIdentity";
 import { SidebarCardDisplayContext } from "./SidebarCardDisplay";
 import { DmTypingBadge } from "./DmTypingBadge";
@@ -53,7 +53,6 @@ import {
   sidebarRow,
   type RegisteredSidebarRows,
 } from "../../features/channel-navigation/sidebar-rows-service";
-import { dmIdentity } from "../../features/identity-names/participant-order";
 import {
   sidebarHome,
   sidebarRowKind,
@@ -65,7 +64,8 @@ type ItemProps = {
   rowContributions?: readonly RegisteredSidebarRows[] | undefined;
   onHiddenChange?: ((id: string, hidden: boolean) => () => void) | undefined;
   channel: ChannelSummary;
-  profile?: Profile | undefined;
+  /** A DM's people's profiles, from its page; other rows load their own. */
+  profiles?: ReadonlyMap<string, Profile> | undefined;
   session: RelaySession;
   working: boolean;
   selected: string | undefined;
@@ -172,7 +172,7 @@ function ChannelSidebarItemCore({
   chatIcon: ChatIconComponent,
   onHiddenChange,
   channel,
-  profile,
+  profiles: dmProfiles,
   session,
   selected,
   held,
@@ -204,11 +204,12 @@ function ChannelSidebarItemCore({
   ordinary: boolean;
   muted: boolean;
 }) {
-  const dm =
-    channel.channelType === "dm"
-      ? dmIdentity(channel.participants ?? [])
-      : undefined;
-  const peer = dm && "face" in dm ? dm.face : undefined;
+  const { members, profiles } = useConversationIdentity(
+    session,
+    channel,
+    dmProfiles,
+  );
+  const peer = members.length === 1 ? members[0] : undefined;
   const presence = usePresenceStatus(peer ? session.presence : undefined, peer);
   const menuLabel = `Actions for ${channel.name}`;
   const channelActions = sidebarHome(channel) === "channels";
@@ -254,13 +255,13 @@ function ChannelSidebarItemCore({
     ],
   );
   const tiled = useContext(SidebarCardDisplayContext) === "icons";
-  const identityShowsMembers =
-    conversationOthers(channel, session.viewer).length > 0;
+  const identityShowsMembers = members.length > 0;
   const identity = (
     <ConversationRowIdentity
-      channel={channel}
+      members={members}
+      profiles={profiles}
+      fallback={channel.name}
       session={session}
-      profile={profile}
       presence={presence === "unknown" ? undefined : presence}
     />
   );
@@ -271,8 +272,9 @@ function ChannelSidebarItemCore({
       tile={
         tiled && (
           <ConversationTileIdentity
-            channel={channel}
-            profile={profile}
+            members={members}
+            profiles={profiles}
+            fallback={channel.name}
             presence={presence === "unknown" ? undefined : presence}
             session={session}
           />
