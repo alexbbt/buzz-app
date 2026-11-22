@@ -6,6 +6,7 @@ import type {
 } from "./contracts.ts";
 import { hasEventProof, type EventData } from "./events.ts";
 import { objectBody } from "./body.ts";
+import { placedChannel } from "./placement.ts";
 
 /** Content rows retained by channel history/live windows, not the unread kind set. */
 export const CHANNEL_ROW_KINDS = [9, 40002, 40008, 40099, 48100, 48103];
@@ -17,6 +18,8 @@ const rowHomes = new WeakMap<EventData, string>();
  * An admitted event is immutable, so its home is read from its tags once. */
 export function channelRowChannel(event: EventData): string | undefined {
   if (!channelRowKind(event.kind)) return undefined;
+  const moved = placedChannel(event);
+  if (moved) return moved;
   const known = rowHomes.get(event);
   if (known !== undefined) return known || undefined;
   let home: string[] | undefined;
