@@ -202,6 +202,10 @@ const REGION_UNAVAILABLE =
 const PREPARE_START_TIMEOUT_MS = 3_000;
 
 type SoloDraftProps = {
+  /** Shown inside New message, which supplies the page's title. */
+  embedded?: boolean;
+  /** The chat's name from the host's title field; empty follows settings. */
+  name?: string | undefined;
   draft?: SoloDraftStart["draft"];
   /** The Solo region whose source opened this draft; its chat gets that label. */
   region?: string | undefined;
@@ -273,6 +277,8 @@ function SoloDraftEditor({
   canStart,
   onAdmitted,
   holdAfterStart,
+  embedded = false,
+  name: givenName,
   draftKey,
 }: SoloDraftProps & { draftKey: string }) {
   const notify = useToastNotification();
@@ -449,13 +455,13 @@ function SoloDraftEditor({
         ),
       ),
     ];
+    const chosenName = givenName?.trim() ? givenName : draftSettings.name;
     const named =
-      typeof draftSettings.name === "string" &&
-      !!canonicalDetailsName(draftSettings.name);
+      typeof chosenName === "string" && !!canonicalDetailsName(chosenName);
     const name =
-      typeof draftSettings.name === "string"
-        ? canonicalDetailsName(draftSettings.name) || startingChatTitle(draft)
-        : draftSettings.name;
+      typeof chosenName === "string"
+        ? canonicalDetailsName(chosenName) || startingChatTitle(draft)
+        : chosenName;
     const ttlSeconds = draftLifetime(scope, draftSettings);
     const project = selectedProject;
     const canvas = draftCanvas;
@@ -1045,25 +1051,28 @@ function SoloDraftEditor({
   const settingsLabel = header.location
     ? "Chat settings and draft location"
     : "Chat settings";
+  const settingsButton = (
+    <IconButton
+      ref={settingsTrigger}
+      size="toolbar"
+      aria-label={settingsLabel}
+      title={settingsLabel}
+      icon={<GearIcon size="1rem" aria-hidden="true" />}
+      disabled={busy}
+      onClick={() => {
+        setSettingsLifetime(draftLifetime(scope, draftSettings));
+        setSettingsOpen(true);
+      }}
+    />
+  );
   return (
     <SoloDraftView
+      embedded={embedded}
+      actions={settingsButton}
       header={
         <SoloDraftHeader
           header={header}
-          actions={
-            <IconButton
-              ref={settingsTrigger}
-              size="toolbar"
-              aria-label={settingsLabel}
-              title={settingsLabel}
-              icon={<GearIcon size="1rem" aria-hidden="true" />}
-              disabled={busy}
-              onClick={() => {
-                setSettingsLifetime(draftLifetime(scope, draftSettings));
-                setSettingsOpen(true);
-              }}
-            />
-          }
+          actions={settingsButton}
         />
       }
     >
