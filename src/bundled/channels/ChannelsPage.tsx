@@ -1,5 +1,6 @@
 import { viewerMember } from "../../features/relay/membership";
 import { useChannelHistoryFocus } from "./useChannelHistoryFocus";
+import { useAccountLifetimes } from "../../features/solo/default-lifetime";
 import type { Conversation } from "../../features/conversation/service";
 import { StartLinkedChat, canStartLinkedChat } from "./StartLinkedChat";
 import { NameConversation, canNameConversation } from "./NameConversation";
@@ -467,6 +468,7 @@ function ChannelWorkspace({
   seen?: Seen | undefined;
   claimsMessageLinks?: (() => boolean) | undefined;
 }) {
+  useAccountLifetimes(queries, scope);
   const messageDraft =
     navigation?.target.kind === "page"
       ? newMessage(navigation.target.route?.params)
