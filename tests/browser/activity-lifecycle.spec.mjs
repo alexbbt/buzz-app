@@ -151,6 +151,7 @@ for (const inThread of [false, true]) {
     );
     publish(20002, "");
 
+
     await trigger.focus();
     const original = await trigger.elementHandle();
     app.append(
