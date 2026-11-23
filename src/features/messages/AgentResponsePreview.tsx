@@ -1,27 +1,28 @@
-import type { MouseEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Avatar } from "../../shared/design-system/ui/Avatar";
+import { IconButton } from "../../shared/design-system/ui/IconButton";
 import { RobotIcon } from "../../shared/design-system/icons";
 import { useMessageDensity } from "../../shared/theme/message-density";
+import { ProfilePeek } from "../profiles/ProfilePeek";
 import { profileTarget } from "../profiles/target";
+import type { RelaySession } from "../relay/session";
+import { AuthorLink } from "./AuthorLink";
 import styles from "./Messages.module.css";
 
 /** Incoming message geometry for work that has not published a response yet. */
 export function AgentResponsePreview({
   name,
-  pubkey,
   picture,
   participants = [],
   layout = "timeline",
   children,
   stackPrevious = false,
   bylineHint,
-  canOpenProfile,
-  openProfile,
+  profile,
 }: {
   bylineHint?: ReactNode;
   stackPrevious?: boolean;
   name: string;
-  pubkey: string;
   picture?: string | undefined;
   participants?: readonly {
     id: string;
@@ -30,8 +31,17 @@ export function AgentResponsePreview({
   }[];
   layout?: "timeline" | "thread" | "continuation" | undefined;
   children: ReactNode;
-  canOpenProfile?: ((target: string) => boolean) | undefined;
-  openProfile?: ((target: string) => boolean) | undefined;
+  /** The named agent: its avatar and name open its profile, as a message
+   * author's do. */
+  profile?:
+    | Readonly<{
+        pubkey: string;
+        session: RelaySession | undefined;
+        channelId: string;
+        canOpen(target: string): boolean;
+        open(target: string): boolean;
+      }>
+    | undefined;
 }) {
   // A flat list's group avatar is on its first row; a continuation keeps only
   // the label, which names the row while its byline is omitted.
@@ -39,23 +49,20 @@ export function AgentResponsePreview({
   const hiddenAvatar = stackPrevious && flat;
   const avatars: typeof participants = participants.length
     ? participants.slice(0, 3)
-    : [{ id: pubkey, name, picture }];
-  const profileClick = (id: string) => {
-    const target = profileTarget(id, { agent: true });
-    if (!target || !openProfile || !canOpenProfile?.(target)) return undefined;
-    return (event: MouseEvent<HTMLElement>) => {
-      // WebKit does not focus a button on pointer click. The panel uses that
-      // focus to return to the opener when it closes.
-      event.currentTarget.focus({ preventScroll: true });
-      openProfile(target);
-    };
-  };
-  const nameClick = profileClick(pubkey);
-  const Author = nameClick ? "button" : "span";
-  const portraits = avatars.map((agent) => ({
-    ...agent,
-    onClick: hiddenAvatar ? undefined : profileClick(agent.id),
-  }));
+    : [{ id: "primary", name, picture }];
+  const target = profile && profileTarget(profile.pubkey, { agent: true });
+  const opener =
+    profile && target && profile.canOpen(target)
+      ? { ...profile, target }
+      : undefined;
+  // A lone avatar is the named agent's; a group stays one labelled image.
+  const peek = avatars.length === 1 ? opener : undefined;
+  const byline = (
+    <>
+      <RobotIcon aria-hidden="true" className={styles.authorAgentIcon} />
+      {name}
+    </>
+  );
   return (
     <div
       className={styles.message}
@@ -70,7 +77,7 @@ export function AgentResponsePreview({
             <span
               className={styles.agentAvatarGroup}
               data-count={Math.max(1, Math.min(participants.length, 3))}
-              {...(portraits.some((agent) => agent.onClick)
+              {...(peek
                 ? {}
                 : {
                     role: "img",
@@ -79,28 +86,46 @@ export function AgentResponsePreview({
                       : name,
                   })}
             >
-              {portraits.map(({ onClick, ...agent }) => {
-                const Portrait = onClick ? "button" : "span";
+              {avatars.map((agent) => {
+                const avatar = (
+                  <Avatar
+                    src={agent.picture}
+                    alt=""
+                    fallback={agent.name}
+                    shape="squircle"
+                    size="fill"
+                  />
+                );
                 return (
-                  <Portrait
+                  <span
                     key={agent.id}
-                    type={onClick ? "button" : undefined}
-                    className={`${styles.agentAvatarGroupItem}${onClick ? ` ${styles.agentProfileButton}` : ""}`}
-                    data-buzz-ui={onClick ? "" : undefined}
-                    title={agent.name}
-                    aria-label={
-                      onClick ? `View ${agent.name} profile` : undefined
-                    }
-                    onClick={onClick}
+                    className={styles.agentAvatarGroupItem}
+                    title={peek ? undefined : agent.name}
                   >
-                    <Avatar
-                      src={agent.picture}
-                      alt=""
-                      fallback={agent.name}
-                      shape="squircle"
-                      size="fill"
-                    />
-                  </Portrait>
+                    {peek ? (
+                      <ProfilePeek
+                        viewer={peek.session?.viewer}
+                        name={name}
+                        picture={picture}
+                        pubkey={peek.pubkey}
+                        agent
+                        session={peek.session}
+                        channelId={peek.channelId}
+                        target={peek.target}
+                        onOpen={peek.open}
+                        trigger={
+                          <IconButton
+                            size={layout === "timeline" ? "md" : "sm"}
+                            shape="round"
+                            aria-label={`View ${name} profile`}
+                            icon={avatar}
+                          />
+                        }
+                      />
+                    ) : (
+                      avatar
+                    )}
+                  </span>
                 );
               })}
             </span>
@@ -109,22 +134,13 @@ export function AgentResponsePreview({
             <div className={styles.messageHeader}>
               <div className={styles.byline}>
                 <strong className={styles.author}>
-                  <Author
-                    type={nameClick ? "button" : undefined}
-                    className={
-                      nameClick
-                        ? `${styles.agentProfileButton} ${styles.authorLink}`
-                        : undefined
-                    }
-                    data-buzz-ui={nameClick ? "" : undefined}
-                    onClick={nameClick}
-                  >
-                    <RobotIcon
-                      aria-hidden="true"
-                      className={styles.authorAgentIcon}
-                    />
-                    {name}
-                  </Author>
+                  {opener ? (
+                    <AuthorLink onOpen={() => opener.open(opener.target)}>
+                      {byline}
+                    </AuthorLink>
+                  ) : (
+                    byline
+                  )}
                 </strong>
                 {bylineHint}
               </div>
