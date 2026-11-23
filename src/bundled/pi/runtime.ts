@@ -1,4 +1,5 @@
 import { ownerInstructions } from "../../features/agent-harness/plugin-instructions";
+import { answersAtTopLevel } from "../../features/agents/solo-chat";
 import {
   ProjectSource,
   NO_PROJECT,
@@ -972,7 +973,7 @@ export class PiRuntime {
         return turnPrompt({
           ...built,
           agent: agent.key,
-          channelLevel: topLevel && !solo,
+          channelLevel: topLevel && !solo && !!wake,
           ...(wake ? { wake: { ...wake, text: wakePrompt ?? wake.text } } : {}),
         });
       };

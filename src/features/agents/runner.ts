@@ -5,6 +5,7 @@
 // desktop app and a standalone host run agents with the same code.
 
 import { interestPaused } from "./attention";
+import { answersAtTopLevel } from "./solo-chat";
 import {
   hasInvocationIntent,
   type AgentSessionAssociation,
