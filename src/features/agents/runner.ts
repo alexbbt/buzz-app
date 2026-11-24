@@ -3637,7 +3637,7 @@ export class AgentRunners {
         ? placeOf(
             trigger,
             channelId,
-            channel?.channelType === "solo",
+            !!channel && !!this.host.ownerAndAgentsOnly?.(agent, channel),
             job.placed?.placement,
           )
         : undefined;
@@ -3645,14 +3645,13 @@ export class AgentRunners {
       place && "root" in place ? place.root : threadReference(event)?.rootId;
     const thread = place
       ? "root" in place
-      : threadRootId &&
-        channel?.channelType !== "solo" &&
-        channel?.channelType !== "dm";
+      : threadRootId && channel?.channelType !== "dm";
     const soloChat =
-      channel?.channelType === "solo" &&
+      !!channel &&
       !channel.cached &&
       !channel.pending &&
-      !channel.metadataPending;
+      !channel.metadataPending &&
+      !!this.host.ownerAndAgentsOnly?.(agent, channel);
     const conversationName = channel?.name?.trim();
     job.work = this.host.activity.begin(
       {
@@ -3671,9 +3670,7 @@ export class AgentRunners {
           : {}),
         threadRootId: threadRootId ?? event.id,
         sourceRootId:
-          channel?.channelType === "solo" ||
-          channel?.channelType === "dm" ||
-          (wake && !wake.root)
+          channel?.channelType === "dm" || (wake && !wake.root)
             ? null
             : (threadRootId ?? event.id),
         ...(thread ? { thread: true } : {}),
@@ -3700,8 +3697,7 @@ export class AgentRunners {
     );
     if (
       !soloChat &&
-      channel?.channelType === "solo" &&
-      channel.pending &&
+      channel?.pending &&
       !channel.cached &&
       !channel.metadataPending
     ) {
@@ -3711,9 +3707,10 @@ export class AgentRunners {
           () => {
             const confirmed = this.host.channel(agent, event);
             if (
-              confirmed?.channelType === "solo" &&
+              confirmed &&
               !confirmed.cached &&
-              !confirmed.metadataPending
+              !confirmed.metadataPending &&
+              this.host.ownerAndAgentsOnly?.(agent, confirmed)
             )
               job.work?.confirmSolo(confirmed.name ?? undefined);
           },
