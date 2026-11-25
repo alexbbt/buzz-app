@@ -54,11 +54,7 @@ import {
   sidebarRow,
   type RegisteredSidebarRows,
 } from "../../features/channel-navigation/sidebar-rows-service";
-import {
-  sidebarHome,
-  sidebarRowKind,
-  type SidebarRowKind,
-} from "./sidebar-sections";
+import { sidebarRowKind, type SidebarRowKind } from "./sidebar-sections";
 
 type ItemProps = {
   chatIcon?: ChatIcon["component"] | undefined;
@@ -213,15 +209,12 @@ function ChannelSidebarItemCore({
   const peer = members.length === 1 ? members[0] : undefined;
   const presence = usePresenceStatus(peer ? session.presence : undefined, peer);
   const menuLabel = `Actions for ${channel.name}`;
-  const channelActions = sidebarHome(channel) === "channels";
   const rowActionKind =
     menuEnabled &&
     actionsMenuHandle &&
     sectionKey &&
-    (channelActions || channel.channelType === "solo")
-      ? channelActions
-        ? ("channel" as const)
-        : ("solo" as const)
+    channel.channelType === "solo"
+      ? ("solo" as const)
       : undefined;
   // Each row keeps only a detached trigger bound to the sidebar's shared
   // MenuRoot, preserving native keyboard focus without per-row roots/popups.
@@ -237,8 +230,7 @@ function ChannelSidebarItemCore({
               variant="bare"
               size="compact"
               aria-label={menuLabel}
-              data-channel-row-action={channelActions ? "" : undefined}
-              data-solo-row-action={channelActions ? undefined : ""}
+              data-solo-row-action=""
               data-row-action-channel={channel.id}
               data-row-action-section={sectionKey}
               icon={<DotsThreeIcon size={15} strokeWidth={2.5} />}
@@ -249,7 +241,6 @@ function ChannelSidebarItemCore({
     [
       rowActionKind,
       actionsMenuHandle,
-      channelActions,
       channel.id,
       sectionKey,
       menuLabel,
