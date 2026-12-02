@@ -7351,11 +7351,11 @@ it("picks an in: channel from the joined channels and an in:@ person like from:@
     baxen = keypair();
   const { owner } = operatorSession(viewer, relay, [
     metadata(relay, "bugs", "buzz-bugs"),
-    roster(relay, "bugs", [viewer.pubkey]),
+    roster(relay, "bugs", [viewer.pubkey, baxen.pubkey]),
     metadata(relay, "builds", "builds"),
-    roster(relay, "builds", [viewer.pubkey]),
+    roster(relay, "builds", [viewer.pubkey, baxen.pubkey]),
     metadata(relay, "crew", "crew"),
-    roster(relay, "crew", [viewer.pubkey]),
+    roster(relay, "crew", [viewer.pubkey, baxen.pubkey]),
     profile(baxen, { display_name: "Baxen" }),
   ]);
   const session = {
@@ -7403,7 +7403,8 @@ it("picks an in: channel from the joined channels and an in:@ person like from:@
 
 it("keeps a picked channel's identity past an open live namesake", async () => {
   const relay = keypair(),
-    viewer = keypair();
+    viewer = keypair(),
+    teammate = keypair();
   const joined = "00000000-0000-4000-8000-000000000001";
   const { owner, reads } = operatorSession(
     viewer,
@@ -7413,7 +7414,7 @@ it("keeps a picked channel's identity past an open live namesake", async () => {
         ["t", "stream"],
         ["archived", "true"],
       ]),
-      roster(relay, joined, [viewer.pubkey]),
+      roster(relay, joined, [viewer.pubkey, teammate.pubkey]),
       metadata(relay, "open", "crew", 1700000000, openChannel),
     ],
     [message(viewer, joined, "deploy archived", 1700000001)],
@@ -7533,7 +7534,7 @@ it.each([
       alice = keypair();
     const { owner } = operatorSession(viewer, relay, [
       metadata(relay, "crew", "crew"),
-      roster(relay, "crew", [viewer.pubkey]),
+      roster(relay, "crew", [viewer.pubkey, alice.pubkey]),
     ]);
     const change = vi.fn();
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -7649,10 +7650,11 @@ it("moves focus on Tab when a filter has no suggestion to complete", async () =>
 
 it("turns date and channel picks into chips that Backspace edits", async () => {
   const relay = keypair(),
-    viewer = keypair();
+    viewer = keypair(),
+    teammate = keypair();
   const { owner } = operatorSession(viewer, relay, [
     metadata(relay, "crew", "crew"),
-    roster(relay, "crew", [viewer.pubkey]),
+    roster(relay, "crew", [viewer.pubkey, teammate.pubkey]),
   ]);
   const changes: string[] = [];
   function Search() {
@@ -7724,9 +7726,9 @@ it("lets a picked person or channel replace a typed filter of its kind", async (
   const crew = "00000000-0000-4000-8000-00000000000b";
   const { owner, reads } = operatorSession(viewer, relay, [
     metadata(relay, first, "builds"),
-    roster(relay, first, [viewer.pubkey]),
+    roster(relay, first, [viewer.pubkey, bob.pubkey]),
     metadata(relay, crew, "crew"),
-    roster(relay, crew, [viewer.pubkey]),
+    roster(relay, crew, [viewer.pubkey, bob.pubkey]),
   ]);
   const session = {
     ...owner.session,
@@ -8495,7 +8497,10 @@ it("leads a message hit's conversation name with its type in words", async () =>
           ? [viewer.pubkey, peer.pubkey]
           : id === "group"
             ? [viewer.pubkey, peer.pubkey, other.pubkey]
-            : [viewer.pubkey],
+            : id === "notes"
+              ? [viewer.pubkey]
+              : // A person besides you makes it a channel, not a chat.
+                [viewer.pubkey, peer.pubkey],
       ),
     ),
     profile(peer, { name: "Pinky" }),
@@ -9089,7 +9094,7 @@ it("lists people and your DMs with them as one People list, closest and most rec
       expect(rows()).toEqual([
         expect.stringMatching(/Sam Newer.*Last message 2 hours ago$/),
         expect.stringMatching(/Sam Older.*Last message 3 days ago$/),
-        expect.stringMatching(/Sam Other.*Start a direct message$/),
+        expect.stringMatching(/Sam Other.*New message$/),
         expect.stringMatching(/Busam Kay, Robin Jordan/),
       ]),
     );
@@ -9102,7 +9107,7 @@ it("lists people and your DMs with them as one People list, closest and most rec
       expect(rows()).toEqual([
         expect.stringMatching(/Robin Jordan.*Last message 10 minutes ago$/),
         expect.stringMatching(/Busam Kay, Robin Jordan/),
-        expect.stringMatching(/Jordan Other.*Start a direct message$/),
+        expect.stringMatching(/Jordan Other.*New message$/),
       ]),
     );
     expect(
@@ -12392,10 +12397,11 @@ it("asks for a search word when the text only excludes", async () => {
 it("keeps chosen filters when ask: is added, and asks with them, across reopening", async () => {
   const relay = keypair(),
     viewer = keypair(),
-    agent = keypair();
+    agent = keypair(),
+    teammate = keypair();
   const { owner } = operatorSession(viewer, relay, [
     metadata(relay, "bugs", "buzz-bugs"),
-    roster(relay, "bugs", [viewer.pubkey]),
+    roster(relay, "bugs", [viewer.pubkey, teammate.pubkey]),
   ]);
   const source = owner.session.agentChoices;
   const picked = { pubkey: agent.pubkey, name: "Aria", managed: true };
