@@ -6,7 +6,6 @@ import {
 } from "../../features/agents/mcp-servers";
 import { type ClaudeReads, claudeChanged, claudeSnapshot } from "./inherited";
 
-import { answersAtTopLevel } from "../../features/agents/solo-chat";
 import { ownerInstructions } from "../../features/agent-harness/plugin-instructions";
 import {
   ProjectSource,
