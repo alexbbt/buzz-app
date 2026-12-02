@@ -1677,7 +1677,7 @@ export class ClaudeRuntime {
           const text = turnPrompt({
             ...turn,
             agent: agent.key,
-            channelLevel: topLevel && !solo && !!wake,
+            channelLevel: topLevel && !solo,
             ...(wake
               ? { wake: { ...wake, text: wakePrompt ?? wake.text } }
               : {}),

@@ -145,8 +145,8 @@ const tabTarget = (
   },
   channel: { channelType?: string } | undefined,
 ): PageTabTarget =>
-  ((item.target?.kind === "channel" || channel?.channelType === "dm") &&
-    !item.threadOnly)
+  (item.target?.kind === "channel" || channel?.channelType === "dm") &&
+  !item.threadOnly
     ? { channelId: item.channelId }
     : {
         channelId: item.channelId,

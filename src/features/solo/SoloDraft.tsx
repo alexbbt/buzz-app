@@ -1079,12 +1079,7 @@ function SoloDraftEditor({
     <SoloDraftView
       embedded={embedded}
       actions={settingsButton}
-      header={
-        <SoloDraftHeader
-          header={header}
-          actions={settingsButton}
-        />
-      }
+      header={<SoloDraftHeader header={header} actions={settingsButton} />}
     >
       {composer}
       {settingsOpen && (

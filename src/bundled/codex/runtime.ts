@@ -2971,9 +2971,7 @@ export class CodexRuntime {
         ...(root ? { root } : {}),
         ...(route ? { sourceRoot: route.root } : {}),
         ...(topLevel ? { topLevel } : {}),
-        ...(topLevel && !solo && !huddle && wake
-          ? { threadReplies: true }
-          : {}),
+        ...(topLevel && !solo && !huddle ? { threadReplies: true } : {}),
       },
       team: delivery.team ?? "",
       ...(delivery.session ? { session: delivery.session } : {}),
