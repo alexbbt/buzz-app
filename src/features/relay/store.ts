@@ -674,6 +674,7 @@ export function createChannelStore(
         old.hidden === channel.hidden &&
         old.private === channel.private &&
         old.autoJoin === channel.autoJoin &&
+        old.official === channel.official &&
         old.channelType === channel.channelType &&
         old.parentChannelId === channel.parentChannelId &&
         old.huddle === channel.huddle &&
@@ -3847,7 +3848,14 @@ export function createChannelStore(
         if (designated(event)) ids.add(id);
         else ids.delete(id);
       }
-      const unresolved = [...ids];
+      const joinedMetadata: RelayEvent[] = [];
+      const unresolved: string[] = [];
+      for (const [id, event] of latest) {
+        if (discovery.authorized(id) && !discovery.get(id)?.cached)
+          joinedMetadata.push(event);
+        else if (designated(event)) unresolved.push(id);
+      }
+      if (joinedMetadata.length) applyDiscovery(joinedMetadata);
       for (let start = 0; start < unresolved.length; start += RESOLVE_BATCH)
         await resolve(unresolved.slice(start, start + RESOLVE_BATCH), {
           ...(signal ? { signal } : {}),
@@ -4273,6 +4281,7 @@ export function createChannelStore(
   }
   async function clearCache() {
     epoch++;
+    notify(officialListeners);
     cleared++;
     creationReads.clear();
     hydration = undefined;
@@ -4610,6 +4619,7 @@ export function createChannelStore(
     readMemberCounts,
     readOfficial,
     officialChannels,
+    officialGeneration: () => epoch,
     subscribeOfficial: (listener: Listener) =>
       subscribe(officialListeners, listener),
     directoryComplete: () =>
@@ -5179,6 +5189,7 @@ export function createChannelStore(
   ) {
     const hadHydration = hydration !== undefined;
     epoch++;
+    notify(officialListeners);
     for (const [id, read] of creationReads)
       if (!read.complete || !authorized(id)) creationReads.delete(id);
     revokedEpoch = epoch;
