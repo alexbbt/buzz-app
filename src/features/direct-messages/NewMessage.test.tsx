@@ -1504,9 +1504,7 @@ it("sends someone named outside the new DM as a reference", async () => {
     ],
   });
   t.mount(undefined, first.pubkey);
-  await waitFor(() =>
-    expect(composer()).toHaveTextContent(text),
-  );
+  await waitFor(() => expect(composer()).toHaveTextContent(text));
   // The draft names who is outside the recipients, and only them.
   const notice = await screen.findByRole("status", {
     name: "People outside this DM",
