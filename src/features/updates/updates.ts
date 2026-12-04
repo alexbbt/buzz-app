@@ -166,6 +166,7 @@ export function createUpdates(
   let checkInFlight = false;
   let downloadInFlight = false;
   let installInFlight = false;
+  let workDuringInstall = false;
   let manualResultRequested = false;
   let inlineViews = 0;
   let noticeRecovery = false;
@@ -201,10 +202,11 @@ export function createUpdates(
         return;
       }
       console.info("Installing the scheduled update: agents are idle");
-      void installAndRelaunch(status);
+      void install(status, true);
     }, IDLE_QUIET_MS);
   };
   const stopWork = agentWork?.subscribeWorking(() => {
+    if (installInFlight) workDuringInstall = true;
     if (status.state === "scheduled") waitForQuiet();
     notify();
   });
@@ -234,7 +236,7 @@ export function createUpdates(
     }
   };
 
-  const installAndRelaunch = async (shown: UpdateStatus) => {
+  const install = async (shown: UpdateStatus, whenIdle: boolean) => {
     const current = update;
     if (
       disposed ||
@@ -245,6 +247,7 @@ export function createUpdates(
     )
       return;
     installInFlight = true;
+    workDuringInstall = false;
     try {
       setStatus({
         state: "installing",
@@ -300,6 +303,13 @@ export function createUpdates(
         }
       }
       if (disposed) return;
+      // Work that started during the feed check was not seen by the quiet period.
+      if (whenIdle && (workDuringInstall || agentWork?.isWorking())) {
+        console.info("Update deferred: agents worked during the install check");
+        setStatus({ ...shown, state: "scheduled" });
+        waitForQuiet();
+        return;
+      }
       if (status.state !== "installing" || status.step !== "installing")
         setStatus({
           state: "installing",
@@ -327,6 +337,8 @@ export function createUpdates(
       if (disposed) await closeUpdate();
     }
   };
+
+  const installAndRelaunch = (shown: UpdateStatus) => install(shown, false);
 
   const runCheck = async (background: boolean) => {
     if (disposed) return;
