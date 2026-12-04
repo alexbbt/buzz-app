@@ -275,6 +275,7 @@ type Entry = {
     string,
     {
       solo: boolean;
+      workspaceAccess?: boolean;
       steerable?(model?: string, effort?: string): boolean;
       /** The running turn's effective model and effort picks. */
       picks?: Readonly<{
@@ -1620,11 +1621,13 @@ export class ClaudeRuntime {
     // A turn keeps the posting policy it was admitted with: a request in a
     // Solo chat shared since, or the reverse, waits for its turns to settle
     // rather than steering into them and changing their tools' context.
+    const workspaceAccess = !!agent.workspaces;
     const same =
-      key === COMMUNITY_SESSION
+      !!prior?.workspaceAccess === workspaceAccess &&
+      (key === COMMUNITY_SESSION
         ? entry.config.scope === "community" &&
           prior?.steerable?.(model, effort) === true
-        : prior?.solo === solo;
+        : prior?.solo === solo);
     const wait =
       key === COMMUNITY_SESSION || entry.policies.has(COMMUNITY_SESSION)
         ? Promise.all(
@@ -1691,6 +1694,8 @@ export class ClaudeRuntime {
           };
         };
         await wait;
+        if (!!entry.contexts.get(key)?.handle.workspaces !== workspaceAccess)
+          await entry.sessions.idle(key);
         if (interrupted) {
           delivered = Promise.resolve({ ok: true });
           return;
@@ -1824,6 +1829,7 @@ export class ClaudeRuntime {
       : { model, effort };
     const policy = {
       solo,
+      workspaceAccess,
       steerable: (nextModel?: string, nextEffort?: string) =>
         !interrupted &&
         !foregroundDone &&
@@ -1840,7 +1846,9 @@ export class ClaudeRuntime {
         same ? prior?.settled : undefined,
         done,
       ]).then(() =>
-        key === COMMUNITY_SESSION ? entry.sessions.idle(key) : undefined,
+        workspaceAccess || prior?.workspaceAccess || key === COMMUNITY_SESSION
+          ? entry.sessions.idle(key)
+          : undefined,
       ),
     };
     entry.policies.set(key, policy);
@@ -2442,6 +2450,7 @@ export class ClaudeRuntime {
         const client = () =>
           handle &&
           appClient(handle, {
+            workspaceTurn: toolContext?.handle ?? {},
             // Each message it posts carries its session's context size.
             contextTokens: () => contextTokens,
             // Its PreToolUse hook reviews every tool, Buzz's included.
