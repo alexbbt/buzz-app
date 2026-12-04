@@ -408,12 +408,13 @@ export function createRunnerHandle(
   wakeControls: RunnerWakeControls,
   run = false,
   work?: ReturnType<LocalAgentActivity["begin"]>,
+  ownerRequested = false,
 ): AgentHandle {
   // Taken now, as a type change replaces the controller.
   const lifetime = runner.controller.signal;
   const protection = host.protection?.(agent);
   const settings = run ? host.settings?.() : undefined;
-  const workspaces = run ? host.workspaces?.(agent) : undefined;
+  const workspaces = ownerRequested ? host.workspaces?.(agent) : undefined;
   const creations = new Map<string, (event: RelayEvent) => void>();
   const handle = guarded(
     {
