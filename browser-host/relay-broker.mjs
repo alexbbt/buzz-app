@@ -454,6 +454,9 @@ async function relayAuthority(fetch, relay, signal) {
     directMessageAgents:
       Array.isArray(nip11.supported_extensions) &&
       nip11.supported_extensions.includes("buzz-dm-agents"),
+    communityModeration:
+      Array.isArray(nip11.supported_extensions) &&
+      nip11.supported_extensions.includes("buzz-community-moderation"),
     officialChannelUpdates:
       Array.isArray(nip11.supported_extensions) &&
       nip11.supported_extensions.includes("buzz-official-channels"),
