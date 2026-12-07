@@ -287,8 +287,9 @@ if that desktop app is up and running.
   Archived channels are read-only, and owners and admins can unarchive them.
   Maintainers, admins and the owner can turn on **Official channel** in a
   public channel's details; search lists official channels for everyone.
-  When a community limits channel creation, only they can create channels;
-  everyone can still start DMs and chats.
+  When a community limits shared channel creation, only maintainers, admins and
+  the owner can create shared channels. Everyone can still create a private
+  channel for themselves and start DMs and chats.
 - **Workspaces.** Drag conversations in, or use **Move to…**. A workspace can
   set the folders and default agents for new chats started in it. Your own
   agents running on this computer can create, rename and remove workspaces,
