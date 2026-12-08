@@ -61,6 +61,7 @@ test("only a running plugin with a page is pinned when turned on", () => {
         page("fixture.broken", "Broken"),
       ],
       selected: "",
+      onSelect: () => {},
     }),
   );
   expect(savedPluginPins()).toEqual(["fixture.clock", "fixture.notes"]);
@@ -75,6 +76,7 @@ test("built-in plugins still starting are default pins, so a first save keeps th
       ),
       pages: [page("buzz.inbox", "Inbox")],
       selected: "",
+      onSelect: () => {},
     }),
   );
   expect(result.current.pins).toEqual(["buzz.inbox", "buzz.reminders"]);

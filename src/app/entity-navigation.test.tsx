@@ -1145,15 +1145,12 @@ it("lists active primary pages in the app dock", async () => {
   // Disabling optional pages removes their entries without hiding Messages.
   for (const id of ["buzz.inbox", "buzz.bestie", "buzz.repos"])
     await act(() => current.plugins.change("disable", id));
-  // The Plugins menu remains reachable when there are no page rows.
-  expect(within(pagesNav()).queryAllByRole("button")).toHaveLength(0);
-  await userEvent.click(
-    screen.getByRole("button", { name: "More actions for Plugins" }),
-  );
+  // Without sidebar pages, the Plugins card keeps only its All plugins row.
   expect(
-    await screen.findByRole("menuitem", { name: "Manage plugins" }),
-  ).toBeVisible();
-  await userEvent.keyboard("{Escape}");
+    within(pagesNav())
+      .getAllByRole("button")
+      .map((button) => button.textContent),
+  ).toEqual(["All plugins"]);
   expect(screen.queryByRole("tab")).not.toBeInTheDocument();
   expect(
     screen.getByRole("complementary", { name: "Sidebar" }),

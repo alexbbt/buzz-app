@@ -1,33 +1,7 @@
-import {
-  DndContext,
-  PointerSensor,
-  pointerWithin,
-  useDraggable,
-  useDroppable,
-  useSensor,
-  useSensors,
-} from "@dnd-kit/core";
-import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  DotsThreeIcon,
-  PinIcon,
-} from "../../shared/design-system/icons";
-import { DropLine } from "../../shared/design-system/ui/DropLine";
-import { IconButton } from "../../shared/design-system/ui/IconButton";
-import {
-  MenuIcon,
-  MenuItem,
-  MenuPopup,
-  MenuRoot,
-  MenuSeparator,
-  MenuTrigger,
-} from "../../shared/design-system/ui/Menu";
 import { ACTIVITY_PAGE } from "./activity-context";
 import { ActivityNavigationIcon } from "./ActivityNavigation";
 import {
   cloneElement,
-  useCallback,
   useEffect,
   useRef,
   useState,
@@ -60,57 +34,18 @@ export function PageNavigation({
   selected,
   onSelect,
   previews = false,
-  pinControls,
 }: {
   pages: readonly RegisteredPage[];
   selected: string;
   onSelect(key: string, options?: Pick<NavigationOpenOptions, "focus">): void;
   /** Show inactive page previews in this navigation surface on hover-capable devices. */
   previews?: boolean;
-  pinControls?:
-    | {
-        order: readonly string[];
-        reorder(ids: readonly string[]): void;
-        change(id: string, pinned: boolean): void;
-      }
-    | undefined;
 }) {
   const presentation = usePagePresentation();
   const hover = useHoverPointer();
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-  );
-  const [dragging, setDragging] = useState<string>();
-  const [over, setOver] = useState<string>();
-  const visiblePins = (pinControls?.order ?? []).filter((id) =>
-    pages.some((page) => page.pluginId === id),
-  );
-  const movePin = (from: string, to: string | undefined) => {
-    const index = to === undefined ? -1 : visiblePins.indexOf(to);
-    if (
-      !pinControls ||
-      index === -1 ||
-      from === to ||
-      !visiblePins.includes(from)
-    )
-      return;
-    const next = visiblePins.filter((id) => id !== from);
-    next.splice(index, 0, from);
-    let visible = 0;
-    const visibleIds = new Set(visiblePins);
-    pinControls.reorder(
-      pinControls.order.map((id) =>
-        visibleIds.has(id) ? (next[visible++] ?? id) : id,
-      ),
-    );
-  };
-  const finishDrag = () => {
-    setDragging(undefined);
-    setOver(undefined);
-  };
   const previewed = (page: RegisteredPage) =>
-    previews && hover && !dragging && page.key !== selected;
-  const rows = pages.map((page) => {
+    previews && hover && page.key !== selected;
+  return pages.map((page) => {
     const { label, icon, image, avatar, placeholder } = presentation(page);
     const Badge = page.badge;
     const badge = Badge && (
@@ -162,172 +97,20 @@ export function PageNavigation({
         icon={<span className="shell-page-icon">{pageIcon}</span>}
       />
     );
-    const preview = (trigger: typeof item) =>
-      page.preview ? (
-        <PagePreview
-          key={page.key}
-          page={page}
-          preview={page.preview}
-          label={label}
-          enabled={previewed(page)}
-        >
-          {trigger}
-        </PagePreview>
-      ) : (
-        trigger
-      );
-    const index = visiblePins.indexOf(page.pluginId);
-    if (!pinControls) return preview(item);
-    const draggingPlugin = pages.find(({ key }) => key === dragging)?.pluginId;
-    const from = draggingPlugin ? visiblePins.indexOf(draggingPlugin) : -1;
-    return (
-      <PluginPageRow
+    return page.preview ? (
+      <PagePreview
         key={page.key}
-        id={page.key}
-        pinned={index >= 0}
+        page={page}
+        preview={page.preview}
         label={label}
-        edge={
-          over === page.key && from !== -1 && from !== index && index >= 0
-            ? from < index
-              ? "after"
-              : "before"
-            : undefined
-        }
-        moveUp={
-          index > 0
-            ? () => movePin(page.pluginId, visiblePins[index - 1])
-            : undefined
-        }
-        moveDown={
-          index >= 0 && index < visiblePins.length - 1
-            ? () => movePin(page.pluginId, visiblePins[index + 1])
-            : undefined
-        }
-        togglePin={() => pinControls.change(page.pluginId, index < 0)}
+        enabled={previewed(page)}
       >
-        {(listeners) => preview(cloneElement(item, listeners))}
-      </PluginPageRow>
+        {item}
+      </PagePreview>
+    ) : (
+      item
     );
   });
-  if (!pinControls) return rows;
-  return (
-    <DndContext
-      sensors={sensors}
-      collisionDetection={pointerWithin}
-      accessibility={{ container: document.body }}
-      onDragStart={({ active }) => setDragging(String(active.id))}
-      onDragOver={({ over }) => setOver(over ? String(over.id) : undefined)}
-      onDragCancel={finishDrag}
-      onDragEnd={({ active, over }) => {
-        const from = pages.find(({ key }) => key === active.id)?.pluginId;
-        const to = pages.find(({ key }) => key === over?.id)?.pluginId;
-        if (from) movePin(from, to);
-        finishDrag();
-      }}
-    >
-      {rows}
-    </DndContext>
-  );
-}
-
-function PluginPageRow({
-  id,
-  pinned,
-  label,
-  edge,
-  moveUp,
-  moveDown,
-  togglePin,
-  children,
-}: {
-  id: string;
-  pinned: boolean;
-  label: string;
-  edge: "before" | "after" | undefined;
-  moveUp: (() => void) | undefined;
-  moveDown: (() => void) | undefined;
-  togglePin(): void;
-  children(
-    listeners: ReturnType<typeof useDraggable>["listeners"],
-  ): ReactElement;
-}) {
-  const drag = useDraggable({ id, disabled: !pinned });
-  const { setNodeRef: setDropRef } = useDroppable({ id, disabled: !pinned });
-  const { setNodeRef: setDragRef } = drag;
-  const rowRef = useCallback(
-    (node: HTMLElement | null) => {
-      setDragRef(node);
-      setDropRef(node);
-    },
-    [setDragRef, setDropRef],
-  );
-  const menuTrigger = useRef<HTMLButtonElement>(null);
-  const focusAfterUnpin = useRef<HTMLElement | undefined>(undefined);
-  return (
-    <div
-      ref={rowRef}
-      className="shell-pinned-page"
-      data-dragging={drag.isDragging || undefined}
-    >
-      {edge && <DropLine edge={edge} />}
-      {children(pinned ? drag.listeners : undefined)}
-      <MenuRoot>
-        <MenuTrigger
-          ref={menuTrigger}
-          render={(props) => (
-            <IconButton
-              {...props}
-              data-pin-actions=""
-              variant="bare"
-              size="compact"
-              aria-label={`More actions for ${label}`}
-              icon={<DotsThreeIcon size={15} strokeWidth={2.5} />}
-            />
-          )}
-        />
-        <MenuPopup
-          align="end"
-          aria-label={`Actions for ${label}`}
-          finalFocus={() => focusAfterUnpin.current ?? true}
-        >
-          <MenuItem
-            onClick={() => {
-              const heading = menuTrigger.current
-                ?.closest("[data-sidebar-section]")
-                ?.querySelector<HTMLElement>("summary");
-              focusAfterUnpin.current = pinned
-                ? (heading ?? undefined)
-                : undefined;
-              togglePin();
-              if (pinned) requestAnimationFrame(() => heading?.focus());
-            }}
-          >
-            <MenuIcon>
-              <PinIcon size={14} />
-            </MenuIcon>
-            {pinned ? "Unpin" : "Pin"}
-          </MenuItem>
-          {pinned && (
-            <>
-              <MenuSeparator />
-              <MenuItem disabled={!moveUp} onClick={moveUp}>
-                <MenuIcon>
-                  <ArrowUpIcon size={14} />
-                </MenuIcon>
-                Move up
-              </MenuItem>
-              <MenuItem disabled={!moveDown} onClick={moveDown}>
-                <MenuIcon>
-                  <ArrowDownIcon size={14} />
-                </MenuIcon>
-                Move down
-              </MenuItem>
-            </>
-          )}
-        </MenuPopup>
-      </MenuRoot>
-    </div>
-  );
 }
 
 const hoverQuery = "(hover: hover) and (pointer: fine)";

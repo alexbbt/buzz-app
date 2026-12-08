@@ -1,7 +1,3 @@
-import {
-  PluginsMenuActions,
-  type UnpinnedPluginPage,
-} from "../../features/sidebar/pages-menu";
 import { useToastClearance } from "../../shared/design-system/ui/Toast";
 import { ActivityNavigationProvider } from "./ActivityNavigation";
 import { PageNavigation } from "./PageNavigation";
@@ -103,10 +99,7 @@ function AppShellContent({
   creationAction,
   creationInSidebar = true,
   pluginPins,
-  reorderPluginPins,
-  unpinnedPluginPages,
-  changePluginPin,
-  managePlugins,
+  allPlugins,
   children,
 }: {
   pages: readonly RegisteredPage[];
@@ -123,10 +116,8 @@ function AppShellContent({
   sidebar?: (pages: ReactNode, creationAction: ReactNode) => ReactNode;
   /** Plugin ids pinned to the Plugins card, in order; undefined lists every page. */
   pluginPins?: readonly string[] | undefined;
-  reorderPluginPins?: ((ids: readonly string[]) => void) | undefined;
-  unpinnedPluginPages?: readonly UnpinnedPluginPage[] | undefined;
-  changePluginPin?: ((id: string, pinned: boolean) => void) | undefined;
-  managePlugins?: (() => void) | undefined;
+  /** The Plugins card's last row, which opens every plugin. */
+  allPlugins?: ReactNode;
   sidebarAvailable?: boolean;
   communities: Communities;
   /** Unread for communities other than the selected one, on the switcher. */
@@ -287,42 +278,21 @@ function AppShellContent({
     );
     const content = sidebar
       ? sidebar(
-          (sidebarPages.length > 0 ||
-            !!unpinnedPluginPages?.length ||
-            !!managePlugins) && (
+          (sidebarPages.length > 0 || !!allPlugins) && (
             <nav aria-label="Pages" className="shell-pages">
               <PageNavigation
                 pages={sidebarPages}
                 selected={selected}
                 onSelect={onSelect}
                 previews
-                pinControls={
-                  pluginPins && changePluginPin && reorderPluginPins
-                    ? {
-                        order: pluginPins,
-                        reorder: reorderPluginPins,
-                        change: changePluginPin,
-                      }
-                    : undefined
-                }
               />
+              {allPlugins}
             </nav>
           ),
           creationInNavigation ? <div ref={setCreationContainer} /> : null,
         )
       : null;
-    return (
-      <PluginsMenuActions.Provider
-        value={{
-          manage: managePlugins,
-          unpinned: unpinnedPluginPages,
-          pin: changePluginPin ? (id) => changePluginPin(id, true) : undefined,
-          openPage: onSelect,
-        }}
-      >
-        {content}
-      </PluginsMenuActions.Provider>
-    );
+    return content;
   }, [
     pages,
     selected,
@@ -330,10 +300,7 @@ function AppShellContent({
     onSelect,
     creationInNavigation,
     pluginPins,
-    reorderPluginPins,
-    unpinnedPluginPages,
-    changePluginPin,
-    managePlugins,
+    allPlugins,
   ]);
   return (
     <div
