@@ -9,7 +9,6 @@ export const GripHorizontalIcon = defineIcon(
 export type { DefinedIcon } from "./createDecorativeIcon";
 import { BestieMarkArtwork } from "./BestieMark";
 import { GitHubIssueArtwork } from "./GitHubIssue";
-import { GitPullRequestApprovedArtwork } from "./GitPullRequestApproved";
 import { OneDriveLogoArtwork } from "./OneDriveLogo";
 import {
   BuilderlabLogoArtwork,
@@ -227,17 +226,6 @@ import TablerGitPullRequestDraftIcon from "@tabler/icons-react/dist/esm/icons/Ic
 export const GitPullRequestDraftIcon = defineIcon(
   "tabler",
   TablerGitPullRequestDraftIcon,
-);
-export const GitPullRequestApprovedIcon = defineIcon(
-  "custom",
-  GitPullRequestApprovedArtwork,
-  {
-    meaning: "Approved pull request",
-    category: "Product mark",
-    provenance:
-      "Buzz-owned mark: Tabler Git Pull Request geometry with its head dot replaced by a solid check badge.",
-    intendedSizes: [{ width: 16, height: 16 }],
-  },
 );
 import TablerGithubLogoIcon from "@tabler/icons-react/dist/esm/icons/IconBrandGithub.mjs";
 export const GithubLogoIcon = defineIcon("tabler", TablerGithubLogoIcon);

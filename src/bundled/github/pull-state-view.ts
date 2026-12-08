@@ -4,7 +4,6 @@ import {
   CheckCircleIcon,
   GitHubIssueIcon,
   GitMergeIcon,
-  GitPullRequestApprovedIcon,
   GitPullRequestClosedIcon,
   GitPullRequestDraftIcon,
   GitPullRequestIcon,
@@ -20,13 +19,15 @@ export const stateIcons = {
   merged: GitMergeIcon,
 };
 
+/** Whether `state` is an open pull request with every approval it needs. A
+ * draft is never approved here, as it cannot merge either way. */
+export const pullApproved = (state: PullState | undefined) =>
+  state?.state === "open" && state.review === "approved";
+
 /** A pull request's glyph for `state`, in links, the Solo sidebar and the
- * chat's header. An open pull request with every approval it needs gets a
- * checked glyph of the same size. A draft keeps its own, as it cannot merge
- * either way. */
+ * chat's header: an approved one is a checkmark, shown green. */
 export function pullLinkIcon(state: PullState | undefined) {
-  if (state?.state === "open" && state.review === "approved")
-    return GitPullRequestApprovedIcon;
+  if (pullApproved(state)) return CheckCircleIcon;
   return stateIcons[state?.state ?? "open"];
 }
 
@@ -59,11 +60,12 @@ export function describePull({ state, failed }: Read) {
 }
 
 /** The tone a pull request shows: its state, or whether an open one needs
- * attention. */
+ * attention; approved is green while checks run. */
 export function pullTone({ state }: Read) {
   if (!state) return "unknown";
   if (state.state !== "open") return state.state;
   if (state.checks === "failure" || state.conflicts) return "failure";
+  if (pullApproved(state)) return "open";
   return state.checks === "pending" ? "pending" : "open";
 }
 

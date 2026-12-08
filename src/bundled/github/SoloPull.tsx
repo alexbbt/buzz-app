@@ -12,7 +12,12 @@ import type { RelaySession } from "../../features/relay/session";
 import { useChannelRoster } from "../../features/relay/react";
 import { useAgentOwnerEvidence } from "../../features/profiles/useAgentOwnerEvidence";
 import { linksSolo, writeLink, type SoloPulls } from "./solo-pull";
-import { describePull, pullLinkIcon, pullTone } from "./pull-state-view";
+import {
+  describePull,
+  pullApproved,
+  pullLinkIcon,
+  pullTone,
+} from "./pull-state-view";
 import styles from "./GitHub.module.css";
 import { useOpenGitHubLinksInBuzz } from "./link-preference";
 
@@ -86,7 +91,14 @@ export function SessionPullLauncher({
       aria-label={label}
       title={label}
       disabled={inBuzz && !canOpen(pull.url)}
-      icon={<Icon size="1rem" aria-hidden="true" />}
+      icon={
+        <Icon
+          size="1rem"
+          aria-hidden="true"
+          // The header's glyphs take its ink; an approved one is green.
+          className={pullApproved(pull.state) ? styles.approved : undefined}
+        />
+      }
       {...(inBuzz
         ? { onClick: () => open(pull.url) }
         : {

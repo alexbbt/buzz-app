@@ -541,6 +541,10 @@
 .pullState[data-pr-state="open"] {
   color: var(--message-icon-success, var(--icon-success));
 }
+/* An approved pull request's checkmark in the chat header. */
+.approved {
+  color: var(--icon-success);
+}
 .soloPull[data-tone="failure"] {
   color: var(--text-danger);
 }
