@@ -40,15 +40,7 @@ export async function enrollGroupAgent(
     runtime: "AGENT_RUNTIME_KGOOSE",
     owner_group: { community: url.host, group_id: owner.group },
   });
-  if (
-    ![1, "REGISTER_AGENT_STATUS_UNATTESTED"].includes(
-      registered.status as number | string,
-    ) ||
-    typeof registered.agent_id !== "string" ||
-    typeof registered.agent_pubkey !== "string"
-  )
-    throw new Error("The provider refused to register this group agent.");
-  const pending = { id: registered.agent_id, pubkey: registered.agent_pubkey };
+  const pending = registeredAgent(registered);
   const template = groupBindingRequest(owner, url.href, pending);
   signal.throwIfAborted();
   const proof = await sign(template);
@@ -64,6 +56,26 @@ export async function enrollGroupAgent(
     binding_request_json: JSON.stringify(proof),
   });
   return readAttestation(attested, owner, pending.pubkey);
+}
+
+function registeredAgent(result: Record<string, unknown>) {
+  switch (result.status) {
+    case 1:
+    case "REGISTER_AGENT_STATUS_UNATTESTED":
+      if (
+        typeof result.agent_id === "string" &&
+        typeof result.agent_pubkey === "string"
+      )
+        return { id: result.agent_id, pubkey: result.agent_pubkey };
+      break;
+    case "REGISTER_AGENT_STATUS_NOT_GROUP_MEMBER":
+      throw new Error(
+        "You need a current group role to create a shared agent.",
+      );
+    case "REGISTER_AGENT_STATUS_ROSTER_UNAVAILABLE":
+      throw new Error("The group roster couldn't be verified. Try again.");
+  }
+  throw new Error("The provider refused to register this group agent.");
 }
 
 function readAttestation(

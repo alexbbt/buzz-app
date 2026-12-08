@@ -27,14 +27,10 @@ export function activeGroupBinding(event: RelayEvent, owner: GroupAddress) {
   )
     return;
   const { tags } = event;
-  const pubkey = singleTag(tags, "d");
-  const binding = singleTag(tags, "binding");
-  const revision = Number(singleTag(tags, "rev"));
-  if (!pubkey || !publicKey.test(pubkey)) return;
-  if (!binding || !uuid.test(binding)) return;
-  if (!Number.isSafeInteger(revision) || revision < 1) return;
+  const fields = receiptIdentity(tags);
+  if (!fields) return;
   const required = {
-    p: pubkey,
+    p: fields.pubkey,
     owner: "group",
     a: groupAddress(owner),
     state: "active",
@@ -45,7 +41,16 @@ export function activeGroupBinding(event: RelayEvent, owner: GroupAddress) {
     )
   )
     return;
-  return { pubkey, group: owner.group, binding, revision };
+  return { ...fields, group: owner.group };
+}
+
+function receiptIdentity(tags: readonly string[][]) {
+  const pubkey = singleTag(tags, "d") ?? "";
+  const binding = singleTag(tags, "binding") ?? "";
+  const revision = Number(singleTag(tags, "rev"));
+  if (!publicKey.test(pubkey) || !uuid.test(binding)) return;
+  if (!Number.isSafeInteger(revision) || revision < 1) return;
+  return { pubkey, binding, revision };
 }
 
 export function confirmGroupBinding(
