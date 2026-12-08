@@ -12,7 +12,7 @@ import {
 import { readView, subscribeView, writeView } from "../../shared/view-state";
 import { EducationHint } from "../../shared/design-system/ui/EducationHint";
 import { NavigationItem } from "../../shared/design-system/ui/NavigationItem";
-import { CaretRightIcon } from "../../shared/design-system/icons";
+import { DotsThreeIcon } from "../../shared/design-system/icons";
 import { needsYou } from "./conversation-rows";
 import styles from "./Channels.module.css";
 import {
@@ -459,7 +459,11 @@ export function SidebarCardResize({
                 key="see-all"
                 label="See all"
                 aria-label={`See all in ${label}, ${count} conversations`}
-                trailing={<CaretRightIcon size="1rem" aria-hidden="true" />}
+                icon={
+                  <span className="shell-page-icon" aria-hidden="true">
+                    <DotsThreeIcon size={16} strokeWidth={2.5} />
+                  </span>
+                }
                 {...focusRow}
                 onClick={(event) => {
                   setHeldHeight(list.current?.offsetHeight ?? 0);
