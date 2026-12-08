@@ -166,6 +166,7 @@ export function SidebarSection({
   const id = useId();
   const cancelRemove = useRef<HTMLButtonElement>(null);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
+  const openingPlugin = useRef(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [customFilterOpen, setCustomFilterOpen] = useState(false);
   const [display, setDisplay] = useSidebarCardDisplay(
@@ -236,7 +237,13 @@ export function SidebarSection({
   const headingActions = (
     <>
       {showMenu && (
-        <MenuRoot open={menuOpen} onOpenChange={setMenuOpen}>
+        <MenuRoot
+          open={menuOpen}
+          onOpenChange={(open) => {
+            if (open) openingPlugin.current = false;
+            setMenuOpen(open);
+          }}
+        >
           <MenuTrigger
             ref={actionsTrigger}
             render={(props) => (
@@ -252,6 +259,11 @@ export function SidebarSection({
             side={workspace || isPluginsSection ? "right" : "bottom"}
             align={workspace || isPluginsSection ? "start" : "end"}
             aria-label={`More actions for ${title}`}
+            finalFocus={() =>
+              openingPlugin.current
+                ? (document.getElementById("main-content") ?? true)
+                : true
+            }
           >
             <SidebarViewMenuItems
               title={title}
@@ -288,7 +300,10 @@ export function SidebarSection({
                       <MenuItem
                         data-open-plugin=""
                         aria-current={active ? "page" : undefined}
-                        onClick={() => openPage(key)}
+                        onClick={() => {
+                          openingPlugin.current = true;
+                          openPage(key);
+                        }}
                       >
                         <MenuIcon>{icon}</MenuIcon>
                         <span className="min-w-0 truncate">{label}</span>
