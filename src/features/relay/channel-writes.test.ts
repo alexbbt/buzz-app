@@ -1931,12 +1931,19 @@ describe("strong roster reads", () => {
     const call = (name: string, channelId = id) => {
       log.push(`call ${name}`);
       return test.service.refreshMembership(channelId).then(
-        (channel) => channel.name,
+        (channel) =>
+          channel.viewerRole
+            ? `${channel.name} ${channel.viewerRole}`
+            : channel.name,
         (error: Error) => `error: ${error.message}`,
       );
     };
     /** Ends read `n` with the list that read brings, which names it. */
-    const end = async (n: number, members = [viewer]) => {
+    const end = async (
+      n: number,
+      members = [viewer],
+      viewerRole?: ChannelSummary["viewerRole"],
+    ) => {
       const read = nth(n);
       test.setList({
         status: "ready",
@@ -1944,7 +1951,19 @@ describe("strong roster reads", () => {
           ...test.channels
             .list()
             .channels.filter(({ id }) => !read.ids.includes(id)),
-          ...read.ids.map((id) => ({ id, name: `read ${n}`, members })),
+          ...read.ids.map((id) => ({
+            id,
+            name: `read ${n}`,
+            members,
+            ...(viewerRole
+              ? {
+                  viewerRole,
+                  ...(viewerRole === "guest"
+                    ? { readOnly: true as const }
+                    : {}),
+                }
+              : {}),
+          })),
         ],
       });
       const events = read.ids.flatMap((id) => [
@@ -1993,6 +2012,33 @@ describe("strong roster reads", () => {
     expect(reads).toHaveLength(4);
     await end(4);
     await expect(idle).resolves.toBe("read 4");
+  });
+
+  it("gives a role downgrade to every caller that asks after a read starts", async () => {
+    const { call, end, reads } = held();
+    const before = call("A");
+    const otherBefore = call("B", other);
+    await drain();
+    expect(reads).toHaveLength(1);
+    // The viewer becomes a guest in both channels after read 1 starts.
+    // Callers that ask now get no answer of read 1 and no cached row.
+    const after = call("C");
+    const otherAfter = call("D", other);
+    await drain();
+    expect(reads).toHaveLength(1);
+    await end(1, [viewer], "member");
+    await expect(before).resolves.toBe("read 1 member");
+    await expect(otherBefore).resolves.toBe("read 1 member");
+    expect(reads).toHaveLength(2);
+    await end(2, [viewer], "guest");
+    await expect(after).resolves.toBe("read 2 guest");
+    await expect(otherAfter).resolves.toBe("read 2 guest");
+    // A later check reads again, so it sees the downgrade too.
+    const later = call("E");
+    await drain();
+    expect(reads).toHaveLength(3);
+    await end(3, [viewer], "guest");
+    await expect(later).resolves.toBe("read 3 guest");
   });
 
   it("shares one batched read among callers that ask before it starts", async () => {
