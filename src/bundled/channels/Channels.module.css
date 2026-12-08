@@ -1290,3 +1290,35 @@ html[data-keyboard-navigation] .settingsTitleAction:focus-visible {
 .rowContext {
   -webkit-touch-callout: none;
 }
+
+.pluginMenuRow {
+  --plugin-pin-width: calc(1rem + 2 * var(--space-3));
+  position: relative;
+  min-width: 0;
+  border-radius: var(--floating-inner-radius);
+}
+.pluginMenuRow:has([data-highlighted]) {
+  background: var(--interaction-row-hover);
+}
+.pluginMenuRow [data-open-plugin] {
+  min-width: 0;
+  background: transparent;
+}
+.pluginMenuRow:has([data-pin-plugin]) [data-open-plugin] {
+  padding-inline-end: var(--plugin-pin-width);
+}
+.pluginMenuRow [data-pin-plugin] {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: var(--plugin-pin-width);
+  justify-content: center;
+  background: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+  .pluginMenuRow:not(:hover, :has([data-highlighted], :focus-visible))
+    [data-pin-plugin] {
+    opacity: 0;
+    pointer-events: none;
+  }
+}

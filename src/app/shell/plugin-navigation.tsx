@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { RegisteredPage } from "../../features/pages/service";
 import type { PluginManager } from "../../plugins/manager";
-import { AllPlugins } from "./AllPlugins";
-import type { AllPluginsEntry } from "./all-plugins";
+import type { UnpinnedPluginPage } from "../../features/sidebar/pages-menu";
 import { PageIcon } from "./PageIcon";
 import {
   pinPluginsTurnedOn,
@@ -17,18 +16,15 @@ import {
   resolvePluginPins,
 } from "./presentation";
 
-/** The Plugins card's pins and its All plugins row, which lists every plugin
- * that is on and has a page. */
+/** The Plugins card's pins and unpinned page shortcuts. */
 export function usePluginNavigation({
   plugins,
   pages,
   selected,
-  onSelect,
 }: {
   plugins: PluginManager;
   pages: readonly RegisteredPage[];
   selected: string;
-  onSelect: (key: string) => void;
 }) {
   const { configuration, activation } = useSyncExternalStore(
     plugins.subscribe,
@@ -75,28 +71,24 @@ export function usePluginNavigation({
     );
   }, [catalog, activation, pins, ready, sidebarPages]);
 
-  const entries = useMemo((): readonly AllPluginsEntry[] => {
-    const pinned = new Map((pins ?? []).map((id, index) => [id, index]));
-    return sidebarPages
-      .map((page) => {
-        const { label, icon, image } = pagePresentation(page);
-        return {
-          key: page.key,
-          pluginId: page.pluginId,
-          label,
-          icon: (
-            <PageIcon icon={icon} image={image} size={16} strokeWidth={2.5} />
-          ),
-          pinned: pinned.has(page.pluginId),
-          active: page.key === selected,
-        };
-      })
-      .sort(
-        (a, b) =>
-          (pinned.get(a.pluginId) ?? Number.POSITIVE_INFINITY) -
-          (pinned.get(b.pluginId) ?? Number.POSITIVE_INFINITY),
-      );
-  }, [pins, sidebarPages, selected]);
+  const unpinned = useMemo<readonly UnpinnedPluginPage[]>(
+    () =>
+      pins
+        ? sidebarPages
+            .filter(({ pluginId }) => !pins.includes(pluginId))
+            .map((page) => {
+              const { label, icon, image } = pagePresentation(page);
+              return {
+                key: page.key,
+                pluginId: page.pluginId,
+                label,
+                icon: <PageIcon icon={icon} image={image} size={14} />,
+                active: page.key === selected,
+              };
+            })
+        : [],
+    [pins, sidebarPages, selected],
+  );
 
   const pin = useCallback(
     (id: string, on: boolean) => {
@@ -111,24 +103,12 @@ export function usePluginNavigation({
   );
   const reorder = useCallback(
     (ids: readonly string[]) => {
-      // The popover reorders the pins it shows; pins of plugins that are off
+      // Reorder the visible pins. Pins of plugins that are off
       // or not installed here keep their places after them.
       const shown = new Set(ids);
       savePluginPins([...ids, ...(pins ?? []).filter((id) => !shown.has(id))]);
     },
     [pins],
   );
-  const allPlugins = useMemo(
-    () =>
-      pins ? (
-        <AllPlugins
-          plugins={entries}
-          onOpen={onSelect}
-          onPinnedChange={pin}
-          onPinnedOrderChange={reorder}
-        />
-      ) : undefined,
-    [pins, entries, onSelect, pin, reorder],
-  );
-  return { pins, allPlugins };
+  return { pins, unpinned, pin, reorder };
 }

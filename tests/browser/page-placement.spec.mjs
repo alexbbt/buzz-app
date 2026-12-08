@@ -1,6 +1,7 @@
 import { test, expect } from "./fixture.mjs";
 import {
   newChat,
+  openPluginsMenuAction,
   openPage,
   pageChoice,
   selectCommunity,
@@ -13,14 +14,14 @@ import {
 // sidebar. Contract matrices stay in RTL.
 test.use({ pluginFixtures: true, enabledPlugins: ["buzz.drafts-and-sent"] });
 
-test("dropping outside All plugins leaves pins alone", async ({
+test("pinned pages reorder by dragging and offer Unpin with the move actions", async ({
   page,
   app,
 }) => {
   await page.addInitScript(() => {
     localStorage.setItem(
       'buzz-view.v1:["shell","plugin-pins"]',
-      '["buzz.reminders"]',
+      '["buzz.reminders","buzz.agents"]',
     );
     localStorage.setItem(
       "buzzodz.plugins.v1",
@@ -29,90 +30,185 @@ test("dropping outside All plugins leaves pins alone", async ({
   });
   await page.goto(app.origin);
   await openPage(page, "Messages");
-  const launcher = page.getByRole("button", {
-    name: "All plugins",
-    exact: true,
-  });
-  await launcher.press("Enter");
-  const popup = page.getByRole("dialog", { name: "Your plugins" });
-  const reminders = popup.getByRole("button", {
+  const sidebar = page.getByRole("navigation", { name: "Pages" });
+  const pinned = sidebar.getByRole("button", { name: /^(Reminders|Agents)$/ });
+  await expect(pinned).toHaveText(["Reminders", "Agents"]);
+  const reminders = sidebar.getByRole("button", {
     name: "Reminders",
     exact: true,
   });
-  const agents = popup.getByRole("button", { name: "Agents", exact: true });
-  await expect(reminders).toBeVisible();
-  const dragReminders = async (outside) => {
-    const start = await reminders.boundingBox();
-    const target = await agents.boundingBox();
-    const y = target.y + target.height / 2;
+  const agents = sidebar.getByRole("button", { name: "Agents", exact: true });
+  const start = await reminders.boundingBox();
+  const target = await agents.boundingBox();
+  if (!start || !target) throw new Error("Expected both pinned rows");
+  const actions = sidebar.getByRole("button", {
+    name: "More actions for Reminders",
+  });
+  await expect(actions).toHaveCSS("opacity", "0");
+  await reminders.hover();
+  await expect(actions).toHaveCSS("opacity", "1");
+  expect(await reminders.boundingBox()).toEqual(start);
+  await actions.hover();
+  await expect(reminders).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+
+  const drag = async (outside) => {
     await page.mouse.move(
       start.x + start.width / 2,
       start.y + start.height / 2,
     );
     await page.mouse.down();
-    await page.mouse.move(target.x + target.width / 2, y, { steps: 8 });
-    if (outside) {
-      const bounds = await popup.boundingBox();
-      await page.mouse.move(bounds.x + bounds.width + 32, y, { steps: 8 });
-    }
+    await page.mouse.move(
+      target.x + target.width / 2,
+      target.y + target.height / 2,
+      { steps: 8 },
+    );
+    if (outside)
+      await page.mouse.move(target.x + target.width + 100, target.y, {
+        steps: 8,
+      });
     await page.mouse.up();
   };
-  await dragReminders(true);
-  await expect(
-    popup.getByRole("button", { name: "Unpin Reminders", exact: true }),
-  ).toBeVisible();
+  await drag(true);
+  await expect(actions).toHaveCSS("opacity", "0");
+  await expect(pinned).toHaveText(["Reminders", "Agents"]);
+  await drag(false);
+  await expect(pinned).toHaveText(["Agents", "Reminders"]);
+  await page.mouse.move(target.x + target.width + 100, target.y);
+  await expect(actions).toHaveCSS("opacity", "0");
 
-  // The same drag lands when it ends over a plugin row.
-  await dragReminders(false);
+  await expect(reminders).not.toHaveAttribute("aria-current", "page");
+  const menuTrigger = sidebar.getByRole("button", {
+    name: "More actions for Reminders",
+  });
+  await menuTrigger.press("Enter");
   await expect(
-    popup.getByRole("button", { name: "Pin Reminders", exact: true }),
-  ).toBeVisible();
+    page
+      .getByRole("menu", { name: "Actions for Reminders" })
+      .getByRole("menuitem")
+      .first(),
+  ).toHaveAccessibleName("Unpin");
+
+  await page
+    .getByRole("menuitem", { name: "Move up", exact: true })
+    .press("Enter");
+  await expect(pinned).toHaveText(["Reminders", "Agents"]);
+  await menuTrigger.press("Enter");
+  await expect(
+    page.getByRole("menuitem", { name: "Move up", exact: true }),
+  ).toHaveAttribute("aria-disabled", "true");
+  await expect(
+    page.getByRole("menuitem", { name: "Move down", exact: true }),
+  ).toBeEnabled();
+  await page.getByRole("menuitem", { name: "Unpin", exact: true }).click();
+  await expect(reminders).toHaveCount(0);
+  await openPluginsMenuAction(page, "Reminders");
+  await expect(reminders).toHaveAttribute("aria-current", "page");
 });
 
-test("a hover-opened All plugins closes after a drop outside it", async ({
+test("the Plugins menu opens and pins pages with an empty pin list", async ({
   page,
   app,
 }) => {
   await page.addInitScript(() => {
-    localStorage.setItem(
-      'buzz-view.v1:["shell","plugin-pins"]',
-      '["buzz.reminders","buzz.inbox"]',
-    );
-    localStorage.setItem(
-      "buzzodz.plugins.v1",
-      JSON.stringify({ version: 3, enabled: { "buzz.reminders": true } }),
-    );
+    localStorage.setItem('buzz-view.v1:["shell","plugin-pins"]', "[]");
   });
   await page.goto(app.origin);
   await openPage(page, "Messages");
-  const launcher = page.getByRole("button", {
-    name: "All plugins",
+  const pages = page.getByRole("navigation", { name: "Pages", exact: true });
+  await expect(
+    pages.getByRole("button", { name: "All plugins", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    pages.getByRole("button", { name: "Agents", exact: true }),
+  ).toHaveCount(0);
+
+  await page
+    .getByRole("button", { name: "More actions for Plugins", exact: true })
+    .press("Enter");
+  const overflowMenu = page.getByRole("menu", {
+    name: "More actions for Plugins",
+  });
+  const divider = overflowMenu.getByRole("separator").first();
+  await expect(divider).toBeVisible();
+  const agentsItem = overflowMenu.getByRole("menuitem", {
+    name: "Agents",
     exact: true,
   });
-  await launcher.hover();
-  const popup = page.getByRole("dialog", { name: "Your plugins" });
-  const row = popup.getByRole("button", { name: "Reminders", exact: true });
-  const box = await row.boundingBox();
-  const y = box.y + box.height / 2;
-  // Cross straight over to the popover beside the launcher, then down to the
-  // row: leaving the launcher through its bottom edge closes a hover popover.
-  const from = await launcher.boundingBox();
-  await page.mouse.move(box.x + 4, from.y + from.height / 2, { steps: 6 });
-  await page.mouse.move(box.x + 4, y, { steps: 4 });
-  await page.mouse.move(box.x + box.width / 2, y, { steps: 4 });
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2, y + 40, { steps: 6 });
-  const bounds = await popup.boundingBox();
-  await page.mouse.move(bounds.x + bounds.width + 200, y + 40, { steps: 8 });
-  await page.mouse.up();
-  await expect(popup).toBeHidden();
-  await expect
-    .poll(() =>
-      page.evaluate(() =>
-        localStorage.getItem('buzz-view.v1:["shell","plugin-pins"]'),
-      ),
-    )
-    .toBe('["buzz.reminders","buzz.inbox"]');
+  const manageItem = overflowMenu.getByRole("menuitem", {
+    name: "Manage plugins",
+    exact: true,
+  });
+  expect((await agentsItem.boundingBox()).y).toBeLessThan(
+    (await divider.boundingBox()).y,
+  );
+  expect((await divider.boundingBox()).y).toBeLessThan(
+    (await manageItem.boundingBox()).y,
+  );
+  await page.keyboard.press("Escape");
+
+  const openAgents = () => openPluginsMenuAction(page, "Agents");
+  await openAgents();
+  await expect(
+    pages.getByRole("button", { name: "Agents", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  await openPage(page, "Messages");
+  await expect(
+    pages.getByRole("button", { name: "Agents", exact: true }),
+  ).toHaveCount(0);
+
+  await page
+    .getByRole("button", { name: "More actions for Plugins", exact: true })
+    .press("Enter");
+  const pinAgents = overflowMenu.getByRole("menuitem", {
+    name: "Pin Agents",
+    exact: true,
+  });
+  await overflowMenu
+    .getByRole("menuitem", { name: "Agents", exact: true })
+    .hover();
+  await expect(pinAgents).toHaveCSS("opacity", "1");
+  await pinAgents.click();
+  await expect(overflowMenu).toBeHidden();
+  await expect(
+    pages.getByRole("button", { name: "Agents", exact: true }),
+  ).not.toHaveAttribute("aria-current", "page");
+  await expect(
+    pages.getByRole("button", { name: "Agents", exact: true }),
+  ).toBeVisible();
+  const trigger = page.getByRole("button", {
+    name: "More actions for Plugins",
+    exact: true,
+  });
+  await trigger.press("Enter");
+  const menu = page.getByRole("menu", { name: "More actions for Plugins" });
+  await expect(
+    menu.getByRole("menuitem", { name: "Manage plugins", exact: true }),
+  ).toBeVisible();
+  await expect(
+    menu.getByRole("menuitem", { name: "Agents", exact: true }),
+  ).toHaveCount(0);
+});
+
+test("the narrow Plugins menu returns focus to its ellipsis", async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(app.origin);
+  await openPage(page, "Messages");
+  await page
+    .getByRole("button", { name: "Show navigation", exact: true })
+    .click();
+  const trigger = page.getByRole("button", {
+    name: "More actions for Plugins",
+    exact: true,
+  });
+  await trigger.press("Enter");
+  const menu = page.getByRole("menu", { name: "More actions for Plugins" });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
 });
 
 test("shared navigation preserves drafts and history across Solo and header pages", async ({
