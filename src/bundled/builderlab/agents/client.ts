@@ -1,3 +1,4 @@
+import { enrollGroupAgent, type GroupEnrollment } from "./group-enrollment";
 import { transientStatus } from "../../../features/relay/errors";
 import { terminalOutcome } from "../../../features/agents/observer";
 import { retryRead } from "../../../features/relay/read-retry";
@@ -191,12 +192,14 @@ export function createAgentClient(
     path: string,
     body: unknown,
     signal: AbortSignal,
+    expected?: Credential,
   ): Promise<Record<string, unknown>> {
     signal.throwIfAborted();
     const credential = await remoteCredential(
       signal,
       path === "cancel-agent-turn",
     );
+    if (expected) check(expected, signal);
     let response: HostResponse;
     try {
       response = await session.request(credential, {
@@ -682,6 +685,31 @@ export function createAgentClient(
           ? result.message
           : "Builderlab did not stop the agent. Try again.",
       );
+    },
+    async createGroupAgent(input: GroupEnrollment) {
+      const signal = AbortSignal.any([
+        input.signal,
+        input.session.lifetimeSignal,
+      ]);
+      const name = input.name.trim();
+      if (!AGENT_NAME.test(name)) throw new Error(INVALID_NAME);
+      const credential = await remoteCredential(signal);
+      const target = sessionTarget(session);
+      await link(signal);
+      check(credential, signal);
+      const intent = registrationIntent(
+        target,
+        credential.account.subject,
+        name,
+        { community: input.community, group: input.owner.group },
+      );
+      const result = await enrollGroupAgent(
+        { ...input, name, signal },
+        intent.key,
+        (path, body) => request(path, body, signal, credential),
+      );
+      if (result.status === "active") clearRegistration(intent);
+      return result;
     },
     async register(
       name: string,

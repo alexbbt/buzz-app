@@ -16,9 +16,14 @@ export function registrationIntent(
   target: string,
   subject: string,
   name: string,
-  picture?: string,
+  input?: string | Readonly<{ community: string; group: string }>,
 ): RegistrationIntent {
-  const storageKey = PREFIX + JSON.stringify([target, subject, name]);
+  const picture = typeof input === "string" ? input : undefined;
+  const scope =
+    typeof input === "object"
+      ? [target, subject, name, input]
+      : [target, subject, name];
+  const storageKey = PREFIX + JSON.stringify(scope);
   let saved: { key: string; createdAt: number; picture?: unknown } | null;
   try {
     saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");

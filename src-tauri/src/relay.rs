@@ -375,6 +375,10 @@ fn validate_event(community: &str, event: &EventTemplate) -> Result<()> {
         {
             return Err("Relay authentication does not match this community".into());
         }
+    } else if event.kind == 24246 {
+        if !valid_group_binding_request(event, &relay) {
+            return Err("Invalid group agent binding request".into());
+        }
     } else if event.kind == 5 {
         if !valid_message_deletion(event)
             && !valid_reaction_deletion(event)
@@ -486,6 +490,26 @@ fn validate_event(community: &str, event: &EventTemplate) -> Result<()> {
         return Err("This event is not supported by the packaged relay connection".into());
     }
     Ok(())
+}
+
+fn valid_group_binding_request(event: &EventTemplate, relay: &Url) -> bool {
+    let Ok(endpoint) = relay.join("/agent-bindings") else {
+        return false;
+    };
+    let [op, agent, group, url, reference] = event.tags.as_slice() else {
+        return false;
+    };
+    let group_address = |address: &str| {
+        let mut parts = address.split(':');
+        matches!((parts.next(), parts.next(), parts.next(), parts.next()),
+            (Some("39000"), Some(key), Some(id), None) if hex_key(key) && channel_writes::uuid(id))
+    };
+    event.content.is_empty()
+        && matches!(op.as_slice(), [name, value] if name == "op" && value == "bind")
+        && matches!(agent.as_slice(), [name, key] if name == "p" && hex_key(key))
+        && matches!(group.as_slice(), [name, value] if name == "a" && group_address(value))
+        && matches!(url.as_slice(), [name, value] if name == "u" && value == endpoint.as_str())
+        && matches!(reference.as_slice(), [name, value] if name == "ref" && channel_writes::uuid(value))
 }
 
 /** Match the broker's NIP-43 member command shape (`memberCommand` in

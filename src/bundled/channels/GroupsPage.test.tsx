@@ -4,7 +4,10 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
 import type { PageNavigation } from "../../features/navigation/service";
-import type { RelayEvent } from "../../features/relay/events";
+import { eventDto, type RelayEvent } from "../../features/relay/events";
+import { inviteGroupAgent } from "../../features/group-agents/community";
+import { enrollGroupAgent } from "../builderlab/agents/group-enrollment";
+import type { Builderlab } from "../builderlab/service";
 import { matchesEvent } from "../../features/relay/projection";
 import type { RelayData } from "../../features/relay/service";
 import { createRelaySession } from "../../features/relay/session";
@@ -23,6 +26,8 @@ const helper = keypair();
 const release = "22222222-2222-4222-8222-222222222222";
 const design = "33333333-3333-4333-8333-333333333333";
 const ops = "44444444-4444-4444-8444-444444444444";
+const destination = "77777777-7777-4777-8777-777777777777";
+const registration = "55555555-5555-4555-8555-555555555555";
 const stops: (() => void)[] = [];
 // Events a test adds to the relay after the page first reads.
 const later: RelayEvent[] = [];
@@ -170,19 +175,23 @@ const events = [
   profile(taylor, { name: "Taylor Brooks" }),
   profile(jordan, { name: "Jordan Park" }),
   profile(priya, { name: "Priya Raman" }),
-  profile(helper, { name: "Helper Bot" }),
-  signed(relay, {
+];
+
+function receipt(groupId: string, state = "active") {
+  return signed(relay, {
     kind: 39010,
     content: "",
     tags: [
       ["d", helper.pubkey],
       ["p", helper.pubkey],
       ["owner", "group"],
-      ["a", `39000:${relay.pubkey}:${ops}`],
-      ["state", "active"],
+      ["a", `39000:${relay.pubkey}:${groupId}`],
+      ["state", state],
+      ["binding", "66666666-6666-4666-8666-666666666666"],
+      ["rev", "1"],
     ],
-  }),
-];
+  });
+}
 
 const writer = {
   sign: async (template: Parameters<typeof signed>[1]) =>
@@ -193,27 +202,48 @@ const writer = {
   },
 };
 
-function setup(route?: string, { groups = true } = {}) {
+function setup(
+  route?: string,
+  {
+    groups = true,
+    shared = false,
+    createGroupAgent,
+  }: {
+    groups?: boolean;
+    shared?: boolean;
+    createGroupAgent?: Builderlab["createGroupAgent"];
+  } = {},
+) {
   const reads: Record<string, unknown>[] = [];
   const owner = createRelaySession(
     {
       viewer: avery.pubkey,
       relayAuthor: relay.pubkey,
+      ...(shared
+        ? {
+            archiveAuthority: relay.pubkey,
+            signGroupBinding: async (template: Parameters<typeof signed>[1]) =>
+              eventDto(signed(avery, template)),
+          }
+        : {}),
       ...(groups ? { groups: true as const } : {}),
       media: () => undefined,
       async query(filters) {
         reads.push(...filters);
-        return current([...events, ...later]).filter((event) =>
-          filters.some(({ search, ...filter }) =>
-            // The people picker's directory search: profiles by name.
-            search
-              ? event.kind === 0 &&
-                matchesEvent(event, filter) &&
-                event.content.toLowerCase().includes(search.toLowerCase())
-              : matchesEvent(event, filter),
-          ),
-        );
+        return current([...events, ...later])
+          .filter((event) =>
+            filters.some(({ search, ...filter }) =>
+              // The people picker's directory search: profiles by name.
+              search
+                ? event.kind === 0 &&
+                  matchesEvent(event, filter) &&
+                  event.content.toLowerCase().includes(search.toLowerCase())
+                : matchesEvent(event, filter),
+            ),
+          )
+          .map(eventDto);
       },
+      ...(shared ? { writer } : {}),
       memberAdministration: writer,
       channelLifecycle: writer,
       channelDetails: writer,
@@ -226,6 +256,7 @@ function setup(route?: string, { groups = true } = {}) {
     generation: 1,
     viewer: avery.pubkey,
     scope: "fixture",
+    origin: "https://community.example.org",
     session: owner.session,
   });
   const relayData = {
@@ -250,10 +281,11 @@ function setup(route?: string, { groups = true } = {}) {
         relay={relayData}
         navigator={navigator}
         navigation={navigation}
+        createGroupAgent={createGroupAgent}
       />
     </ToastProvider>,
   );
-  return { navigator, reads };
+  return { navigator, reads, session: owner.session };
 }
 
 it("lists the viewer's groups apart from the community's other groups", async () => {
@@ -556,59 +588,236 @@ it("keeps the members shown and clears added people when an add is unconfirmed",
   expect(screen.getByRole("alert")).toHaveTextContent(/may have taken effect/);
 });
 
-it("adds an agent a group owns as a guest and marks it as an agent", async () => {
-  const user = userEvent.setup();
-  setup(design);
-  relayed = (event) =>
-    event.kind === 9000
-      ? roster(
-          design,
-          avery.pubkey,
-          [
-            [avery.pubkey, "owner"],
-            [priya.pubkey, "member"],
-            [helper.pubkey, "guest"],
-          ],
-          1_700_000_100,
-        )
-      : [];
-  await user.click(await screen.findByRole("button", { name: /Add people/ }));
-  const dialog = await screen.findByRole("dialog", { name: "Add people" });
-  // The picker names its field as the dialog does, not as a message's.
-  expect(within(dialog).queryByText("To:")).toBeNull();
-  await user.type(
-    within(dialog).getByRole("combobox", { name: "People" }),
-    "Helper",
-  );
-  await user.click(await chooseable("Helper Bot"));
-  await user.click(within(dialog).getByRole("button", { name: "Add" }));
-  await vi.waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "Add people" })).toBeNull(),
-  );
-  expect(published.map(({ kind, tags }) => ({ kind, tags }))).toEqual([
-    {
-      kind: 9000,
-      tags: [
-        ["h", design],
-        ["p", helper.pubkey],
-        ["role", "guest"],
-      ],
-    },
-  ]);
-  const row = (await screen.findByText("Helper Bot")).closest(
-    ".buzz-preference-row",
-  ) as HTMLElement;
-  expect(await within(row).findByText("Agent")).toBeVisible();
-  // The relay keeps an agent a guest, so only removing it is offered.
+it("shows the verified owning group without adding the agent to the people roster", async () => {
+  later.push(receipt(design), profile(helper, { name: "Helper Bot" }));
+  setup(design, { shared: true });
+  expect(await screen.findByText("Helper Bot")).toBeVisible();
+  expect(screen.getByText("Owned by Design reviews")).toBeVisible();
+  expect(
+    await screen.findByRole("heading", { name: "Members · 2" }),
+  ).toBeVisible();
+  expect(published).toEqual([]);
+});
+
+const bindingTemplate = {
+  kind: 24246,
+  content: "",
+  tags: [
+    ["op", "bind"],
+    ["p", helper.pubkey],
+    ["a", `39000:${relay.pubkey}:${design}`],
+    ["u", "https://community.example.org/agent-bindings"],
+    ["ref", registration],
+  ],
+};
+
+function enroll(
+  reply: (attempt: number) => Record<string, unknown>,
+): NonNullable<Builderlab["createGroupAgent"]> {
+  let attempts = 0;
+  return (input) =>
+    enrollGroupAgent(input, registration, async (method, body) => {
+      if (method === "register-agent") {
+        expect(body).toMatchObject({
+          agent_name: "Helper Bot",
+          owner_group: { community: "community.example.org", group_id: design },
+          idempotency_key: registration,
+        });
+        return {
+          status: "REGISTER_AGENT_STATUS_UNATTESTED",
+          agent_id: registration,
+          agent_pubkey: helper.pubkey,
+        };
+      }
+      const proof = eventDto(JSON.parse(String(body.binding_request_json)));
+      expect(proof).toMatchObject({ ...bindingTemplate, pubkey: avery.pubkey });
+      expect(body.agent_pubkey).toBe(helper.pubkey);
+      return reply(++attempts);
+    });
+}
+
+async function startSharedAgent(user: ReturnType<typeof userEvent.setup>) {
   await user.click(
-    screen.getByRole("button", { name: "Options for Helper Bot" }),
+    await screen.findByRole("button", { name: "New shared agent" }),
+  );
+  const dialog = screen.getByRole("dialog", { name: "New shared agent" });
+  await user.type(
+    within(dialog).getByRole("textbox", { name: "Name" }),
+    "Helper Bot",
+  );
+  await user.click(
+    within(dialog).getByRole("button", { name: "Create agent" }),
+  );
+  return dialog;
+}
+
+it("shows bound setup as pending and discovers the active agent after retry", async () => {
+  const user = userEvent.setup();
+  const binding = receipt(design);
+  setup(design, {
+    shared: true,
+    createGroupAgent: enroll((attempt) => {
+      if (attempt === 1) later.push(binding);
+      else later.push(profile(helper, { name: "Helper Bot" }));
+      return {
+        status:
+          attempt === 1
+            ? "ATTEST_AGENT_STATUS_BOUND_PENDING_ACTIVATION"
+            : "ATTEST_AGENT_STATUS_ACTIVE",
+        binding_receipt_json: JSON.stringify(binding),
+      };
+    }),
+  });
+  const dialog = await startSharedAgent(user);
+  expect(await within(dialog).findByRole("status")).toHaveTextContent(
+    /still activating/,
   );
   expect(
-    await screen.findByRole("menuitem", { name: "Remove from group" }),
+    screen.queryByRole("button", { name: /Invite Helper Bot/ }),
+  ).toBeNull();
+  await user.click(within(dialog).getByRole("button", { name: "Retry setup" }));
+  expect(
+    await screen.findByRole("button", {
+      name: "Invite Helper Bot to a channel",
+    }),
   ).toBeVisible();
-  expect(screen.queryByRole("menuitem", { name: "Make admin" })).toBeNull();
-  expect(screen.queryByRole("menuitem", { name: "Make owner" })).toBeNull();
+  expect(screen.getByText("Owned by Design reviews")).toBeVisible();
 });
+
+it.each([
+  ["another group", receipt(ops)],
+  ["suspended", receipt(design, "suspended")],
+] as const)(
+  "refuses an active response carrying a %s receipt",
+  async (_case, binding) => {
+    const user = userEvent.setup();
+    setup(design, {
+      shared: true,
+      createGroupAgent: enroll(() => ({
+        status: "ATTEST_AGENT_STATUS_ACTIVE",
+        binding_receipt_json: JSON.stringify(binding),
+      })),
+    });
+    const dialog = await startSharedAgent(user);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      /could not be verified/,
+    );
+    expect(screen.queryByText("Owned by Design reviews")).toBeNull();
+  },
+);
+
+function destinationRecords(
+  role: "owner" | "admin" | "member" | "guest",
+  adminAdds = false,
+) {
+  const owner = role === "owner" ? avery.pubkey : taylor.pubkey;
+  const members: [string, string][] = [[owner, "owner"]];
+  if (owner !== avery.pubkey) members.push([avery.pubkey, role]);
+  return [
+    signed(relay, {
+      kind: 39000,
+      content: "",
+      tags: [
+        ["d", destination],
+        ["t", "stream"],
+        ["name", "Project chat"],
+        ["public"],
+        ...(adminAdds ? [["admin_adds"]] : []),
+      ],
+    }),
+    ...roster(destination, owner, members).map((event) =>
+      signed(relay, {
+        ...event,
+        tags: event.tags.map((tag) => (tag[0] === "t" ? ["t", "stream"] : tag)),
+      }),
+    ),
+  ];
+}
+
+it.each(["owner", "admin", "member"] as const)(
+  "invites a verified agent to a chat as a group %s",
+  async (role) => {
+    const since = 1_700_000_100;
+    const owner = role === "owner" ? avery.pubkey : taylor.pubkey;
+    const members: [string, string][] = [[owner, "owner"]];
+    if (owner !== avery.pubkey) members.push([avery.pubkey, role]);
+    later.push(
+      receipt(design),
+      ...roster(design, owner, members, since),
+      ...destinationRecords(role),
+    );
+    const { session } = setup(design, { shared: true });
+    session.channels.ensureList();
+    await vi.waitFor(() =>
+      expect(session.channels.list().channels).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: destination, viewerRole: role }),
+        ]),
+      ),
+    );
+    relayed = () =>
+      roster(destination, owner, [...members, [helper.pubkey, "bot"]], since);
+    await inviteGroupAgent(
+      session,
+      { relay: relay.pubkey, group: design },
+      { pubkey: helper.pubkey, channelId: destination },
+      new AbortController().signal,
+    );
+    expect(published).toEqual([
+      expect.objectContaining({
+        kind: 9000,
+        tags: expect.arrayContaining([
+          ["h", destination],
+          ["p", helper.pubkey],
+        ]),
+      }),
+    ]);
+    expect(
+      await screen.findByRole("heading", {
+        name: `Members · ${members.length}`,
+      }),
+    ).toBeVisible();
+  },
+);
+
+it.each(["group role removed", "channel admins only"] as const)(
+  "does not send the invite when %s",
+  async (failure) => {
+    later.push(
+      receipt(design),
+      ...destinationRecords("member", failure === "channel admins only"),
+    );
+    if (failure === "group role removed")
+      later.push(
+        ...roster(
+          design,
+          taylor.pubkey,
+          [[taylor.pubkey, "owner"]],
+          1_700_000_100,
+        ),
+      );
+    const { session } = setup(design, { shared: true });
+    session.channels.ensureList();
+    await vi.waitFor(() =>
+      expect(session.channels.list().channels).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: destination })]),
+      ),
+    );
+    await expect(
+      inviteGroupAgent(
+        session,
+        { relay: relay.pubkey, group: design },
+        { pubkey: helper.pubkey, channelId: destination },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(
+      failure === "group role removed"
+        ? /current group role/
+        : /cannot add members/,
+    );
+    expect(published).toEqual([]);
+  },
+);
 
 it("fails a role change someone else made first instead of reporting it done", async () => {
   const user = userEvent.setup();
