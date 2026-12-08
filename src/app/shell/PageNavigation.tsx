@@ -262,7 +262,6 @@ function PluginPageRow({
     [setDragRef, setDropRef],
   );
   const menuTrigger = useRef<HTMLButtonElement>(null);
-  const focusAfterUnpin = useRef<HTMLElement | undefined>(undefined);
   return (
     <div
       ref={rowRef}
@@ -285,21 +284,18 @@ function PluginPageRow({
             />
           )}
         />
-        <MenuPopup
-          align="end"
-          aria-label={`Actions for ${label}`}
-          finalFocus={() => focusAfterUnpin.current ?? true}
-        >
+        <MenuPopup align="end" aria-label={`Actions for ${label}`}>
           <MenuItem
             onClick={() => {
-              const heading = menuTrigger.current
+              const trigger = menuTrigger.current;
+              const heading = trigger
                 ?.closest("[data-sidebar-section]")
                 ?.querySelector<HTMLElement>("summary");
-              focusAfterUnpin.current = pinned
-                ? (heading ?? undefined)
-                : undefined;
               togglePin();
-              if (pinned) requestAnimationFrame(() => heading?.focus());
+              if (pinned && trigger)
+                requestAnimationFrame(() => {
+                  if (!trigger.isConnected) heading?.focus();
+                });
             }}
           >
             <MenuIcon>
