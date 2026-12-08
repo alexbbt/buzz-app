@@ -709,26 +709,52 @@ it.each([17, "ATTEST_AGENT_STATUS_BOUND_PENDING_ACTIVATION"])(
   },
 );
 
+const registrationRefused = {
+  endpoint: "/register-agent",
+  httpStatus: 200,
+  response: { status: 7 },
+  error: /current group role/,
+};
+
 it.each([
   {
-    failure: "definitive refusal",
-    status: 200,
-    error: /current group role/,
-    replay: false,
+    scenario: "a definitive first refusal",
+    failures: [registrationRefused],
+    distinctKeys: 2,
   },
   {
-    failure: "uncertain registration",
-    status: 503,
-    error: /HTTP 503/,
-    replay: true,
+    scenario: "a refused replay after an uncertain registration",
+    failures: [
+      {
+        endpoint: "/register-agent",
+        httpStatus: 503,
+        response: {},
+        error: /HTTP 503/,
+      },
+      registrationRefused,
+    ],
+    distinctKeys: 1,
+  },
+  {
+    scenario: "a refused attestation",
+    failures: [
+      {
+        endpoint: "/attest-agent",
+        httpStatus: 200,
+        response: { status: 12 },
+        error: /refused to activate/,
+      },
+    ],
+    distinctKeys: 1,
   },
 ])(
-  "signs in on create and handles retry after $failure",
-  async ({ status, error, replay }) => {
+  "signs in on create and handles retry after $scenario",
+  async ({ failures, distinctKeys }) => {
     vi.stubEnv("VITE_BUZZ_BUILDERLAB_URL", "https://builderlab.example");
     const user = userEvent.setup();
     const keys: string[] = [];
     const binding = receipt(design);
+    const remainingFailures = [...failures];
     const provider = createTestSession(
       async () => ({
         revision: "session",
@@ -743,22 +769,27 @@ it.each([
       undefined,
       {
         async request({ url, body }) {
-          if (url.endsWith("/register-agent")) {
-            keys.push(JSON.parse(String(body)).idempotency_key);
+          const registering = url.endsWith("/register-agent");
+          if (registering) keys.push(JSON.parse(String(body)).idempotency_key);
+          const failure = remainingFailures[0];
+          if (failure && url.endsWith(failure.endpoint)) {
+            remainingFailures.shift();
             return {
-              status: keys.length === 1 ? status : 200,
+              status: failure.httpStatus,
               headers: {},
-              body: JSON.stringify(
-                keys.length === 1
-                  ? { status: 7 }
-                  : {
-                      status: 1,
-                      agent_id: registration,
-                      agent_pubkey: helper.pubkey,
-                    },
-              ),
+              body: JSON.stringify(failure.response),
             };
           }
+          if (registering)
+            return {
+              status: 200,
+              headers: {},
+              body: JSON.stringify({
+                status: 1,
+                agent_id: registration,
+                agent_pubkey: helper.pubkey,
+              }),
+            };
           expect(url).toMatch(/\/attest-agent$/);
           later.push(binding, profile(helper, { name: "Helper Bot" }));
           return {
@@ -778,17 +809,19 @@ it.each([
       createGroupAgent: createAgentClient(provider, null).createGroupAgent,
     });
     const dialog = await startSharedAgent(user);
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(error);
-    await user.click(
-      within(dialog).getByRole("button", { name: "Create agent" }),
-    );
+    for (const { error } of failures) {
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(error);
+      await user.click(
+        within(dialog).getByRole("button", { name: "Create agent" }),
+      );
+    }
     expect(
       await screen.findByRole("button", {
         name: "Invite Helper Bot to a channel",
       }),
     ).toBeVisible();
-    expect(keys).toHaveLength(2);
-    expect(keys[0] === keys[1]).toBe(replay);
+    expect(keys).toHaveLength(failures.length + 1);
+    expect(new Set(keys).size).toBe(distinctKeys);
   },
 );
 
