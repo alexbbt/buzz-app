@@ -274,6 +274,37 @@ access and resolve the link again. Settings resumes an ordinary Channels visit.
 If Settings covered a contributed page, Buzz rechecks the link and preserves the
 page's local state when the same page and route return.
 
+## Notification sound selection
+
+On hosts with `notifications.soundSelector`, a plugin can choose a bundled sound
+for an existing alert without producing another notification. Check the capability
+before registering. Keep the selector synchronous and side-effect-free:
+
+```js
+ctx.notifications.soundSelector({
+  id: "sound-choice",
+  select({ target, category }) {
+    if (target.kind === "conversation" && category === "mention") return "ping";
+    return undefined; // Keep the category default.
+  },
+});
+```
+
+Selectors run only after OS acceptance and all existing eligibility and audio
+checks. They cannot enable a disabled category, override Mute, the master alerts
+or Sound switches, or a category set to Silent. Names come from
+`notifications.soundNames()`; Silent is not a selectable override. The first
+valid name in contribution-key order wins; throws, unsupported values and
+`undefined` decline. Disabling or removing a selector restores the default,
+including for an OS submission still in flight. No choices are stored by the
+host: plugins own their UI and personal persistence.
+
+For a user-initiated preview, call `notifications.previewSound(name)`. Its return
+value stops the preview; call it before another preview and when its UI closes or
+changes conversation/community. The host also stops it on account changes,
+master alerts/Sound off, completion and plugin disposal. Previewing sends no OS
+notification. These methods are part of the existing `Notifications` author type.
+
 ## Speech providers
 
 The host owns speech to text end to end: the microphone, a WebRTC peer
