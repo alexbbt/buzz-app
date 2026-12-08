@@ -187,3 +187,13 @@ html[data-window-blur]
   [data-sidebar-card] {
   --surface-panel: var(--blur-spike-sidebar-card);
 }
+/* Blur spike: the conversation floats as a centered column, so the blurred
+   desktop shows on both sides of it (mockup: ~730px card). */
+html[data-window-blur]
+  #main-content
+  > [data-panel-cards]
+  > :first-child
+  > .panel {
+  max-width: 45.5rem;
+  margin-inline: auto;
+}
