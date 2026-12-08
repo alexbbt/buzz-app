@@ -436,3 +436,59 @@ test("a click in history resumes typing, except after a text selection or during
   await page.mouse.click(text.x + 2, text.y);
   await expect(input).toBeFocused();
 });
+
+// Browser boundary: the real composer's Up must return to the clicked message,
+// not jump to the newest one, so reading resumes where it was.
+test.describe("reading place", () => {
+  test.use({ historyCounts: { alpha: 3, beta: 0 } });
+
+  test("Up after a click in history returns to the clicked message", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    const input = page.getByRole("textbox", {
+      name: "Message #Alpha",
+      exact: true,
+    });
+    const history = page.getByRole("region", {
+      name: "Channel message history",
+      exact: true,
+    });
+    // Message text in an older row, in page coordinates, with that row's id.
+    const older = await history.evaluate((scroller) => {
+      const rows = [...scroller.querySelectorAll("[data-message-id]")];
+      const visible = scroller.getBoundingClientRect();
+      for (const row of rows.slice(0, -1).reverse()) {
+        const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if ((node.textContent ?? "").trim().length < 4) continue;
+          if (node.parentElement?.closest("button, a, time")) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const box = range.getClientRects()[0];
+          if (box && box.top > visible.top && box.bottom < visible.bottom)
+            return {
+              id: row.getAttribute("data-message-id"),
+              x: box.left + 2,
+              y: box.top + box.height / 2,
+            };
+        }
+      }
+      return null;
+    });
+    expect(older, "history shows an older message's text").not.toBeNull();
+    await page.mouse.click(older.x, older.y);
+    await expect(input).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          document.activeElement
+            ?.closest("[data-message-id]")
+            ?.getAttribute("data-message-id"),
+        ),
+      )
+      .toBe(older.id);
+  });
+});

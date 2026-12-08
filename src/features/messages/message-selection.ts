@@ -105,6 +105,31 @@ export function selectNewestMessage(list: HTMLElement | null | undefined) {
   return true;
 }
 
+/** The message a click left for its composer, which Up returns to once. */
+let held: { list: HTMLElement; id: string } | undefined;
+
+/** Remember a clicked row as the reading place, or forget it (none). */
+export function holdReadingPlace(row?: Element | null) {
+  const element = row?.closest<HTMLElement>(ROW);
+  const list = element && listFor(element);
+  const id = element?.dataset.messageId;
+  held = list && id ? { list, id } : undefined;
+}
+
+/**
+ * Selects the message a click left this list's composer from, so reading
+ * resumes where it was; false when nothing is held here or it is gone.
+ */
+export function selectHeldMessage(list: HTMLElement | null | undefined) {
+  const place = held;
+  held = undefined;
+  if (!list?.isConnected || place?.list !== list) return false;
+  const row = rowsIn(list).find((row) => row.dataset.messageId === place.id);
+  if (!row) return false;
+  selectMessage(row);
+  return true;
+}
+
 export type SelectedMessage = Readonly<{
   element: HTMLElement;
   row: ChannelMessage;

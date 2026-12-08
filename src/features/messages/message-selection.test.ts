@@ -7,7 +7,9 @@ import {
   moveMessageSelection,
   reactionTrigger,
   registerMessageList,
+  holdReadingPlace,
   selectedMessage,
+  selectHeldMessage,
   selectNewestMessage,
   type MessageList,
 } from "./message-selection";
@@ -182,4 +184,20 @@ it("leaves keys native while the newest message is scrolled out of the window", 
   box("two")?.focus();
   expect(key(list, "ArrowDown")).toBe(false);
   expect(document.activeElement).toBe(box("two"));
+});
+
+it("returns once to a held reading place in its own list", () => {
+  const { list, box } = fixture();
+  const other = fixture(["four"]);
+  holdReadingPlace(box("one"));
+  // Another list's composer does not take this list's place.
+  expect(selectHeldMessage(other.list)).toBe(false);
+  holdReadingPlace(box("one")?.querySelector("span"));
+  expect(selectHeldMessage(list)).toBe(true);
+  expect(document.activeElement).toBe(box("one"));
+  expect(selectHeldMessage(list)).toBe(false);
+  // A row that has since unmounted falls back to the caller's default.
+  holdReadingPlace(box("two"));
+  box("two")?.parentElement?.remove();
+  expect(selectHeldMessage(list)).toBe(false);
 });

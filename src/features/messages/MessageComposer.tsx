@@ -25,7 +25,7 @@ import { useTypingBroadcast } from "./useTypingBroadcast";
 import { TypingIndicator } from "./TypingIndicator";
 import { useEffectEvent } from "react";
 import { useMessageEditScope } from "./MessageEditScope";
-import { selectNewestMessage } from "./message-selection";
+import { selectHeldMessage, selectNewestMessage } from "./message-selection";
 import { useMessageDeletion } from "./MessageManagement";
 import { animate, useReducedMotion } from "motion/react";
 import {
@@ -4356,12 +4356,14 @@ function Composer({
                   !valueRef.current.gifs?.length &&
                   !attachments.items.length
                 ) {
-                  // The default selects the newest message; the preference
-                  // and ⌘↑ edit using the same conversation-scoped lookup.
+                  // The default selects the message a click left, else the
+                  // newest; the preference and ⌘↑ edit using the same
+                  // conversation-scoped lookup.
                   if (
                     !event.metaKey &&
                     !editWithUpArrow &&
-                    selectNewestMessage(editScope?.list.current)
+                    (selectHeldMessage(editScope?.list.current) ||
+                      selectNewestMessage(editScope?.list.current))
                   ) {
                     event.preventDefault();
                     return;

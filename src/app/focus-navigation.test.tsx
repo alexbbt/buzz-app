@@ -10,6 +10,12 @@ import {
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  registerMessageList,
+  selectHeldMessage,
+  type MessageList,
+} from "../features/messages/message-selection";
+import type { ChannelMessage } from "../features/relay/contracts";
 import { installComposerClickFocus } from "./focus-navigation";
 
 let uninstall: (() => void) | undefined;
@@ -396,4 +402,46 @@ it("focus moved after a click but before its frame stands", async () => {
   scroller.focus();
   await settle();
   expect(scroller).toHaveFocus();
+});
+
+it("Up from the message box returns to the clicked message until typing starts", async () => {
+  const user = userEvent.setup();
+  render(<Shell />);
+  const [scroller, thread] = Array.from(
+    document.querySelectorAll<HTMLElement>("[data-message-scroller]"),
+  );
+  if (!scroller || !thread) throw new Error("no message lists");
+  const draft = screen.getByRole("textbox", { name: "Main draft" });
+  const list = {
+    row: (id: string) => ({ id }) as ChannelMessage,
+    newest: () => "a",
+    composer: () => draft,
+  } as unknown as MessageList;
+  const unregister = [
+    registerMessageList(scroller, list),
+    registerMessageList(thread, list),
+  ];
+  const message = screen.getByText("Main message");
+  await user.click(message);
+  await settle();
+  expect(draft).toHaveFocus();
+  // Only this conversation's list takes the place back, once.
+  expect(selectHeldMessage(thread)).toBe(false);
+  await user.click(message);
+  await settle();
+  expect(selectHeldMessage(scroller)).toBe(true);
+  expect(message).toHaveFocus();
+  expect(selectHeldMessage(scroller)).toBe(false);
+  // Typed text starts a new message, so Up means the newest one again.
+  await user.click(message);
+  await settle();
+  await user.keyboard("x");
+  expect(selectHeldMessage(scroller)).toBe(false);
+  // A click on shared chrome leaves no reading place behind.
+  await user.click(message);
+  await settle();
+  await user.click(screen.getByText("Channels"));
+  await settle();
+  expect(selectHeldMessage(scroller)).toBe(false);
+  for (const done of unregister) done();
 });

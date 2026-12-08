@@ -1,4 +1,5 @@
 import { focusWithKeyboard } from "../shared/design-system/useKeyboardFocusVisibility";
+import { holdReadingPlace } from "../features/messages/message-selection";
 
 const PRIMARY = "[data-main-workspace], [data-solo-focus-pane]";
 const WORKSPACE = `${PRIMARY}, [data-panel-workspace]`;
@@ -167,6 +168,8 @@ export function installComposerClickFocus() {
     // The press itself may end the composition (its editor blurs), so note it
     // now, before focus moves.
     interrupted = composing;
+    // Only a click that resumes typing leaves a reading place behind.
+    holdReadingPlace(null);
   };
   const cancel = () => {
     if (frame !== undefined) cancelAnimationFrame(frame);
@@ -223,16 +226,23 @@ export function installComposerClickFocus() {
         ? composerIn(pane)
         : (composerIn(from) ??
           composerIn(main?.querySelector<HTMLElement>(PRIMARY) ?? main));
-      composer?.focus({ preventScroll: true });
+      if (!composer) return;
+      composer.focus({ preventScroll: true });
+      // Up from the empty message box goes back to the clicked message.
+      holdReadingPlace(pane ? target : null);
     });
   };
+  // Typing starts composing; Up afterwards means the newest message again.
+  const typed = () => holdReadingPlace(null);
   window.addEventListener("pointerdown", down, true);
   window.addEventListener("keydown", key, true);
   window.addEventListener("focusin", cancel, true);
   window.addEventListener("compositionstart", compose, true);
   window.addEventListener("compositionend", compose, true);
   window.addEventListener("click", click);
+  window.addEventListener("beforeinput", typed, true);
   return () => {
+    window.removeEventListener("beforeinput", typed, true);
     window.removeEventListener("pointerdown", down, true);
     window.removeEventListener("keydown", key, true);
     window.removeEventListener("focusin", cancel, true);
@@ -240,5 +250,6 @@ export function installComposerClickFocus() {
     window.removeEventListener("compositionend", compose, true);
     window.removeEventListener("click", click);
     if (frame !== undefined) cancelAnimationFrame(frame);
+    holdReadingPlace(null);
   };
 }
