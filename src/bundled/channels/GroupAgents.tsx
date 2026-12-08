@@ -70,7 +70,10 @@ export function GroupAgents({
               found.map(({ pubkey }) => pubkey),
               "foreground",
             )
-            .catch(() => {});
+            .catch(() => {
+              if (!signal.aborted)
+                setError("Shared agent profiles couldn't load.");
+            });
       },
       () => {
         if (!signal.aborted) {

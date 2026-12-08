@@ -7,6 +7,11 @@ import {
 import { requireGroupRole } from "../../../features/group-agents/community";
 import { hasEventProof } from "../../../features/relay/events";
 import type { RelaySession } from "../../../features/relay/session";
+import {
+  clearRegistration,
+  registrationRequestWasRefused,
+  type RegistrationIntent,
+} from "./registration";
 
 export type GroupEnrollment = Readonly<{
   session: RelaySession;
@@ -23,7 +28,7 @@ type EnrollmentRequest = (
 
 export async function enrollGroupAgent(
   input: GroupEnrollment,
-  idempotencyKey: string,
+  beginRegistration: () => RegistrationIntent,
   request: EnrollmentRequest,
 ) {
   const { session, owner, community, name, signal } = input;
@@ -34,13 +39,14 @@ export async function enrollGroupAgent(
   await requireGroupRole(session, owner, signal);
   const url = new URL(community);
   url.protocol = "wss:";
-  const registered = await request("register-agent", {
+  signal.throwIfAborted();
+  const intent = beginRegistration();
+  const pending = await registerGroupAgent(request, intent, {
     agent_name: name,
-    idempotency_key: idempotencyKey,
+    idempotency_key: intent.key,
     runtime: "AGENT_RUNTIME_KGOOSE",
     owner_group: { community: url.host, group_id: owner.group },
   });
-  const pending = registeredAgent(registered);
   const template = groupBindingRequest(owner, url.href, pending);
   signal.throwIfAborted();
   const proof = await sign(template);
@@ -55,27 +61,63 @@ export async function enrollGroupAgent(
     community_url: url.href,
     binding_request_json: JSON.stringify(proof),
   });
-  return readAttestation(attested, owner, pending.pubkey);
+  const result = readAttestation(attested, owner, pending.pubkey);
+  if (result.status === "active") clearRegistration(intent);
+  return result;
 }
 
-function registeredAgent(result: Record<string, unknown>) {
-  switch (result.status) {
-    case 1:
-    case "REGISTER_AGENT_STATUS_UNATTESTED":
-      if (
-        typeof result.agent_id === "string" &&
-        typeof result.agent_pubkey === "string"
-      )
-        return { id: result.agent_id, pubkey: result.agent_pubkey };
-      break;
-    case "REGISTER_AGENT_STATUS_NOT_GROUP_MEMBER":
-      throw new Error(
-        "You need a current group role to create a shared agent.",
-      );
-    case "REGISTER_AGENT_STATUS_ROSTER_UNAVAILABLE":
-      throw new Error("The group roster couldn't be verified. Try again.");
+const refusal = "The provider refused to register this group agent.";
+const missingRole = "You need a current group role to create a shared agent.";
+const unavailableRoster = "The group roster couldn't be verified. Try again.";
+const registrationRefusals = new Map<unknown, string>([
+  [2, refusal],
+  ["REGISTER_AGENT_STATUS_FEATURE_DISABLED", refusal],
+  [3, refusal],
+  ["REGISTER_AGENT_STATUS_TOO_MANY_OPEN_REGISTRATIONS", refusal],
+  [4, refusal],
+  ["REGISTER_AGENT_STATUS_TOO_MANY_AGENTS", refusal],
+  [5, refusal],
+  ["REGISTER_AGENT_STATUS_IDEMPOTENCY_CONFLICT", refusal],
+  [6, refusal],
+  ["REGISTER_AGENT_STATUS_BESTIE_ALREADY_EXISTS", refusal],
+  [7, missingRole],
+  ["REGISTER_AGENT_STATUS_NOT_GROUP_MEMBER", missingRole],
+  [8, unavailableRoster],
+  ["REGISTER_AGENT_STATUS_ROSTER_UNAVAILABLE", unavailableRoster],
+]);
+
+async function registerGroupAgent(
+  request: EnrollmentRequest,
+  intent: RegistrationIntent,
+  body: Record<string, unknown>,
+) {
+  let result: Record<string, unknown>;
+  try {
+    result = await request("register-agent", body);
+  } catch (error) {
+    if (registrationRequestWasRefused(error)) clearRefusedRegistration(intent);
+    throw error;
   }
-  throw new Error("The provider refused to register this group agent.");
+  const refused = registrationRefusals.get(result.status);
+  if (refused) {
+    clearRefusedRegistration(intent);
+    throw new Error(refused);
+  }
+  if (
+    (result.status !== 1 &&
+      result.status !== "REGISTER_AGENT_STATUS_UNATTESTED") ||
+    typeof result.agent_id !== "string" ||
+    typeof result.agent_pubkey !== "string"
+  )
+    throw new Error(
+      "Registration wasn't confirmed. Retry the same name to recover the original request.",
+    );
+  return { id: result.agent_id, pubkey: result.agent_pubkey };
+}
+
+function clearRefusedRegistration(intent: RegistrationIntent) {
+  // A refusal of a replay can follow an earlier successful registration.
+  if (!intent.replayed) clearRegistration(intent);
 }
 
 function readAttestation(
@@ -83,19 +125,18 @@ function readAttestation(
   owner: GroupAddress,
   pubkey: string,
 ) {
-  const status: "pending" | "active" =
-    attested.status === "ATTEST_AGENT_STATUS_BOUND_PENDING_ACTIVATION"
-      ? "pending"
-      : "active";
-  if (
-    status === "active" &&
-    ![1, "ATTEST_AGENT_STATUS_ACTIVE"].includes(
-      attested.status as string | number,
-    )
-  )
+  const status = attestationStatuses.get(attested.status);
+  if (!status)
     throw new Error("The provider refused to activate this group agent.");
   return {
     ...confirmGroupBinding(attested.binding_receipt_json, owner, pubkey),
     status,
   };
 }
+
+const attestationStatuses = new Map<unknown, "pending" | "active">([
+  [1, "active"],
+  ["ATTEST_AGENT_STATUS_ACTIVE", "active"],
+  [17, "pending"],
+  ["ATTEST_AGENT_STATUS_BOUND_PENDING_ACTIVATION", "pending"],
+]);

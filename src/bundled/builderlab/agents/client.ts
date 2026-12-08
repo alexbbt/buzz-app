@@ -22,6 +22,7 @@ import {
 import {
   clearRegistration,
   registrationIntent,
+  registrationRequestWasRefused,
   type RegistrationIntent,
 } from "./registration";
 
@@ -693,23 +694,22 @@ export function createAgentClient(
       ]);
       const name = input.name.trim();
       if (!AGENT_NAME.test(name)) throw new Error(INVALID_NAME);
+      await session.ensureSignedIn(signal);
       const credential = await remoteCredential(signal);
       const target = sessionTarget(session);
       await link(signal);
       check(credential, signal);
-      const intent = registrationIntent(
-        target,
-        credential.account.subject,
-        name,
-        { community: input.community, group: input.owner.group },
-      );
-      const result = await enrollGroupAgent(
+      return enrollGroupAgent(
         { ...input, name, signal },
-        intent.key,
+        () => {
+          check(credential, signal);
+          return registrationIntent(target, credential.account.subject, name, {
+            community: input.community,
+            group: input.owner.group,
+          });
+        },
         (path, body) => request(path, body, signal, credential),
       );
-      if (result.status === "active") clearRegistration(intent);
-      return result;
     },
     async register(
       name: string,
@@ -747,11 +747,7 @@ export function createAgentClient(
           signal,
         );
       } catch (error) {
-        if (
-          error instanceof Error &&
-          "status" in error &&
-          [400, 401, 403, 404, 409, 422].includes(Number(error.status))
-        ) {
+        if (registrationRequestWasRefused(error)) {
           clearRegistration(intent);
         } else if (error instanceof Error && error.name !== "AbortError") {
           throw new Error(

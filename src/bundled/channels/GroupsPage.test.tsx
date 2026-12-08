@@ -7,7 +7,9 @@ import type { PageNavigation } from "../../features/navigation/service";
 import { eventDto, type RelayEvent } from "../../features/relay/events";
 import { inviteGroupAgent } from "../../features/group-agents/community";
 import { enrollGroupAgent } from "../builderlab/agents/group-enrollment";
+import { createAgentClient } from "../builderlab/agents/client";
 import type { Builderlab } from "../builderlab/service";
+import { createTestSession } from "../builderlab/test-helpers";
 import { matchesEvent } from "../../features/relay/projection";
 import type { RelayData } from "../../features/relay/service";
 import { createRelaySession } from "../../features/relay/session";
@@ -53,6 +55,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   Reflect.deleteProperty(HTMLElement.prototype, "showPopover");
   Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   for (const stop of stops.splice(0)) stop();
@@ -208,10 +211,12 @@ function setup(
     groups = true,
     shared = false,
     createGroupAgent,
+    failProfileRead,
   }: {
     groups?: boolean;
     shared?: boolean;
     createGroupAgent?: Builderlab["createGroupAgent"];
+    failProfileRead?: () => boolean;
   } = {},
 ) {
   const reads: Record<string, unknown>[] = [];
@@ -230,6 +235,14 @@ function setup(
       media: () => undefined,
       async query(filters) {
         reads.push(...filters);
+        if (
+          filters.some(
+            ({ kinds, authors }) =>
+              kinds?.includes(0) && authors?.includes(helper.pubkey),
+          ) &&
+          failProfileRead?.()
+        )
+          throw new Error("Profile read unavailable");
         return current([...events, ...later])
           .filter((event) =>
             filters.some(({ search, ...filter }) =>
@@ -616,24 +629,34 @@ function enroll(
 ): NonNullable<Builderlab["createGroupAgent"]> {
   let attempts = 0;
   return (input) =>
-    enrollGroupAgent(input, registration, async (method, body) => {
-      if (method === "register-agent") {
-        expect(body).toMatchObject({
-          agent_name: "Helper Bot",
-          owner_group: { community: "community.example.org", group_id: design },
-          idempotency_key: registration,
+    enrollGroupAgent(
+      input,
+      () => ({ key: registration, storageKey: registration }),
+      async (method, body) => {
+        if (method === "register-agent") {
+          expect(body).toMatchObject({
+            agent_name: "Helper Bot",
+            owner_group: {
+              community: "community.example.org",
+              group_id: design,
+            },
+            idempotency_key: registration,
+          });
+          return {
+            status: "REGISTER_AGENT_STATUS_UNATTESTED",
+            agent_id: registration,
+            agent_pubkey: helper.pubkey,
+          };
+        }
+        const proof = eventDto(JSON.parse(String(body.binding_request_json)));
+        expect(proof).toMatchObject({
+          ...bindingTemplate,
+          pubkey: avery.pubkey,
         });
-        return {
-          status: "REGISTER_AGENT_STATUS_UNATTESTED",
-          agent_id: registration,
-          agent_pubkey: helper.pubkey,
-        };
-      }
-      const proof = eventDto(JSON.parse(String(body.binding_request_json)));
-      expect(proof).toMatchObject({ ...bindingTemplate, pubkey: avery.pubkey });
-      expect(body.agent_pubkey).toBe(helper.pubkey);
-      return reply(++attempts);
-    });
+        expect(body.agent_pubkey).toBe(helper.pubkey);
+        return reply(++attempts);
+      },
+    );
 }
 
 async function startSharedAgent(user: ReturnType<typeof userEvent.setup>) {
@@ -651,37 +674,139 @@ async function startSharedAgent(user: ReturnType<typeof userEvent.setup>) {
   return dialog;
 }
 
-it("shows bound setup as pending and discovers the active agent after retry", async () => {
+it.each([17, "ATTEST_AGENT_STATUS_BOUND_PENDING_ACTIVATION"])(
+  "shows bound setup with status %s as pending and discovers the agent after retry",
+  async (pendingStatus) => {
+    const user = userEvent.setup();
+    const binding = receipt(design);
+    setup(design, {
+      shared: true,
+      createGroupAgent: enroll((attempt) => {
+        if (attempt === 1) later.push(binding);
+        else later.push(profile(helper, { name: "Helper Bot" }));
+        return {
+          status: attempt === 1 ? pendingStatus : "ATTEST_AGENT_STATUS_ACTIVE",
+          binding_receipt_json: JSON.stringify(binding),
+        };
+      }),
+    });
+    const dialog = await startSharedAgent(user);
+    expect(await within(dialog).findByRole("status")).toHaveTextContent(
+      /still activating/,
+    );
+    expect(
+      screen.queryByRole("button", { name: /Invite Helper Bot/ }),
+    ).toBeNull();
+    await user.click(
+      within(dialog).getByRole("button", { name: "Retry setup" }),
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: "Invite Helper Bot to a channel",
+      }),
+    ).toBeVisible();
+    expect(screen.getByText("Owned by Design reviews")).toBeVisible();
+  },
+);
+
+it.each([
+  {
+    failure: "definitive refusal",
+    status: 200,
+    error: /current group role/,
+    replay: false,
+  },
+  {
+    failure: "uncertain registration",
+    status: 503,
+    error: /HTTP 503/,
+    replay: true,
+  },
+])(
+  "signs in on create and handles retry after $failure",
+  async ({ status, error, replay }) => {
+    vi.stubEnv("VITE_BUZZ_BUILDERLAB_URL", "https://builderlab.example");
+    const user = userEvent.setup();
+    const keys: string[] = [];
+    const binding = receipt(design);
+    const provider = createTestSession(
+      async () => ({
+        revision: "session",
+        account: {
+          subject: "shared-agent-registrar",
+          email: "registrar@example.org",
+          canUseRemoteAgents: true,
+          canUseBuilderlabDecisions: false,
+          canUseHostedTranscription: false,
+        },
+      }),
+      undefined,
+      {
+        async request({ url, body }) {
+          if (url.endsWith("/register-agent")) {
+            keys.push(JSON.parse(String(body)).idempotency_key);
+            return {
+              status: keys.length === 1 ? status : 200,
+              headers: {},
+              body: JSON.stringify(
+                keys.length === 1
+                  ? { status: 7 }
+                  : {
+                      status: 1,
+                      agent_id: registration,
+                      agent_pubkey: helper.pubkey,
+                    },
+              ),
+            };
+          }
+          expect(url).toMatch(/\/attest-agent$/);
+          later.push(binding, profile(helper, { name: "Helper Bot" }));
+          return {
+            status: 200,
+            headers: {},
+            body: JSON.stringify({
+              status: 1,
+              binding_receipt_json: JSON.stringify(binding),
+            }),
+          };
+        },
+      },
+    );
+    stops.push(provider.dispose);
+    setup(design, {
+      shared: true,
+      createGroupAgent: createAgentClient(provider, null).createGroupAgent,
+    });
+    const dialog = await startSharedAgent(user);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(error);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Create agent" }),
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: "Invite Helper Bot to a channel",
+      }),
+    ).toBeVisible();
+    expect(keys).toHaveLength(2);
+    expect(keys[0] === keys[1]).toBe(replay);
+  },
+);
+
+it("can retry a failed shared agent profile read", async () => {
   const user = userEvent.setup();
-  const binding = receipt(design);
-  setup(design, {
-    shared: true,
-    createGroupAgent: enroll((attempt) => {
-      if (attempt === 1) later.push(binding);
-      else later.push(profile(helper, { name: "Helper Bot" }));
-      return {
-        status:
-          attempt === 1
-            ? "ATTEST_AGENT_STATUS_BOUND_PENDING_ACTIVATION"
-            : "ATTEST_AGENT_STATUS_ACTIVE",
-        binding_receipt_json: JSON.stringify(binding),
-      };
-    }),
-  });
-  const dialog = await startSharedAgent(user);
-  expect(await within(dialog).findByRole("status")).toHaveTextContent(
-    /still activating/,
+  let unavailable = true;
+  later.push(receipt(design), profile(helper, { name: "Helper Bot" }));
+  setup(design, { shared: true, failProfileRead: () => unavailable });
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    /shared agent profiles couldn't load/i,
   );
-  expect(
-    screen.queryByRole("button", { name: /Invite Helper Bot/ }),
-  ).toBeNull();
-  await user.click(within(dialog).getByRole("button", { name: "Retry setup" }));
+  unavailable = false;
+  await user.click(screen.getByRole("button", { name: "Try again" }));
   expect(
     await screen.findByRole("button", {
       name: "Invite Helper Bot to a channel",
     }),
   ).toBeVisible();
-  expect(screen.getByText("Owned by Design reviews")).toBeVisible();
 });
 
 it.each([

@@ -9,6 +9,7 @@ export type RegistrationIntent = Readonly<{
   storageKey: string;
   key: string;
   picture?: string;
+  replayed?: true;
 }>;
 
 /** Persist only the intent, never the credential or owner proof. */
@@ -48,6 +49,7 @@ export function registrationIntent(
     return {
       storageKey,
       key: saved.key,
+      ...(typeof input === "object" ? { replayed: true as const } : {}),
       ...(saved.picture ? { picture: saved.picture } : {}),
     };
   }
@@ -72,4 +74,12 @@ export function clearRegistration(intent: RegistrationIntent) {
   } catch {
     // Retaining a completed key is safe: the server replays the same identity.
   }
+}
+
+export function registrationRequestWasRefused(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "status" in error &&
+    [400, 401, 403, 404, 409, 422].includes(Number(error.status))
+  );
 }
