@@ -346,20 +346,16 @@ for (const [working, query, row] of [
                 agentAvatar.x + agentAvatar.width <= pill.x ||
                 agentAvatar.y + agentAvatar.height <= pill.y ||
                 agentAvatar.y >= pill.y + pill.height,
-              // Bubbles centre the avatar beside the byline; a flat list
+              // Bubbles top-align the avatar beside the byline; a flat list
               // centres the avatar on the first line's top edge.
               block:
                 density === "compact"
                   ? agentAvatar.y + agentAvatar.height / 2 - pill.y
-                  : agentAvatar.y +
-                    agentAvatar.height / 2 -
-                    (agentByline.y + agentByline.height / 2),
+                  : agentAvatar.y - agentByline.y,
               commentBlock:
                 density === "compact"
                   ? avatar.y + avatar.height / 2 - bubble.y
-                  : avatar.y +
-                    avatar.height / 2 -
-                    (byline.y + byline.height / 2),
+                  : avatar.y - byline.y,
             };
           },
           { message: density },

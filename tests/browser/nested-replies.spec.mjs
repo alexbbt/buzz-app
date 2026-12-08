@@ -401,10 +401,10 @@ async function hookFor(row) {
       .querySelector('[class*="messageAvatar"], [class*="audienceAvatar"]')
       .getBoundingClientRect();
     const center = (avatar.top + avatar.bottom) / 2;
-    // What the reply paints at its avatar's height: its byline (centered
-    // beside the avatar), or a bubble, photo, or file when no byline is shown.
-    // These are the painted boxes themselves, not the boxes that lay them out,
-    // which can be wider and end beside empty space.
+    // What the reply paints beside its avatar: its byline (top-aligned beside
+    // the avatar, ending at its vertical midpoint), or a bubble, photo, or file
+    // when no byline is shown. These are the painted boxes themselves, not the
+    // boxes that lay them out, which can be wider and end beside empty space.
     const painted = [
       ...item.querySelectorAll(
         '[class*="byline"], [class*="messageBubble"], [data-message-attachments] a',
@@ -413,7 +413,8 @@ async function hookFor(row) {
       .filter((element) => element.closest("li") === item)
       .map((element) => element.getBoundingClientRect())
       .filter(
-        (rect) => rect.width > 0 && rect.top <= center && rect.bottom >= center,
+        (rect) =>
+          rect.width > 0 && rect.top <= center + 1 && rect.bottom >= center - 1,
       );
     const left = box.left + parseFloat(line.left);
     const top = box.top + parseFloat(line.top);

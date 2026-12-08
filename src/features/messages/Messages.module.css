@@ -2333,7 +2333,7 @@ html[data-keyboard-navigation] .replyBranchCollapse:focus-visible {
   anchor-name: --reply-avatar, --reply-branch-avatar;
 }
 /* What a reply shows beside its avatar, which a hook from the other side
-   stops short of: a message's byline (since the avatar sits centered beside
+   stops short of: a message's byline (since the avatar sits top-aligned beside
    it), a bubble or attachment when no byline is shown, or an agents line. The
    outermost box counts, so agents lines inside a bubble leave the edge to the
    bubble. An agents line that is open, or shows its time, spans its whole
@@ -3322,7 +3322,7 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
   font-size: var(--text-body-sm);
   max-width: 100%;
   min-width: 0;
-  margin-top: var(--space-half);
+  margin-top: var(--space-1);
   padding: var(--space-3) var(--space-4);
   border-radius: var(--message-radius);
   background: var(--surface-message);
@@ -3412,7 +3412,7 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
   width: 100%;
 }
 
-/* Keep sent and received avatars centered beside their byline, above the bubble. */
+/* Keep sent and received avatars top-aligned beside their byline. */
 .messageAvatar {
   -webkit-user-select: none;
   user-select: none;
@@ -3602,8 +3602,6 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
   padding-top: var(--space-1);
 }
 .message .byline {
-  min-height: var(--size-message-avatar);
-  align-items: center;
   padding-inline-start: 0;
   font-size: var(--text-caption);
   line-height: var(--text-caption--line-height);
@@ -3660,8 +3658,6 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
 }
 :where(html[data-message-density="compact"]) .message .byline {
   @apply text-message;
-  min-height: 0;
-  align-items: baseline;
 }
 :where(html[data-message-density="compact"]) .message .byline time {
   @apply text-caption;
