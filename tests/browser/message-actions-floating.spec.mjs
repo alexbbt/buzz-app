@@ -847,6 +847,8 @@ test("compact timeline actions slide under the top edge, track scrolling and pre
     await expect(actions.getByRole("button").first()).toBeFocused();
     await page.keyboard.press("Shift+Tab");
     await expect(avatar).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(preview).toBeHidden();
   }
   await actions.evaluate((bar) => {
     const scroller = bar.closest("[data-message-scroller]");
@@ -1212,19 +1214,19 @@ test("long bubbles expand to 32px before the opposite avatar", async ({
   app,
 }) => {
   await open(page, app);
-  const received = app.append(
-    "primary",
-    "alpha",
-    "Received long message. ".repeat(30),
-    true,
-    false,
-  );
   const sent = app.append(
     "primary",
     "alpha",
     "Sent long message. ".repeat(30),
     true,
     true,
+  );
+  const received = app.append(
+    "primary",
+    "alpha",
+    "Received long message. ".repeat(30),
+    true,
+    false,
   );
   const bubble = (event) =>
     page.locator(

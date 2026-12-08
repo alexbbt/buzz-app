@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { Avatar } from "../../shared/design-system/ui/Avatar";
 import { RobotIcon } from "../../shared/design-system/icons";
-import { useMessageDensity } from "../../shared/theme/message-density";
 import styles from "./Messages.module.css";
 
 /** Incoming message geometry for work that has not published a response yet. */
@@ -26,10 +25,9 @@ export function AgentResponsePreview({
   layout?: "timeline" | "thread" | "continuation" | undefined;
   children: ReactNode;
 }) {
-  // A flat list's group avatar is on its first row; a continuation keeps only
+  // Every group's avatar sits on its first row; a continuation keeps only
   // the label, which names the row while its byline is omitted.
-  const flat = useMessageDensity() === "compact";
-  const hiddenAvatar = stackPrevious && flat;
+  const hiddenAvatar = stackPrevious;
   const avatars: typeof participants = participants.length
     ? participants.slice(0, 3)
     : [{ id: "primary", name, picture }];

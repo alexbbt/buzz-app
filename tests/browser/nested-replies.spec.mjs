@@ -397,16 +397,17 @@ async function hookFor(row) {
     const item = node.closest("li");
     const line = getComputedStyle(item, "::before");
     const box = item.getBoundingClientRect();
-    const avatar = node
+    const avatar = item
       .querySelector('[class*="messageAvatar"], [class*="audienceAvatar"]')
       .getBoundingClientRect();
     const center = (avatar.top + avatar.bottom) / 2;
-    // What the reply paints at its avatar's height: its bubble, or a photo or
-    // file under it. These are the painted boxes themselves, not the boxes
-    // that lay them out, which can be wider and end beside empty space.
+    // What the reply paints at its avatar's height: its byline (centered
+    // beside the avatar), or a bubble, photo, or file when no byline is shown.
+    // These are the painted boxes themselves, not the boxes that lay them out,
+    // which can be wider and end beside empty space.
     const painted = [
       ...item.querySelectorAll(
-        '[class*="messageBubble"], [data-message-attachments] a',
+        '[class*="byline"], [class*="messageBubble"], [data-message-attachments] a',
       ),
     ]
       .filter((element) => element.closest("li") === item)
@@ -989,17 +990,18 @@ for (const width of [1492, 1280, 1024, 700, 390])
     };
     await page.setViewportSize({ width, height: 950 });
     await expandAll();
-    // Stacked bubbles share one avatar, so only the last of a run hooks in.
+    // Stacked bubbles share one avatar on the first row, so only the first of a
+    // run hooks in.
     const hooks = await panel
       .locator(
-        `[data-message-id="${ids[9]}"], [data-message-id="${continuation.id}"]`,
+        `[data-message-id="${ids[8]}"], [data-message-id="${ids[9]}"], [data-message-id="${continuation.id}"]`,
       )
       .evaluateAll((rows) =>
         rows.map(
           (row) => getComputedStyle(row.closest("li"), "::before").content,
         ),
       );
-    expect(hooks).toEqual(["none", '""']);
+    expect(hooks).toEqual(['""', "none", "none"]);
     // A same-parent continuation keeps its full timestamp for assistive
     // technology without an inline clock or a bubble hover.
     const continuationRow = panel.locator(

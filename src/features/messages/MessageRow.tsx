@@ -1527,11 +1527,10 @@ function MessageRowContent({
             }
           >
             {/* A live append must not remove the reader's current focus target. */}
-            {/* Bubbles end a group with its avatar; a flat list starts with it. */}
-            {!renderMessage &&
-              (!(flat ? stackPrevious : stackNext) || avatarFocused) && (
-                <div className={styles.messageAvatar}>{avatar}</div>
-              )}
+            {/* Every group starts with its avatar beside the byline. */}
+            {!renderMessage && (!stackPrevious || avatarFocused) && (
+              <div className={styles.messageAvatar}>{avatar}</div>
+            )}
             {!renderMessage && flat && stackPrevious && (
               <span className={styles.continuationTime}>
                 <MessageTimestamp

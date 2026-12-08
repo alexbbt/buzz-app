@@ -400,10 +400,10 @@ it("keeps the byline name plain where profiles cannot open or the byline is scre
         stackPrevious
       />,
     );
-    // The continuation still has its avatar, but its byline is text only.
+    // A continuation omits the group avatar and keeps its byline as text only.
     expect(
-      screen.getByRole("button", { name: "View Mic profile" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: "View Mic profile" }),
+    ).toBeNull();
     const name = screen.getByText("Mic");
     expect(name.closest(".sr-only")).toBeInTheDocument();
     expect(name.closest('[role="button"]')).toBeNull();
@@ -3914,7 +3914,7 @@ it("lets a menu action in a list's shared menu open targets as its row", async (
 });
 
 it.each(["timeline", "thread", "continuation"] as const)(
-  "right-aligns own %s rows and keeps only the last grouped avatar",
+  "right-aligns own %s rows and keeps only the first grouped avatar",
   (layout) => {
     const props = {
       layout,
@@ -3929,19 +3929,19 @@ it.each(["timeline", "thread", "continuation"] as const)(
     };
     try {
       const { container, rerender } = renderDom(
-        <MessageRow {...props} stackNext />,
+        <MessageRow {...props} stackPrevious={false} stackNext />,
       );
       expect(container.querySelector("[data-own]")).toHaveTextContent("Root");
       expect(
         container.querySelector("[data-viewer-message]"),
       ).toHaveTextContent("Root");
       expect(
-        screen.queryByRole("button", { name: "View author profile" }),
-      ).toBeNull();
-      rerender(<MessageRow {...props} stackPrevious />);
-      expect(
         screen.getByRole("button", { name: "View author profile" }),
       ).toBeInTheDocument();
+      rerender(<MessageRow {...props} stackPrevious />);
+      expect(
+        screen.queryByRole("button", { name: "View author profile" }),
+      ).toBeNull();
       expect(
         container.querySelector("[data-viewer-message]"),
       ).toHaveTextContent("Root");
@@ -4023,7 +4023,7 @@ it.each(["timeline", "thread", "continuation"] as const)(
 it.each(["timeline", "thread", "continuation"] as const)(
   "retains a focused grouped avatar until focus leaves in %s rows",
   (layout) => {
-    const render = (stackNext: boolean) => (
+    const render = (stackPrevious: boolean) => (
       <>
         <button type="button">Elsewhere</button>
         <MessageRow
@@ -4035,7 +4035,7 @@ it.each(["timeline", "thread", "continuation"] as const)(
           day={false}
           retry={undefined}
           layout={layout}
-          stackNext={stackNext}
+          stackPrevious={stackPrevious}
         />
       </>
     );
