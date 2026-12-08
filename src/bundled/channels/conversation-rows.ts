@@ -10,10 +10,15 @@ export function needsYou(row: Element) {
   return row.querySelector(NEEDS_YOU) !== null;
 }
 
-/** Whether a row shows unread: it needs you, or it is bold with ordinary
- * backlog. Unread stepping stops at either. */
+/** Whether a row shows an unread cue: it needs you, its label is bold, or its
+ * tile has a dot. Unread stepping stops at any of these. A muted row or a plain
+ * tile can still carry the spoken unread status, so that status is not read. */
 const showsUnread = (row: Element) =>
-  needsYou(row) || row.querySelector("[data-channel-unread]") !== null;
+  needsYou(row) ||
+  !!row.closest("[data-channel-sidebar-row]")?.hasAttribute("data-ordinary") ||
+  row.querySelector(
+    '[data-channel-unread-title="true"], [data-tile-unread-dot]',
+  ) !== null;
 
 /** Team rows and Solo rows carry different id attributes; both are buttons. */
 const ROWS = "button[data-channel-id], button[data-solo-channel-id]";
