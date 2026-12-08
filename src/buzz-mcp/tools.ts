@@ -4067,7 +4067,7 @@ async function patch(reader: string, save: () => Promise<string>) {
   } catch (error) {
     if (error instanceof TextChanged)
       throw new Error(
-        `Another save changed the text while this call read it, so nothing was saved. Read it with ${reader} and edit again.`,
+        `Another save changed the text after this call read it, so nothing was saved. Read it with ${reader} and edit again.`,
       );
     // Written, then overtaken: the newer text may not hold the edits.
     const what = /^conflict:.*?\.(?= |$)/.exec(reason(error))?.[0];
