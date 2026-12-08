@@ -17,6 +17,8 @@ export type {
   HostBytePostResponse,
   HostSavedBytes,
   HostMcpServer,
+  WebhookGatewayError,
+  WebhookGatewayHost,
   McpHandler,
 } from "../features/host/service";
 export type {
@@ -46,6 +48,12 @@ export type {
 } from "../features/tours/service";
 export type { Backdrop, Backdrops } from "../features/backdrops/service";
 export type { Notices } from "../features/notices/service";
+export type {
+  DeviceSettings,
+  SettingSchema,
+  SettingState,
+  SettingValue,
+} from "../shared/device-settings";
 export type { SubjectLift } from "../features/messages/subject-lift";
 export type {
   PluginAccordionItem,
@@ -61,6 +69,7 @@ export type {
   PluginEmptyStateProps,
   PluginFieldProps,
   PluginIconButtonProps,
+  PluginIdentityRowProps,
   PluginInputProps,
   PluginKeyboardShortcutProps,
   PluginLoadingRegionProps,
@@ -73,11 +82,14 @@ export type {
   PluginMenuRadioGroup,
   PluginMenuSeparator,
   PluginMenuSubmenu,
+  PluginMessageListRowProps,
+  PluginNavigationItemProps,
   PluginPanelHeaderProps,
   PluginPopoverProps,
   PluginPreferenceRowProps,
   PluginPreviewCardProps,
   PluginRadioGroupProps,
+  PluginRelativeTimeProps,
   PluginSearchFieldProps,
   PluginSelectOption,
   PluginSelectProps,
@@ -90,6 +102,7 @@ export type {
   PluginTabsProps,
   PluginTooltipProps,
   PluginUi,
+  PluginUserStatusProps,
   PluginValueChipProps,
 } from "../features/plugin-ui/contract";
 export type {
