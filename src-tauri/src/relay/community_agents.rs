@@ -20,8 +20,10 @@ async fn read(
         url.query_pairs_mut().append_pair("after", cursor);
     } else {
         let info = relay_info(community).await?;
-        if info["buzz_v1"]["version"].as_u64() != Some(1)
-            || info["buzz_v1"]["base_path"].as_str() != Some("/buzz/v1")
+        let accessory = &info["buzz_v1"];
+        // Versions 1 and 2 share the directory contract.
+        if !matches!(accessory["version"].as_u64(), Some(1 | 2))
+            || accessory["base_path"].as_str() != Some("/buzz/v1")
         {
             return Ok(None);
         }
@@ -117,22 +119,44 @@ mod tests {
 
     #[tokio::test]
     async fn directory_uses_advertised_capability_and_signs_the_exact_scoped_url() {
+        for version in [1, 2] {
+            read_directory_at_version(version).await;
+        }
+    }
+
+    async fn read_directory_at_version(version: u64) {
         let community = community(true).await;
         let viewer = community.host.viewer().await.unwrap();
         let other_viewer = "34".repeat(32);
         let address = community.origin.as_str();
         let cursor = "ab".repeat(32);
+        let discovery = |version, base_path| {
+            json!({
+                "buzz_v1": {
+                    "version": version,
+                    "base_path": base_path,
+                    "retention_seconds": 2_592_000,
+                    "max_intents": 100,
+                    "eligible_kinds": [9, 40002, 45001, 45003]
+                }
+            })
+            .to_string()
+        };
         let server = community.serve(vec![
             reply("200 OK", "{}"),
-            reply(
-                "200 OK",
-                r#"{"buzz_v1":{"version":1,"base_path":"/buzz/v1"}}"#,
-            ),
+            reply("200 OK", &discovery(3, "/buzz/v1")),
+            reply("200 OK", &discovery(version, "/different")),
+            reply("200 OK", &discovery(version, "/buzz/v1")),
             reply("200 OK", r#"{"agents":[],"next_cursor":null}"#),
             reply("403 Forbidden", "authorization denied\n"),
         ]);
         let read_as = |viewer, after| read(&community.host, &community.fi, address, viewer, after);
-        assert!(read_as(&viewer, None).await.unwrap().is_none());
+        for unadvertised in ["missing capability", "unknown version", "wrong base path"] {
+            assert!(
+                read_as(&viewer, None).await.unwrap().is_none(),
+                "{unadvertised}"
+            );
+        }
         assert_eq!(read_as(&viewer, None).await.unwrap().unwrap().status, 200);
         assert!(read_as(&other_viewer, Some(&cursor)).await.is_err());
         assert!(read_as(&viewer, Some("key&unsafe")).await.is_err());
@@ -146,10 +170,13 @@ mod tests {
         );
 
         let heads = server.heads().await;
-        assert!(heads[..2].iter().all(|head| head.starts_with("GET / ")));
+        assert!(heads[..4].iter().all(|head| head.starts_with("GET / ")));
+        assert!(heads[..4]
+            .iter()
+            .all(|head| !head.lines().any(|line| line.starts_with("authorization:"))));
         let with_cursor = format!("/buzz/v1/community/agents?after={cursor}");
         let mut event_ids = Vec::new();
-        for (head, path) in heads[2..]
+        for (head, path) in heads[4..]
             .iter()
             .zip(["/buzz/v1/community/agents", &with_cursor])
         {
