@@ -16636,6 +16636,8 @@ it("does not resume spoken work already answered by a default final send", async
     controller.abort();
     await connection.close();
 
+    expect(f.runtime.sessions(pubkey)[0]?.status).toBe("Idle");
+
     await f.runtime.run({ ...f.delivery("Next independent request"), config });
     await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
     expect(inputText(f.starts()[0])).toContain("Next independent request");

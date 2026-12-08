@@ -5860,6 +5860,8 @@ export class CodexRuntime {
           }
           speechHandoff.push(handoff);
           continuing = true;
+        } else {
+          this.status(agent.key, key, "Idle", notice);
         }
       } else {
         for (const taken of active.requests) taken.failActivity(message(error));
