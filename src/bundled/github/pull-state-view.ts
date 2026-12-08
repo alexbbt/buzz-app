@@ -2,25 +2,28 @@
 // panel and links in messages, and an issue's in links.
 import {
   CheckCircleIcon,
-  CircleDashedIcon,
   GitHubIssueIcon,
   GitMergeIcon,
   GitPullRequestApprovedIcon,
+  GitPullRequestClosedIcon,
+  GitPullRequestDraftIcon,
   GitPullRequestIcon,
   XCircleIcon,
 } from "../../shared/design-system/icons/index";
 import type { PullState } from "./pull-states";
 
+/** GitHub's own glyphs for a pull request's states. */
 export const stateIcons = {
   open: GitPullRequestIcon,
-  draft: CircleDashedIcon,
-  closed: XCircleIcon,
+  draft: GitPullRequestDraftIcon,
+  closed: GitPullRequestClosedIcon,
   merged: GitMergeIcon,
 };
 
-/** A link's glyph for `state`. An open pull request with every approval it
- * needs gets a checked glyph of the same size. A draft keeps its own, as it
- * cannot merge either way. */
+/** A pull request's glyph for `state`, in links, the Solo sidebar and the
+ * chat's header. An open pull request with every approval it needs gets a
+ * checked glyph of the same size. A draft keeps its own, as it cannot merge
+ * either way. */
 export function pullLinkIcon(state: PullState | undefined) {
   if (state?.state === "open" && state.review === "approved")
     return GitPullRequestApprovedIcon;
@@ -28,7 +31,7 @@ export function pullLinkIcon(state: PullState | undefined) {
 }
 
 /** An issue's: one completed is checked off, as on GitHub, and one not
- * planned is crossed out, as a closed pull request is here. */
+ * planned is crossed out. */
 export const issueIcons = {
   open: GitHubIssueIcon,
   completed: CheckCircleIcon,

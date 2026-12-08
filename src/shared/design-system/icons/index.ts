@@ -218,6 +218,16 @@ export const GitPullRequestIcon = defineIcon(
   "tabler",
   TablerGitPullRequestIcon,
 );
+import TablerGitPullRequestClosedIcon from "@tabler/icons-react/dist/esm/icons/IconGitPullRequestClosed.mjs";
+export const GitPullRequestClosedIcon = defineIcon(
+  "tabler",
+  TablerGitPullRequestClosedIcon,
+);
+import TablerGitPullRequestDraftIcon from "@tabler/icons-react/dist/esm/icons/IconGitPullRequestDraft.mjs";
+export const GitPullRequestDraftIcon = defineIcon(
+  "tabler",
+  TablerGitPullRequestDraftIcon,
+);
 export const GitPullRequestApprovedIcon = defineIcon(
   "custom",
   GitPullRequestApprovedArtwork,

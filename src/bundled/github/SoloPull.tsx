@@ -12,7 +12,7 @@ import type { RelaySession } from "../../features/relay/session";
 import { useChannelRoster } from "../../features/relay/react";
 import { useAgentOwnerEvidence } from "../../features/profiles/useAgentOwnerEvidence";
 import { linksSolo, writeLink, type SoloPulls } from "./solo-pull";
-import { describePull, pullTone, stateIcons } from "./pull-state-view";
+import { describePull, pullLinkIcon, pullTone } from "./pull-state-view";
 import styles from "./GitHub.module.css";
 import { useOpenGitHubLinksInBuzz } from "./link-preference";
 
@@ -24,7 +24,7 @@ export function SoloPullIcon({
 }: Pick<ChatIconProps, "channelId" | "fallback"> & { pulls: SoloPulls }) {
   const pull = useSoloPull(pulls, channelId);
   if (!pull) return fallback;
-  const Icon = stateIcons[pull.state?.state ?? "open"];
+  const Icon = pullLinkIcon(pull.state);
   return (
     <span className={styles.soloPull} data-tone={pullTone(pull)}>
       <Icon size={16} aria-hidden="true" />
@@ -78,7 +78,7 @@ export function SessionPullLauncher({
   const pull = useSoloPull(pulls, channelId);
   if (!pull) return null;
   const label = `Open linked ${describePull(pull).toLowerCase()}`;
-  const Icon = stateIcons[pull.state?.state ?? "open"];
+  const Icon = pullLinkIcon(pull.state);
   return (
     <IconButton
       size="sm"
