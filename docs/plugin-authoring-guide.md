@@ -305,6 +305,11 @@ changes conversation/community. The host also stops it on account changes,
 master alerts/Sound off, completion and plugin disposal. Previewing sends no OS
 notification. These methods are part of the existing `Notifications` author type.
 
+For a complete installable external consumer, see
+[`examples/plugins/conversation-sounds`](../examples/plugins/conversation-sounds/README.md).
+Its conversation picker, saved choices and previews are owned by the plugin;
+checking in that package does not bundle or enable it in the app.
+
 ## Speech providers
 
 The host owns speech to text end to end: the microphone, a WebRTC peer
