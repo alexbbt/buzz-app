@@ -30,11 +30,19 @@ const event = eventDto(
   }),
 );
 const old = JSON.stringify({ protocol: "incremental-v1", checkpoint: "old" });
-function setup(checkpoint: string | null = old) {
+function setup(initial: string | null = old) {
   const rows = new Map<string, ArtifactEntry>();
   const controller = new AbortController();
+  let checkpoint = initial;
   const collection = {
     checkpoint: vi.fn(async () => checkpoint),
+    dropCheckpoint: vi.fn(
+      async (_refresh: unknown, expected: string | null) => {
+        if (checkpoint !== expected)
+          throw new Error("Artifact checkpoint changed");
+        checkpoint = null;
+      },
+    ),
     beginRefresh: vi.fn(async (source: string) => ({
       source,
       generation: "generation",
@@ -319,7 +327,7 @@ it.each(["success", "bootstrap failure", "revalidation failure"])(
       expect(h.collection.completeRefresh).toHaveBeenCalledWith(
         expect.anything(),
         {
-          expected: old,
+          expected: null,
           next: JSON.stringify({
             protocol: "incremental-v1",
             checkpoint: "next",
@@ -331,6 +339,8 @@ it.each(["success", "bootstrap failure", "revalidation failure"])(
       await expect(pass).rejects.toBeInstanceOf(ArtifactIncrementalError);
       expect(h.collection.completeRefresh).not.toHaveBeenCalled();
       expect(h.rows.get(id)?.record.availability.state).toBe("available");
+      // A recovery that stops early leaves no refused checkpoint to send again.
+      expect(await h.collection.checkpoint()).toBeNull();
     }
     expect(
       requests.map((request) =>

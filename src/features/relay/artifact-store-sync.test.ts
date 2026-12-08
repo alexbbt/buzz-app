@@ -27,7 +27,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
-function setup() {
+function setup(reader: object = {}) {
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0);
   vi.stubGlobal("navigator", {
@@ -41,7 +41,7 @@ function setup() {
   let online = true;
   let scoped = true;
   const session = {
-    artifactIncremental: {},
+    artifactIncremental: reader,
     live: {
       snapshot: () => ({ status: online ? "connected" : "retrying" }),
       subscribe: (listener: () => void) => {
@@ -98,16 +98,27 @@ function setup() {
       },
     } as unknown as ArtifactStorageService,
   );
-  const add = (version = 1) => {
+  const add = <C extends object = { applyBatch: ReturnType<typeof vi.fn> }>(
+    version = 1,
+    options: {
+      name?: string;
+      collection?: C;
+      retain?: () => () => void;
+    } = {},
+  ) => {
     const controller = new AbortController();
-    const collection = { applyBatch: vi.fn(async () => {}) };
+    const { name = "tasks", retain = () => () => {} } = options;
+    const collection = (options.collection ?? {
+      applyBatch: vi.fn(async () => {}),
+    }) as C;
     opened({
       viewer: "viewer",
       relay: "https://relay.test",
       owner: "test.plugin",
-      definition: { name: "tasks", type: "test.task", version },
+      definition: { name, type: "test.task", version },
       collection,
       signal: controller.signal,
+      retain,
     } as unknown as OpenArtifactCollection);
     return { controller, collection };
   };
@@ -568,4 +579,125 @@ it("requests a current read from the existing outbox acceptance observer", async
     expect.any(AbortSignal),
     expect.anything(),
   );
+});
+
+it("saves a reset's recovery when handles close at once, so reopens send no refused checkpoint", async () => {
+  const actual = await vi.importActual<typeof import("./artifact-reconcile")>(
+    "./artifact-reconcile",
+  );
+  vi.mocked(reconcileArtifactDelta).mockImplementation(
+    actual.reconcileArtifactDelta,
+  );
+  const progress = (checkpoint: string) =>
+    JSON.stringify({ protocol: "incremental-v1", checkpoint });
+  let saved: string | null = progress("refused");
+  let finish = () => {};
+  const sent: string[] = [];
+  const reader = {
+    delta: vi.fn(
+      async (
+        _query: unknown,
+        position: { checkpoint?: string; cursor?: string },
+        signal: AbortSignal,
+      ) => {
+        sent.push(position.checkpoint ?? "full");
+        if (position.checkpoint === "refused")
+          throw new ArtifactIncrementalError(
+            "incremental_reset",
+            "Reset",
+            "policy_changed",
+            409,
+          );
+        if (!position.checkpoint)
+          await new Promise<void>((resolve, reject) => {
+            finish = resolve;
+            signal.addEventListener("abort", () => reject(signal.reason));
+          });
+        return {
+          startedAt: "2026-10-21T12:00:00Z",
+          overlapSeconds: 120,
+          changes: [],
+          nextCursor: null,
+          checkpoint: "current",
+        };
+      },
+    ),
+    current: vi.fn(),
+  };
+  const h = setup(reader);
+  // Each open is its own host handle over the same saved data, as in the
+  // storage service: a closed handle refuses work unless a sync retains it.
+  const open = () => {
+    let holds = 0;
+    let closed = false;
+    const usable = <T>(value: T) => {
+      if (closed && !holds) throw new Error("Artifact collection closed");
+      return value;
+    };
+    const collection = {
+      checkpoint: async () => usable(saved),
+      beginRefresh: async (source: string) =>
+        usable({ source, generation: "generation" }),
+      knownIds: async () => usable({ ids: [] }),
+      applyBatch: async () => usable(undefined),
+      setRefreshError: async () => {},
+      dropCheckpoint: async (_refresh: unknown, expected: string | null) => {
+        usable(undefined);
+        if (saved === expected) saved = null;
+      },
+      completeRefresh: async (
+        _refresh: unknown,
+        checkpoint: { expected: string | null; next: string },
+      ) => {
+        usable(undefined);
+        if (saved !== checkpoint.expected)
+          throw new Error("Artifact checkpoint changed");
+        saved = checkpoint.next;
+      },
+    };
+    const entry = h.add(1, {
+      collection,
+      retain: () => {
+        holds++;
+        return () => {
+          holds--;
+        };
+      },
+    });
+    entry.controller.signal.addEventListener("abort", () => {
+      closed = true;
+    });
+    return entry;
+  };
+  open().controller.abort();
+  await vi.advanceTimersByTimeAsync(0);
+  finish();
+  await vi.advanceTimersByTimeAsync(0);
+  for (let i = 0; i < 5; i++) {
+    open().controller.abort();
+    await vi.advanceTimersByTimeAsync(20_000);
+  }
+  await vi.advanceTimersByTimeAsync(60_000);
+  open();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sent.filter((checkpoint) => checkpoint === "refused")).toHaveLength(1);
+  expect(sent.filter((checkpoint) => checkpoint === "full")).toHaveLength(1);
+  expect(saved).toBe(progress("current"));
+});
+
+it("runs at most two captures at once across collections", async () => {
+  const h = setup();
+  const finishes: (() => void)[] = [];
+  vi.mocked(reconcileArtifactDelta).mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        finishes.push(resolve);
+      }),
+  );
+  for (const name of ["a", "b", "c", "d"]) h.add(1, { name });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(reconcileArtifactDelta).toHaveBeenCalledTimes(2);
+  finishes.shift()?.();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(reconcileArtifactDelta).toHaveBeenCalledTimes(3);
 });

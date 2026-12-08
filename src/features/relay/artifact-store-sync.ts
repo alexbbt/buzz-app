@@ -17,13 +17,50 @@ import { transportPartition } from "./partition";
 import { RECOVERY_DELAYS_MS } from "./recovery";
 
 const REPAIR_MS = 60_000;
+/** Captures that one window runs at once. The relay admits four incremental
+ * reads per process, and the plugin's own reads share them. */
+const CAPTURES = 2;
 type Group = {
   key: string;
   scope: string;
   entries: Set<OpenArtifactCollection>;
   lifetime: AbortController;
   request(): void;
+  /** Runs work that waits for an open handle. */
+  wake(): void;
+  /** Ends sync once its capture in flight finishes. */
+  stop(): void;
+  linger?: ReturnType<typeof setTimeout> | undefined;
 };
+
+/** Grants at most `size` holders at once, in order of request. */
+function slots(size: number) {
+  let free = size;
+  const queue: (() => void)[] = [];
+  const release = () => {
+    const next = queue.shift();
+    if (next) next();
+    else free++;
+  };
+  return (signal: AbortSignal) =>
+    new Promise<() => void>((resolve, reject) => {
+      if (signal.aborted) return reject(signal.reason);
+      if (free > 0) {
+        free--;
+        return resolve(release);
+      }
+      const abort = () => {
+        queue.splice(queue.indexOf(grant), 1);
+        reject(signal.reason);
+      };
+      const grant = () => {
+        signal.removeEventListener("abort", abort);
+        resolve(release);
+      };
+      queue.push(grant);
+      signal.addEventListener("abort", abort, { once: true });
+    });
+}
 
 /** The existing session supplies live traffic. Web Locks transfer sync work between windows. */
 export function provideArtifactStoreSync(
@@ -31,6 +68,12 @@ export function provideArtifactStoreSync(
   storage: ArtifactStorageService,
 ) {
   const groups = new Map<string, Group>();
+  const capture = slots(CAPTURES);
+  const retire = (group: Group) => {
+    clearTimeout(group.linger);
+    if (groups.get(group.key) === group) groups.delete(group.key);
+    group.stop();
+  };
   function ensureGroup(
     viewer: string,
     relay: string,
@@ -40,9 +83,18 @@ export function provideArtifactStoreSync(
     const scope = transportPartition({ viewer, scope: relay, relayAuthor: "" });
     const key = JSON.stringify([viewer, relay, owner, name]);
     let group = groups.get(key);
+    const created = !group;
     if (!group) {
       const lifetime = new AbortController();
-      group = { key, scope, entries: new Set(), lifetime, request: () => {} };
+      group = {
+        key,
+        scope,
+        entries: new Set(),
+        lifetime,
+        request: () => {},
+        wake: () => {},
+        stop: () => lifetime.abort(),
+      };
       groups.set(key, group);
       const owned = group;
       if (typeof navigator !== "undefined" && navigator.locks) {
@@ -58,25 +110,30 @@ export function provideArtifactStoreSync(
           });
       }
     }
-    return group;
+    return { group, created };
   }
   const stopOpen = storage.onOpen((entry) => {
-    const group = ensureGroup(
+    const { group, created } = ensureGroup(
       entry.viewer,
       entry.relay,
       entry.owner,
       entry.definition.name,
     );
+    clearTimeout(group.linger);
+    group.linger = undefined;
     group.entries.add(entry);
-    group.request();
+    // An open group already keeps its collection current.
+    if (created) group.request();
+    else group.wake();
     entry.signal.addEventListener(
       "abort",
       () => {
         group.entries.delete(entry);
-        if (!group.entries.size) {
-          group.lifetime.abort();
-          if (groups.get(group.key) === group) groups.delete(group.key);
-        }
+        // Plugins open a handle for one operation and close it at once.
+        // Sync stays for one repair interval, so the next open joins it
+        // rather than starting a new capture.
+        if (!group.entries.size && !group.lifetime.signal.aborted)
+          group.linger = setTimeout(() => retire(group), REPAIR_MS);
       },
       { once: true },
     );
@@ -90,6 +147,7 @@ export function provideArtifactStoreSync(
     if (scope === undefined) return;
     for (const [key, group] of groups)
       if (group.scope !== scope) {
+        clearTimeout(group.linger);
         group.lifetime.abort();
         groups.delete(key);
       }
@@ -145,9 +203,11 @@ export function provideArtifactStoreSync(
         pump();
       }, delay);
     };
+    let stopping = false;
     function pump() {
       if (
         running ||
+        stopping ||
         !group.entries.size ||
         group.lifetime.signal.aborted ||
         !active() ||
@@ -167,13 +227,14 @@ export function provideArtifactStoreSync(
       const entry = [...group.entries][0];
       if (!entry || entry.signal.aborted) return;
       batch = new AbortController();
-      const signal = AbortSignal.any([
-        group.lifetime.signal,
-        entry.signal,
-        batch.signal,
-      ]);
+      // Not the entry's signal: a capture outlives the handle that started
+      // it, so its progress is saved even when the plugin closes at once.
+      const signal = AbortSignal.any([group.lifetime.signal, batch.signal]);
+      const release = entry.retain();
       running = (async () => {
+        let free = () => {};
         try {
+          free = await capture(signal);
           if (requested) {
             requested = false;
             try {
@@ -220,10 +281,8 @@ export function provideArtifactStoreSync(
             error.message === "Artifact collection version changed"
           ) {
             group.entries.delete(entry);
-            if (!group.entries.size) {
-              group.lifetime.abort();
-              if (groups.get(group.key) === group) groups.delete(group.key);
-            } else {
+            if (!group.entries.size) retire(group);
+            else {
               retry = 0;
               requested = true;
             }
@@ -243,14 +302,24 @@ export function provideArtifactStoreSync(
             notBefore = Date.now() + delay;
             schedule(delay);
           }
+        } finally {
+          free();
+          release();
         }
       })().finally(() => {
         running = undefined;
         batch = undefined;
-        if (!group.lifetime.signal.aborted && (requested || dirty.size)) pump();
+        if (stopping) group.lifetime.abort();
+        else if (!group.lifetime.signal.aborted && (requested || dirty.size))
+          pump();
       });
     }
     group.request = request;
+    group.wake = pump;
+    group.stop = () => {
+      stopping = true;
+      if (!running) group.lifetime.abort();
+    };
     const repair = setInterval(request, REPAIR_MS);
     const update = () => {
       const now = ctx.relay.snapshot();
@@ -307,13 +376,17 @@ export function provideArtifactStoreSync(
       stopLive();
       stopWrites();
       group.request = () => {};
+      group.wake = () => {};
       await running;
     }
   }
   ctx.effect(() => () => {
     stopOpen();
     stopScope();
-    for (const group of groups.values()) group.lifetime.abort();
+    for (const group of groups.values()) {
+      clearTimeout(group.linger);
+      group.lifetime.abort();
+    }
     groups.clear();
   });
 }

@@ -259,7 +259,7 @@ export async function reconcileArtifactDelta(
   signal: AbortSignal,
   options: { reportFailure?: boolean } = {},
 ) {
-  const expected = await collection.checkpoint();
+  let expected = await collection.checkpoint();
   signal.throwIfAborted();
   const refresh = await collection.beginRefresh(sourceFor(type));
   let checkpoint = savedCheckpoint(expected);
@@ -311,6 +311,10 @@ export async function reconcileArtifactDelta(
           recovery
         )
           throw error;
+        // The relay refuses this checkpoint for good. Drop it before the
+        // full pass, so a pass that stops early cannot send it again.
+        await collection.dropCheckpoint(refresh, expected, signal);
+        expected = null;
         checkpoint = undefined;
         recovery = true;
       }

@@ -968,6 +968,24 @@ export function createArtifactStore(viewer: string, relay: string) {
           },
         );
       },
+      async dropCheckpoint(refresh, expected, signal) {
+        await run<void>(
+          "readwrite",
+          ["metadata"],
+          (tx, then, done) => {
+            checkRefresh(tx, then, refresh, () => {
+              const metadata = tx.objectStore("metadata");
+              then(metadata.get(key("checkpoint")), (row) => {
+                if ((row?.value ?? null) !== expected)
+                  throw new Error("Artifact checkpoint changed");
+                metadata.delete(key("checkpoint"));
+                done();
+              });
+            });
+          },
+          signal,
+        );
+      },
       async completeRefresh(refresh, checkpoint, signal) {
         await run<void>(
           "readwrite",

@@ -143,6 +143,12 @@ export type HostArtifactCollection = ArtifactCollection & {
     signal?: AbortSignal,
   ): Promise<void>;
   beginRefresh(source: string): Promise<ArtifactRefresh>;
+  /** Remove a checkpoint the relay refuses, if it is still `expected`. */
+  dropCheckpoint(
+    refresh: ArtifactRefresh,
+    expected: string | null,
+    signal?: AbortSignal,
+  ): Promise<void>;
   /** Commit progress after all pages succeed. Unseen records stay unchanged. */
   completeRefresh(
     refresh: ArtifactRefresh,

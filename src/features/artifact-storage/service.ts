@@ -18,7 +18,11 @@ export type OpenArtifactCollection = Readonly<{
   owner: string;
   definition: ArtifactCollectionDefinition;
   collection: HostArtifactCollection;
+  /** Aborts when the plugin closes its handle. */
   signal: AbortSignal;
+  /** Keeps `collection` open past the plugin's close until the returned
+   * release, so host work in flight can finish. */
+  retain(): () => void;
 }>;
 declare module "@deepseek-ai/cordis" {
   interface Context {
@@ -66,12 +70,22 @@ export class ArtifactStorageService extends Service implements ArtifactStorage {
     const controller = new AbortController();
     let unsubscribe: (() => void) | undefined;
     let removeEffect: (() => void) | undefined;
+    let holds = 0;
     const close = () => {
       if (controller.signal.aborted) return;
       controller.abort();
       unsubscribe?.();
-      collection.close();
+      if (!holds) collection.close();
       removeEffect?.();
+    };
+    const retain = () => {
+      holds++;
+      let held = true;
+      return () => {
+        if (!held) return;
+        held = false;
+        if (!--holds && controller.signal.aborted) collection.close();
+      };
     };
     const valid = () => {
       const now = capture();
@@ -150,6 +164,7 @@ export class ArtifactStorageService extends Service implements ArtifactStorage {
         definition,
         collection,
         signal: controller.signal,
+        retain,
       });
     return facade;
   }

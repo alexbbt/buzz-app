@@ -63,6 +63,15 @@ it("binds collection ownership to the calling plugin and fences scope changes", 
     temporary.close();
     expect(root.fiber.getEffects()).toHaveLength(effects);
   }
+  const retained = plugin.artifactStorage.open(definition);
+  const release = listener.mock.calls.at(-1)?.[0].retain();
+  close.mockClear();
+  retained.close();
+  // Host sync keeps its handle until its capture in flight ends.
+  expect(close).not.toHaveBeenCalled();
+  release();
+  release();
+  expect(close).toHaveBeenCalledOnce();
   listener.mockClear();
   const handle = plugin.artifactStorage.open(definition);
   expect(factory).toHaveBeenCalledWith("test.plugin", definition);
