@@ -88,6 +88,7 @@ import { httpReadError, ReadError } from "./errors";
 import { ARTIFACT_KIND } from "../agents/agent-config-artifacts";
 import type { EventTemplate, VerifiedEvent } from "nostr-tools";
 import { directMessageRefusal } from "./direct-message-policy";
+import type { ActivityApiHost } from "./activity-api";
 import {
   createEventVerifier,
   eventDto,
@@ -187,6 +188,8 @@ export interface ReadTransport {
   readonly writeSidebarSort?: SidebarSortMutator;
   readonly writeSidebarFilter?: SidebarFilterMutator;
   readonly readState?: ReadStateHost;
+  /** The relay serves `/buzz/v1` read state (NIP-11 `buzz_v1` version 2). */
+  readonly activityApi?: ActivityApiHost;
   /** Purpose-bound NIP-ER codec; never a general NIP-44 or signing primitive. */
   readonly reminders?: ReminderHost;
   readonly channelKit?: ChannelKitHost;
@@ -686,6 +689,7 @@ export async function connectBrokerTransport(
     agentActivity?: boolean;
     readState?: boolean;
     readStateCommunity?: string;
+    activityApi?: boolean;
   };
   if (
     typeof session.viewer !== "string" ||
@@ -1106,6 +1110,20 @@ export async function connectBrokerTransport(
                 throw new Error(`Recipe decode failed (${response.status})`);
               return response.json();
             },
+          },
+        }
+      : {}),
+    ...(session.activityApi === true
+      ? {
+          activityApi: {
+            request: async (path: string, body: unknown, signal: AbortSignal) =>
+              fetch(brokerActivityPath(endpoint, path), {
+                method: body === undefined ? "GET" : "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+                signal,
+              }),
           },
         }
       : {}),
@@ -1635,6 +1653,14 @@ export function admittedSignedWorkflowRead(
   );
 }
 
+/** The broker's single-segment routes for `/buzz/v1`: the list read keeps
+ * its query; the write has none. */
+function brokerActivityPath(endpoint: string, path: string) {
+  if (path === "/me/read-state") return `${endpoint}/read-state-intents`;
+  const query = path.startsWith("/me/activity?") ? path.slice(12) : undefined;
+  if (query === undefined) throw new Error("Invalid relay read state path");
+  return `${endpoint}/activity${query}`;
+}
 export const admitSignedRequest = (
   origin: string,
   viewer: string,

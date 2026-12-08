@@ -96,6 +96,14 @@ import {
   READ_STATE_DECODE_BYTES,
 } from "./read-state.mjs";
 import { READ_STATE_TIMESTAMP_REFUSAL } from "../src/features/relay/read-state-host.ts";
+import { activityApiSupported } from "../src/features/relay/activity-api.ts";
+import {
+  ActivityResponseTooLarge,
+  activityIntentBody,
+  activityReadPath,
+  readActivityRequest,
+  readActivityResponse,
+} from "./activity-api.mjs";
 import { READ_STATE_EVENT_BYTES } from "../src/features/relay/read-state-model.ts";
 import {
   isReadSnapshotFilter,
@@ -422,6 +430,8 @@ async function relayAuthority(fetch, relay) {
     ...(readSnapshotCommunity(nip11.read_state_snapshot)
       ? { readStateCommunity: readSnapshotCommunity(nip11.read_state_snapshot) }
       : {}),
+    // `/buzz/v1` read state, version 2, at the one prefix the hosts allow.
+    activityApi: activityApiSupported(nip11),
     // NIP-IA snapshots require the explicit relay signing identity. The NIP-11
     // contact-key fallback used by older channel reads cannot grant this authority.
     ...(nip11.self === author ? { archiveAuthority: author } : {}),
@@ -946,6 +956,12 @@ const refusalTarget = new AsyncLocalStorage();
  * left unbound it would mark that one's response with this one's refusal. */
 const admittedRelayRequest = (lane, request, ...rest) =>
   admittedApiRequest(lane, AsyncLocalStorage.bind(request), ...rest);
+/** The broker's `/buzz/v1` routes and the one method each accepts. */
+const ACTIVITY_ROUTES = Object.freeze({
+  __proto__: null,
+  "/api/relay/activity": "GET",
+  "/api/relay/read-state-intents": "POST",
+});
 const json = (res, code, body) => {
   res.writeHead(code, {
     "Content-Type": "application/json",
@@ -1067,6 +1083,75 @@ export function relayBrokerPlugin({
         }
       };
 
+      /** Signs one `/buzz/v1` request as the viewer (NIP-98, with the payload
+       * hash for a write) and relays status, Retry-After and body back. */
+      const forwardActivity = async (
+        res,
+        { relay, viewer, path, body },
+        cancel,
+      ) => {
+        // Like native, a read is cancellable and a write, once sent, is not:
+        // the relay may already have applied it.
+        const timeout = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
+        const signal =
+          body === undefined
+            ? AbortSignal.any([cancel.signal, timeout])
+            : timeout;
+        const target = `${relay}${path}`;
+        const method = body === undefined ? "GET" : "POST";
+        const payload =
+          body === undefined
+            ? []
+            : [["payload", createHash("sha256").update(body).digest("hex")]];
+        const response = await admittedRelayRequest(
+          admissions(relay, viewer).api,
+          () => {
+            const auth = finalizeEvent(
+              {
+                kind: 27235,
+                created_at: Math.floor(Date.now() / 1000),
+                content: "",
+                tags: [
+                  ["u", target],
+                  ["method", method],
+                  ...payload,
+                  ["nonce", randomBytes(16).toString("hex")],
+                ],
+              },
+              key,
+            );
+            return fetchUpstream(target, {
+              method,
+              headers: {
+                "Content-Type": "application/json",
+                Authorization:
+                  "Nostr " +
+                  Buffer.from(JSON.stringify(auth)).toString("base64"),
+              },
+              ...(body === undefined ? {} : { body }),
+              redirect: "error",
+              signal,
+            });
+          },
+          signal,
+          "background",
+        );
+        let text;
+        try {
+          text = await readActivityResponse(response);
+        } catch (error) {
+          if (!(error instanceof ActivityResponseTooLarge)) throw error;
+          return json(res, 502, { error: error.message });
+        }
+        const retryAfter = response.headers.get("retry-after");
+        res.writeHead(response.status, {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+          ...(retryAfter ? { "Retry-After": retryAfter } : {}),
+        });
+        return res.end(text);
+      };
+
       // Discovery is lazy and independent for each community; unavailable relays never block startup.
       const registered = new Map(Object.entries(aliases));
       const authorities = new Map();
@@ -1112,6 +1197,7 @@ export function relayBrokerPlugin({
       let gitReads = 0;
       let presenceFlight = false;
       let sidebarUploads = 0;
+      let activityUploads = 0;
       let attachmentUploads = 0;
       const libraryReads = new Map();
       const sidebarMutations = new Map();
@@ -1462,6 +1548,34 @@ export function relayBrokerPlugin({
                   }
                 : {}),
             });
+          }
+          if (ACTIVITY_ROUTES[route] === req.method) {
+            if (!(await getAuthority(relay)).activityApi)
+              return json(res, 404, { error: "Relay read state is off" });
+            const read = req.method === "GET";
+            const path = read
+              ? activityReadPath(url.search)
+              : "/buzz/v1/me/read-state";
+            if (!path) return json(res, 400, { error: "Invalid read" });
+            let body;
+            if (!read) {
+              if (activityUploads >= SIDEBAR_UPLOAD_SLOTS)
+                return json(res, 429, { error: "Read state writes are busy" });
+              activityUploads++;
+              const raw = await readActivityRequest(req).finally(
+                () => activityUploads--,
+              );
+              if (raw === null)
+                return json(res, 413, { error: "Read state too large" });
+              body = activityIntentBody(raw);
+              if (body === undefined)
+                return json(res, 400, { error: "Invalid read state" });
+            }
+            return await forwardActivity(
+              res,
+              { relay, viewer, path, body },
+              cancel,
+            );
           }
           if (
             [
@@ -1868,6 +1982,7 @@ export function relayBrokerPlugin({
               directMessageAgents: (await getAuthority(relay))
                 .directMessageAgents,
               readState: true,
+              activityApi: (await getAuthority(relay)).activityApi === true,
               sidebarPreferenceWrites: true,
               sidebarSectionRemoval: true,
               sidebarSectionOrder: true,

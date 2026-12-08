@@ -23,6 +23,7 @@ import {
   generateSecretKey,
 } from "nostr-tools";
 import { relayBrokerPlugin } from "./relay-broker.mjs";
+import { SIDEBAR_UPLOAD_SLOTS } from "./sidebar-preferences.mjs";
 import {
   createSignatureVerifierPool,
   verifySignatureClaims,
@@ -5073,6 +5074,173 @@ test("broker transport verifies query, verifyStored, and presenceSnapshot throug
     ).rejects.toThrow();
 
     expect(verifyUrls).toEqual(Array(6).fill("/api/relay/verify-signatures"));
+  } finally {
+    await h.close();
+  }
+});
+
+test("relay read state routes sign exact /buzz/v1 requests and refuse other shapes", async () => {
+  const page = {
+    rows: [],
+    removed: [],
+    totals: null,
+    next: null,
+    marker: "0.1",
+  };
+  const outcome = { outcomes: [{ status: "applied" }], rows: [] };
+  const h = await harness(
+    (call) =>
+      call.url.startsWith(`${fixtureRelayUrl}/buzz/v1/me/activity?`)
+        ? Response.json(page)
+        : call.url === `${fixtureRelayUrl}/buzz/v1/me/read-state`
+          ? Response.json(outcome, { headers: { "Retry-After": "3" } })
+          : new Response(null, { status: 500 }),
+    { activityApi: true },
+  );
+  try {
+    const read = await h.get("activity?limit=500&before=MTc5Ng");
+    expect(read.status).toBe(200);
+    expect(read.headers.get("cache-control")).toBe("no-store");
+    expect(await read.json()).toEqual(page);
+    const url = `${fixtureRelayUrl}/buzz/v1/me/activity?limit=500&before=MTc5Ng`;
+    expect(h.calls[0]).toMatchObject({ url, method: "GET" });
+    expect(h.calls[0].auth.tags).toEqual(
+      expect.arrayContaining([
+        ["u", url],
+        ["method", "GET"],
+      ]),
+    );
+    // The app's transport maps the contract paths onto these routes.
+    const transport = await connectBrokerTransport(h.base);
+    const since = await transport.activityApi.request(
+      "/me/activity?since=0.1796741518774179",
+      undefined,
+      new AbortController().signal,
+    );
+    expect(since.status).toBe(200);
+    expect(h.calls.at(-1).url).toBe(
+      `${fixtureRelayUrl}/buzz/v1/me/activity?since=0.1796741518774179`,
+    );
+    const before = h.calls.length;
+
+    const body = {
+      intents: [
+        {
+          type: "mark_through",
+          target: { channel_id: "c" },
+          message_id: "a".repeat(64),
+        },
+      ],
+    };
+    const write = await transport.activityApi.request(
+      "/me/read-state",
+      body,
+      new AbortController().signal,
+    );
+    expect(write.status).toBe(200);
+    expect(write.headers.get("retry-after")).toBe("3");
+    expect(await write.json()).toEqual(outcome);
+    const target = `${fixtureRelayUrl}/buzz/v1/me/read-state`;
+    expect(h.calls.at(-1)).toMatchObject({ url: target, method: "POST", body });
+    expect(h.calls.at(-1).auth.tags).toEqual(
+      expect.arrayContaining([
+        ["u", target],
+        ["method", "POST"],
+        [
+          "payload",
+          createHash("sha256").update(JSON.stringify(body)).digest("hex"),
+        ],
+      ]),
+    );
+
+    for (const query of [
+      "",
+      "?limit=501",
+      "?limit=5&limit=5",
+      "?since=1.2&limit=5",
+      "?before=a%2Fb",
+      "?kinds=channel",
+    ])
+      expect((await h.get(`activity${query}`)).status).toBe(400);
+    for (const query of ["?limit=5&", "?li%6Dit=5", "?limit=%35", "?limit=5=5"])
+      expect((await h.get(`activity${query}`)).status).toBe(400);
+    const intent = body.intents[0];
+    for (const rejected of [
+      { intents: [] },
+      { intents: Array(101).fill(intent) },
+      { intents: [{ ...intent, type: "mark_everything" }] },
+      { intents: [{ type: "mark_read" }] },
+      { intents: [{ ...intent, message_id: "short" }] },
+      { intents: [{ ...intent, target: {} }] },
+      { intents: [{ ...intent, type: "set_state" }] },
+      [intent],
+    ])
+      expect((await h.post("read-state-intents", rejected)).status).toBe(400);
+    // Fields outside the intent shape are dropped, not forwarded and signed.
+    const padded = { intents: [{ ...intent, pad: "x" }] };
+    expect((await h.post("read-state-intents", padded)).status).toBe(200);
+    expect(h.calls.at(-1).body).toEqual(body);
+    // The byte budget counts bytes: 30,000 three-byte characters are 90 KB.
+    const large = { intents: [{ ...intent, pad: "€".repeat(30000) }] };
+    expect((await h.post("read-state-intents", large)).status).toBe(413);
+    expect(h.calls).toHaveLength(before + 2);
+  } finally {
+    await h.close();
+  }
+});
+
+test("relay read state writes still arriving hold a bounded number of slots", async () => {
+  const h = await harness(() => Response.json({ outcomes: ["applied"] }), {
+    activityApi: true,
+  });
+  const url = new URL(`${h.base}/api/relay/read-state-intents`);
+  const slow = Array.from({ length: SIDEBAR_UPLOAD_SLOTS }, () => {
+    const req = request(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+    });
+    req.on("error", () => {});
+    req.write('{"intents":');
+    return req;
+  });
+  try {
+    await delay(100);
+    const busy = await h.post("read-state-intents", { intents: [] });
+    expect(busy.status).toBe(429);
+    for (const req of slow) req.destroy();
+    await vi.waitFor(async () =>
+      expect((await h.post("read-state-intents", { intents: [] })).status).toBe(
+        400,
+      ),
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("a relay read state request that fails upstream still gets an answer", async () => {
+  const h = await harness(
+    () => {
+      throw new TypeError("fetch failed");
+    },
+    { activityApi: true },
+  );
+  try {
+    const response = await h.get("activity?limit=500");
+    expect(response.status).toBeGreaterThanOrEqual(500);
+  } finally {
+    await h.close();
+  }
+});
+
+test("relay read state routes stay off when the relay does not advertise buzz_v1", async () => {
+  const h = await harness(() => new Response(null, { status: 500 }));
+  try {
+    expect((await h.get("activity?limit=500")).status).toBe(404);
+    expect((await h.post("read-state-intents", { intents: [] })).status).toBe(
+      404,
+    );
+    expect(h.calls).toHaveLength(0);
   } finally {
     await h.close();
   }

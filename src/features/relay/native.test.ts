@@ -2461,3 +2461,32 @@ it("a refused unsigned GET reports no community refusal", async () => {
   expect(refusals).toEqual([]);
   stop?.();
 });
+
+it("signs only checked read state intents, rebuilt without extra fields", async () => {
+  discovery = { buzz_v1: { version: 2, base_path: "/buzz/v1" } };
+  const transport = await connectNativeTransport(community);
+  const intent = { type: "carry_unread", target: { channel_id: "c" } };
+  const signal = new AbortController().signal;
+  respond = () => ({ body: { outcomes: ["applied"] } });
+  const request = transport.activityApi?.request;
+  await request?.(
+    "/me/read-state",
+    { intents: [{ ...intent, pad: 1 }] },
+    signal,
+  );
+  expect(requests.at(-1)).toMatchObject({
+    path: "/buzz/v1/me/read-state",
+    method: "POST",
+    body: JSON.stringify({ intents: [intent] }),
+  });
+  const sent = requests.length;
+  for (const body of [
+    { intents: [] },
+    { intents: [{ ...intent, state: "muted" }] },
+    { intents: Array(101).fill(intent) },
+  ])
+    await expect(request?.("/me/read-state", body, signal)).rejects.toThrow(
+      "malformed",
+    );
+  expect(requests).toHaveLength(sent);
+});
