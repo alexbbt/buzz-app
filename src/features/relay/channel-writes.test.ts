@@ -1893,6 +1893,12 @@ it("cancels a guarded Solo create after signing starts and requires a fresh gate
   }
 });
 describe("strong roster reads", () => {
+  // A strict read starts at the end of the task in which its caller reaches
+  // the batch, which is one task after the call.
+  const drain = async () => {
+    await flush();
+    await flush();
+  };
   const { id, viewer, before } = listedChannel();
   const other = "22222222-2222-4222-8222-222222222222";
   const relay = keypair();
@@ -1903,15 +1909,17 @@ describe("strong roster reads", () => {
     const log: string[] = [];
     const reads: {
       id: string;
+      ids: readonly string[];
       resolve: (events: RelayEvent[]) => void;
       reject: (error: Error) => void;
     }[] = [];
     test.reader.read.mockImplementation(
       (filters) =>
         new Promise<RelayEvent[]>((resolve, reject) => {
-          const channelId = filters[0]?.["#d"]?.[0];
+          const ids = filters[0]?.["#d"] ?? [];
+          const channelId = ids[0];
           assert(channelId);
-          reads.push({ id: channelId, resolve, reject });
+          reads.push({ id: channelId, ids, resolve, reject });
           log.push(`read ${reads.length}`);
         }),
     );
@@ -1933,14 +1941,18 @@ describe("strong roster reads", () => {
       test.setList({
         status: "ready",
         channels: [
-          ...test.channels.list().channels.filter(({ id }) => id !== read.id),
-          { id: read.id, name: `read ${n}`, members },
+          ...test.channels
+            .list()
+            .channels.filter(({ id }) => !read.ids.includes(id)),
+          ...read.ids.map((id) => ({ id, name: `read ${n}`, members })),
         ],
       });
-      const events = [metadata(relay, read.id, `read ${n}`)];
-      if (members.length) events.push(roster(relay, read.id, members));
+      const events = read.ids.flatMap((id) => [
+        metadata(relay, id, `read ${n}`),
+        ...(members.length ? [roster(relay, id, members)] : []),
+      ]);
       read.resolve(events);
-      await flush();
+      await drain();
     };
     return { log, reads, nth, call, end };
   }
@@ -1948,9 +1960,9 @@ describe("strong roster reads", () => {
   it("shares one later read among callers that arrive during a read", async () => {
     const { log, reads, call, end } = held();
     const first = call("A");
-    await flush();
+    await drain();
     const waiting = ["B", "C", "D"].map((name) => call(name));
-    await flush();
+    await drain();
     expect(reads).toHaveLength(1);
     await end(1);
     await expect(first).resolves.toBe("read 1");
@@ -1977,19 +1989,35 @@ describe("strong roster reads", () => {
     ]);
     // With nothing in flight, the next call reads at once.
     const idle = call("F");
-    await flush();
+    await drain();
     expect(reads).toHaveLength(4);
     await end(4);
     await expect(idle).resolves.toBe("read 4");
   });
 
+  it("shares one batched read among callers that ask before it starts", async () => {
+    const { call, end, reads } = held();
+    const first = call("A");
+    const same = call("B");
+    const independent = call("C", other);
+    await drain();
+    expect(reads.map(({ ids }) => ids)).toEqual([[id, other]]);
+    await end(1);
+    await expect(Promise.all([first, same, independent])).resolves.toEqual([
+      "read 1",
+      "read 1",
+      "read 1",
+    ]);
+  });
+
   it("reads a second channel while the first channel is waiting", async () => {
     const { call, end, reads } = held();
     const first = call("A");
+    await drain();
     const waiting = call("B");
     const independent = call("C", other);
-    await flush();
-    expect(reads.map(({ id }) => id)).toEqual([id, other]);
+    await drain();
+    expect(reads.map(({ ids }) => ids)).toEqual([[id], [other]]);
     await end(2);
     await expect(independent).resolves.toBe("read 2");
     await end(1);
@@ -1998,10 +2026,58 @@ describe("strong roster reads", () => {
     await expect(waiting).resolves.toBe("read 3");
   });
 
+  it("reads several checks per publication on many channels in batches", async () => {
+    // A burst of publications, each with sequential strict checks of its
+    // channel, as task status publications run after a reconnect. Two
+    // publications share each of 40 channels.
+    const test = setup(true, undefined, undefined, relay.pubkey);
+    const ids = Array.from(
+      { length: 40 },
+      (_, n) => `${String(n).padStart(8, "0")}-2222-4222-8222-222222222222`,
+    );
+    test.setList({
+      status: "ready",
+      channels: ids.map((channelId) => ({
+        id: channelId,
+        name: channelId,
+        members: [viewer],
+      })),
+    });
+    test.reader.read.mockImplementation(async (filters) => {
+      await drain();
+      const asked = filters[0]?.["#d"] ?? [];
+      return asked.flatMap((channelId) => [
+        metadata(relay, channelId, channelId),
+        roster(relay, channelId, [viewer]),
+      ]);
+    });
+    const CHECKS = 4;
+    const publication = async (channelId: string) => {
+      for (let check = 0; check < CHECKS; check++)
+        await test.service.refreshMembership(channelId);
+    };
+    await Promise.all([...ids, ...ids].map(publication));
+    const reads = test.reader.read.mock.calls.filter(([filters]) =>
+      filters.some((filter) => filter.kinds?.includes(39002)),
+    );
+    const checks = ids.length * 2 * CHECKS;
+    console.info(
+      `strict membership checks ${checks}, relay reads ${reads.length}`,
+    );
+    for (const [filters] of reads)
+      for (const filter of filters) {
+        expect(filter.consistency).toBe("strong");
+        expect(filter["#d"]?.length).toBeLessThanOrEqual(32);
+      }
+    // Each step reads the 40 channels in two batches; each channel's second
+    // publication shares its first's read.
+    expect(reads).toHaveLength(CHECKS * 2);
+  });
+
   it("does not serve a caller from a read that started before it asked", async () => {
     const { call, end } = held();
     const first = call("A");
-    await flush();
+    await drain();
     // The roster drops this viewer after the first read has started.
     const after = call("B");
     await end(1);
@@ -2015,11 +2091,11 @@ describe("strong roster reads", () => {
   it("gives every waiting caller the error of the read it waited for", async () => {
     const { log, reads, nth, call } = held();
     const first = call("A");
-    await flush();
+    await drain();
     const waiting = ["B", "C"].map((name) => call(name));
-    await flush();
+    await drain();
     nth(1).reject(new Error("first failed"));
-    await flush();
+    await drain();
     await expect(first).resolves.toBe("error: first failed");
     expect(reads).toHaveLength(2);
     nth(2).reject(new Error("second failed"));
@@ -2133,7 +2209,7 @@ describe("strong roster reads", () => {
         const queuedCancelled = expect(queued).rejects.toMatchObject({
           name: "AbortError",
         });
-        await flush();
+        await drain();
         expect(exactReads()).toHaveLength(1);
         switch (reset) {
           case "cache clear":
@@ -2149,7 +2225,7 @@ describe("strong roster reads", () => {
             owner.dispose();
             break;
         }
-        await flush();
+        await drain();
         expect(exactReads()).toHaveLength(1);
         expect(exactReads()[0]?.signal?.aborted).toBe(true);
         await Promise.all([initialCancelled, queuedCancelled]);
