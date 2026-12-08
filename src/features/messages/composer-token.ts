@@ -1,12 +1,24 @@
 import type { JsonValue } from "../navigation/targets";
 
 /** A host-internal semantic editor atom, separate from notification
- * recipients. Only bundled completion providers create one; it is not part of
- * the plugin contract. Extra JSON fields round-trip without interpretation. */
+ * recipients. Bundled completion providers create most kinds; a `plugin`
+ * token is a plugin's chip, inserted through its composer accessory's `chips`
+ * with `owner` set by the host. The token shape itself is not part of the
+ * plugin contract. Extra JSON fields round-trip without interpretation. */
 export type ComposerToken = Readonly<
   (
     | { kind: "folder"; id: string; label: string }
     | { kind: "skill"; id: string; label: string; target: string }
+    | {
+        kind: "plugin";
+        id: string;
+        label: string;
+        /** The contribution key of the composer accessory that owns it. The
+         * host sets it; a plugin never names it. */
+        owner: string;
+        /** Context that rides with the message for agents; not shown. */
+        context?: string;
+      }
   ) & { readonly [key: string]: JsonValue | undefined }
 >;
 
@@ -37,6 +49,15 @@ export function composerToken(value: unknown): ComposerToken | undefined {
         !/^[0-9a-f]{64}$/.test(token.target)
       )
         return;
+    } else if (token.kind === "plugin") {
+      if (
+        typeof token.owner !== "string" ||
+        !token.owner ||
+        token.owner.length > 512 ||
+        (token.context !== undefined &&
+          (typeof token.context !== "string" || token.context.length > 4096))
+      )
+        return;
     } else if (token.kind !== "folder") return;
     const freeze = (item: object) => {
       for (const nested of Object.values(item))
@@ -54,9 +75,11 @@ export function composerToken(value: unknown): ComposerToken | undefined {
  * itself shows its label. An agent invokes a skill as `$name` and opens a
  * folder by its path. */
 export function composerTokenText(token: ComposerToken) {
+  if (token.kind === "plugin") return token.label;
   return token.kind === "skill" ? `$${token.label}` : token.id;
 }
 
 export function composerTokenName(token: ComposerToken) {
+  if (token.kind === "plugin") return token.label;
   return `${token.kind === "folder" ? "Folder" : "Skill"} ${token.label}`;
 }

@@ -45,7 +45,10 @@ import {
   readProject,
   worksElsewhere,
 } from "../../features/agent-harness/project";
-import { referencedSkills } from "../../features/agent-harness/referenced-folders";
+import {
+  referencedChips,
+  referencedSkills,
+} from "../../features/agent-harness/referenced-folders";
 import {
   placeOf,
   sectionsOf,
@@ -2057,6 +2060,7 @@ export class PiRuntime {
     const projectContext = [
       project?.section,
       referencedSkills(event, owner, agent.pubkey),
+      referencedChips(event),
     ]
       .filter(Boolean)
       .join("\n\n");
