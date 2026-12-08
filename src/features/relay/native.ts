@@ -139,12 +139,14 @@ const CANCELLABLE_READS = new Set([
 ]);
 
 /** Cancellation stops a native read at once; a dispatched native write may
- * still complete, so it only fences the JS result. */
+ * still complete, so it only fences the JS result. `label` names the
+ * artifact collection whose sync sends a read, for the failure record. */
 export async function nativeRelayRequest(
   community: string,
   path: string,
   body?: unknown,
   signal?: AbortSignal,
+  label?: string,
 ): Promise<Response> {
   const bounded = AbortSignal.any([
     ...(signal ? [signal] : []),
@@ -170,6 +172,7 @@ export async function nativeRelayRequest(
       method: body === undefined ? "GET" : "POST",
       body: body === undefined ? null : JSON.stringify(body),
       ...(id ? { id } : {}),
+      ...(label ? { label } : {}),
     });
     // The shared admission slot stays held until native work settles: at
     // once for a cancelled read, otherwise within its timeout.
@@ -595,11 +598,18 @@ export async function connectNativeTransport(
     ...(artifactIncrementalCapability(info)
       ? {
           artifactIncremental: createArtifactIncrementalReader(
-            (filter, signal) =>
+            (filter, signal, collection) =>
               admitSignedRequest(
                 origin,
                 transport.viewer,
-                () => nativeRelayRequest(origin, "/query", [filter]),
+                () =>
+                  nativeRelayRequest(
+                    origin,
+                    "/query",
+                    [filter],
+                    undefined,
+                    collection,
+                  ),
                 signal,
                 "background",
                 artifactIncrementalFailure,

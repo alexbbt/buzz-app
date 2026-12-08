@@ -122,6 +122,58 @@ impl<'de> Deserialize<'de> for Code {
     }
 }
 
+/// Longest collection name kept.
+const LABEL_BYTES: usize = 64;
+
+/// The name of the artifact collection whose sync made a request, as a
+/// plugin defines it: lowercase ASCII letters, digits, `.`, `_` and `-`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Label {
+    bytes: [u8; LABEL_BYTES],
+    len: u8,
+}
+
+impl Label {
+    fn parse(text: &str) -> Option<Self> {
+        let valid = (1..=LABEL_BYTES).contains(&text.len())
+            && text.as_bytes()[0].is_ascii_lowercase()
+            && text.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte)
+            });
+        valid.then(|| {
+            let mut bytes = [0; LABEL_BYTES];
+            bytes[..text.len()].copy_from_slice(text.as_bytes());
+            Self {
+                bytes,
+                len: u8::try_from(text.len()).unwrap_or(0),
+            }
+        })
+    }
+
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or_default()
+    }
+}
+
+impl std::fmt::Debug for Label {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl Serialize for Label {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for Label {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text).ok_or_else(|| serde::de::Error::custom("invalid collection name"))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Entry {
@@ -140,6 +192,17 @@ pub(crate) struct Entry {
     /// The relay's error code for a refused request; see [`Code`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     code: Option<Code>,
+    /// For a refused artifact sync read, the collection whose sync sent it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    collection: Option<Label>,
+    /// For a refused artifact sync read, the age in seconds of the checkpoint
+    /// it sent, by the relay's capture time; merged entries keep the oldest.
+    #[serde(
+        default,
+        rename = "checkpointAgeS",
+        skip_serializing_if = "Option::is_none"
+    )]
+    checkpoint_age_s: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -157,6 +220,8 @@ impl Entry {
             status: None,
             request: None,
             code: None,
+            collection: None,
+            checkpoint_age_s: None,
             ms: None,
             active: None,
         }
@@ -175,6 +240,17 @@ impl Entry {
         self
     }
 
+    /// For an `incremental_reset` or `incremental_unavailable` refusal of an
+    /// artifact sync read, names its collection and the age of the
+    /// checkpoint in its `query` body; see [`refused_sync`].
+    pub(crate) fn sync(mut self, label: Option<&str>, query: Option<&str>) -> Self {
+        let now_s = i64::try_from(unix_ms() / 1000).unwrap_or(i64::MAX);
+        (self.collection, self.checkpoint_age_s) = query.map_or((None, None), |body| {
+            refused_sync(self.code, label, body, now_s)
+        });
+        self
+    }
+
     fn merges(&self, other: &Self) -> bool {
         (
             self.kind,
@@ -182,12 +258,14 @@ impl Entry {
             self.status,
             self.request,
             self.code,
+            self.collection,
         ) == (
             other.kind,
             other.outcome,
             other.status,
             other.request,
             other.code,
+            other.collection,
         ) && other.at.saturating_sub(self.at) < MERGE_WINDOW_MS
     }
 
@@ -271,6 +349,43 @@ pub(crate) fn request(path: &str, body: Option<&str>) -> Request {
         _ if path == "/api/invites" || path.starts_with("/api/invites/") => Request::Invite,
         _ => Request::Other,
     }
+}
+
+/// For an artifact sync read the relay refused as `incremental_reset` or
+/// `incremental_unavailable`, the collection that sent it and the age in
+/// seconds of the checkpoint or cursor in `body`, by the capture time the
+/// relay wrote into that token, at `now_s` Unix seconds. The token's
+/// signature is not checked and no other part of it is kept.
+fn refused_sync(
+    code: Option<Code>,
+    label: Option<&str>,
+    body: &str,
+    now_s: i64,
+) -> (Option<Label>, Option<u64>) {
+    use base64::Engine;
+    use serde_json::Value;
+    let incremental = code.is_some_and(|code| {
+        matches!(
+            code.as_str(),
+            "incremental_reset" | "incremental_unavailable"
+        )
+    });
+    if !incremental {
+        return (None, None);
+    }
+    let age = || {
+        let filters = serde_json::from_str::<Vec<Value>>(body).ok()?;
+        let filter = filters.first()?;
+        let token = filter.get("cursor").or_else(|| filter.get("checkpoint"))?;
+        let (data, _) = token.as_str()?.split_once('.')?;
+        let data = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(data)
+            .ok()?;
+        let at = serde_json::from_slice::<Value>(&data).ok()?;
+        let at = chrono::DateTime::parse_from_rfc3339(at.get("at")?.as_str()?).ok()?;
+        u64::try_from(now_s.saturating_sub(at.timestamp()).max(0)).ok()
+    };
+    (label.and_then(Label::parse), age())
 }
 
 #[derive(Debug)]
@@ -385,6 +500,7 @@ impl State {
                 like.last = Some(entry.at);
                 like.count = Some(like.count.unwrap_or(1).saturating_add(1));
                 like.ms = like.ms.max(entry.ms);
+                like.checkpoint_age_s = like.checkpoint_age_s.max(entry.checkpoint_age_s);
                 like.active = like.active.max(entry.active);
                 return;
             }
@@ -644,6 +760,97 @@ mod tests {
             named(&format!(r#"{{"error":"invalid: {}"}}"#, "x".repeat(5000))),
             None
         );
+    }
+
+    #[test]
+    fn names_the_collection_and_checkpoint_age_of_a_refused_sync() {
+        use base64::Engine;
+        let token = |at: &str| {
+            let data = serde_json::json!({ "at": at, "reader": "r" }).to_string();
+            let data = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(data);
+            format!("{data}.sig")
+        };
+        let body = |key: &str, at: &str| {
+            serde_json::json!([{ "artifact": "incremental", key: token(at) }]).to_string()
+        };
+        // 2026-01-01T00:00:00Z
+        let now = 1_767_225_600;
+        let reset = Code::parse("incremental_reset");
+        let sync = |code, label, body: &str| refused_sync(code, label, body, now);
+        assert_eq!(
+            sync(
+                reset,
+                Some("task-heads"),
+                &body("checkpoint", "2025-12-31T23:00:00Z")
+            ),
+            (Label::parse("task-heads"), Some(3600))
+        );
+        assert_eq!(
+            sync(
+                Code::parse("incremental_unavailable"),
+                Some("pr-cache"),
+                &body("cursor", "2025-12-31T23:59:30.5Z")
+            ),
+            (Label::parse("pr-cache"), Some(30))
+        );
+        // A first read has no token; a token from the future has no age.
+        assert_eq!(
+            sync(reset, Some("a"), r#"[{"artifact":"incremental"}]"#),
+            (Label::parse("a"), None)
+        );
+        assert_eq!(
+            sync(reset, None, &body("checkpoint", "2026-01-01T00:01:00Z")),
+            (None, Some(0))
+        );
+        // A name outside the allowed form, a bad token and other refusals are dropped.
+        assert_eq!(
+            sync(reset, Some("Task Heads"), r#"[{"checkpoint":"x.y"}]"#),
+            (None, None)
+        );
+        assert_eq!(
+            sync(
+                Code::parse("invalid"),
+                Some("a"),
+                &body("checkpoint", "2025-12-31T23:00:00Z")
+            ),
+            (None, None)
+        );
+        assert_eq!(Label::parse(&"a".repeat(65)), None);
+        // Merged refusals keep the oldest checkpoint, and collections stay apart.
+        let log = Log::default();
+        let refused = |name: &str, age: u64| {
+            let at = chrono::DateTime::from_timestamp(
+                i64::try_from(unix_ms() / 1000).unwrap() - i64::try_from(age).unwrap(),
+                0,
+            )
+            .unwrap()
+            .to_rfc3339();
+            Entry::new(Kind::WindowRead, Outcome::Http)
+                .status(409)
+                .request(
+                    Some(Request::ArtifactSync),
+                    Some(br#"{"code":"incremental_reset"}"#),
+                )
+                .sync(Some(name), Some(&body("checkpoint", &at)))
+        };
+        log.begin(Kind::WindowRead).finish(Some(refused("a", 5)));
+        log.begin(Kind::WindowRead).finish(Some(refused("a", 500)));
+        log.begin(Kind::WindowRead).finish(Some(refused("b", 1)));
+        let saved = log.snapshot();
+        let fields: Vec<_> = saved
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| (row["collection"].clone(), row["checkpointAgeS"].clone()))
+            .collect();
+        // Ages are whole seconds by the clock; allow one second of drift.
+        assert_eq!(fields.len(), 2);
+        assert_eq!(fields[0].0, "a");
+        assert!((500..=501).contains(&fields[0].1.as_u64().unwrap()));
+        assert_eq!(fields[1].0, "b");
+        let mut text = saved[0].clone();
+        text["collection"] = "Private Name".into();
+        assert!(serde_json::from_value::<Entry>(text).is_err());
     }
 
     #[test]

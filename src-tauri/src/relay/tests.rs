@@ -315,6 +315,7 @@ async fn native_http_records_only_the_failure_class_and_status() {
             &log,
             Kind::WindowRead,
             Some(failure_record::request("/query", Some(request_body))),
+            (None, None),
             send_request(
                 &host,
                 None,
@@ -384,6 +385,7 @@ async fn native_http_records_a_relay_body_timeout() {
         &log,
         Kind::WindowRead,
         None,
+        (None, None),
         read_response(response, MAX_RESPONSE),
     )
     .await;
@@ -4842,6 +4844,7 @@ mod federated_header {
                 (*method).into(),
                 body.map(str::to_owned),
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -4886,6 +4889,7 @@ mod federated_header {
                 community.origin.to_string(),
                 path.into(),
                 "GET".into(),
+                None,
                 None,
                 None,
             )
@@ -5075,7 +5079,7 @@ async fn cancelled_native_reads_close_their_connection_and_writes_refuse_an_id()
             true,
             MAX_RESPONSE,
         );
-        let observed = record_request(&log, Kind::WindowRead, None, request);
+        let observed = record_request(&log, Kind::WindowRead, None, (None, None), request);
         let result = cancellable(Some(id), "POST", "/query", observed).await;
         (result, log)
     });

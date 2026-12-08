@@ -1026,6 +1026,7 @@ pub(crate) async fn relay_http(
     method: String,
     body: Option<String>,
     id: Option<String>,
+    label: Option<String>,
 ) -> Result<RelayResponse> {
     let url = request_url(&community, &path, &method)?;
     if body.as_ref().is_some_and(|b| b.len() > MAX_BODY)
@@ -1068,10 +1069,13 @@ pub(crate) async fn relay_http(
         Kind::WindowRead
     };
     let asked = (kind == Kind::WindowRead).then(|| failure_record::request(&path, body.as_deref()));
+    // Kept to date a refused sync checkpoint; a filter body is small.
+    let query = (path == "/query").then(|| body.clone()).flatten();
     let request = record_request(
         failure_record::log(),
         kind,
         asked,
+        (label, query),
         send_request(
             host.inner(),
             Some(fi.inner()),
@@ -1091,6 +1095,7 @@ async fn record_request(
     log: &failure_record::Log,
     kind: Kind,
     asked: Option<failure_record::Request>,
+    (label, query): (Option<String>, Option<String>),
     request: impl std::future::Future<Output = std::result::Result<RelayResponse, RequestError>>,
 ) -> Result<RelayResponse> {
     let pending = log.begin(kind);
@@ -1101,6 +1106,7 @@ async fn record_request(
                 Entry::new(kind, outcome)
                     .status(response.status)
                     .request(asked, Some(response.body.as_bytes()))
+                    .sync(label.as_deref(), query.as_deref())
             })
         }
         Err(error) => Some(error.entry(kind).request(asked, None)),
