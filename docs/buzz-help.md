@@ -82,8 +82,9 @@ if that desktop app is up and running.
   full. To keep it collapsed like the others, set **Settings → Appearance →
   Your agent’s latest message** to **Collapsed**.
 - **Left Sidebar**: a stack of cards. The **Plugins** card includes your pinned
-  plugin pages. Open **All plugins** to find other pages, pin or unpin a plugin,
-  or reorder your pins. Then come **Solo**,
+  plugin pages. Open **Plugins → ⋯** to find or pin other plugins. Drag
+  pinned rows to reorder them, or use
+  their ⋯ menus to move or unpin them. Then come **Solo**,
   **Favorites**, your workspaces (which organize groups of channels/chats/dms),
   **Team** and **Direct messages**, with "new" buttons for creating more of the
   same. Cards that plugins add, including extra Solo sections, start at the

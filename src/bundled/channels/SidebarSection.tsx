@@ -1,3 +1,5 @@
+import { SIDEBAR_PAGES_SECTION } from "../../features/relay/sidebar-preferences";
+import { PluginsMenuActions } from "../../features/sidebar/pages-menu";
 import {
   SidebarViewMenuItems,
   type SidebarViewFilter,
@@ -6,6 +8,7 @@ import {
 import { SidebarActiveDialog } from "./SidebarActiveDialog";
 import { FadingLabel } from "./FadingLabel";
 import {
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -16,6 +19,7 @@ import {
   type RefObject,
 } from "react";
 import {
+  MenuGroup,
   MenuIcon,
   MenuItem,
   MenuPopup,
@@ -28,6 +32,8 @@ import {
   ArrowUpIcon,
   CaretDownIcon,
   DotsThreeIcon,
+  GearIcon,
+  PinIcon,
   PlusIcon,
   TrashIcon,
 } from "../../shared/design-system/icons";
@@ -169,7 +175,16 @@ export function SidebarSection({
     iconView && heightScope ? { value: display, set: setDisplay } : undefined;
   // View choices stay reachable when the card's own actions are hidden.
   const viewChoices = !!(sort || unreadsFirstChoice || filter || displayChoice);
-  const showMenu = !hideMoreActions || viewChoices;
+  const pluginActions = useContext(PluginsMenuActions);
+  const isPluginsSection = sectionKey === SIDEBAR_PAGES_SECTION;
+  const {
+    manage: managePlugins,
+    unpinned,
+    pin,
+    openPage,
+  } = isPluginsSection ? pluginActions : {};
+  const showMenu =
+    !hideMoreActions || viewChoices || !!managePlugins || !!unpinned?.length;
   if (!showMenu && menuOpen) setMenuOpen(false);
   const [removeOpen, setRemoveOpen] = useState(false);
   const pendingToggle = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -217,7 +232,11 @@ export function SidebarSection({
                     />
                   )}
                 />
-                <MenuPopup align="end" aria-label={`More actions for ${title}`}>
+                <MenuPopup
+                  side={isPluginsSection ? "right" : "bottom"}
+                  align={isPluginsSection ? "start" : "end"}
+                  aria-label={`More actions for ${title}`}
+                >
                   <SidebarViewMenuItems
                     title={title}
                     sort={sort}
@@ -229,6 +248,55 @@ export function SidebarSection({
                     }}
                     display={displayChoice}
                   />
+                  {!!unpinned?.length && openPage && (
+                    <>
+                      <MenuGroup>
+                        {unpinned.map(
+                          ({ key, pluginId, label, icon, active }) => (
+                            <div
+                              key={key}
+                              className={styles.pluginMenuRow}
+                              role="presentation"
+                            >
+                              <MenuItem
+                                data-open-plugin=""
+                                aria-current={active ? "page" : undefined}
+                                onClick={() => openPage(key)}
+                              >
+                                <MenuIcon>{icon}</MenuIcon>
+                                <span className="min-w-0 truncate">
+                                  {label}
+                                </span>
+                              </MenuItem>
+                              {pin && (
+                                <MenuItem
+                                  data-pin-plugin=""
+                                  aria-label={`Pin ${label}`}
+                                  onClick={() => pin(pluginId)}
+                                >
+                                  <MenuIcon>
+                                    <PinIcon size={14} />
+                                  </MenuIcon>
+                                </MenuItem>
+                              )}
+                            </div>
+                          ),
+                        )}
+                      </MenuGroup>
+                      {managePlugins && <MenuSeparator />}
+                    </>
+                  )}
+                  {managePlugins && (
+                    <MenuItem onClick={managePlugins}>
+                      <MenuIcon>
+                        <GearIcon size={14} />
+                      </MenuIcon>
+                      Manage plugins
+                    </MenuItem>
+                  )}
+                  {(unpinned?.length || managePlugins) &&
+                    !hideMoreActions &&
+                    move && <MenuSeparator />}
                   {viewChoices &&
                     !hideMoreActions &&
                     (createSection || move || menuActions) && <MenuSeparator />}
