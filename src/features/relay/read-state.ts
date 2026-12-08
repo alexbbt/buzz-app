@@ -374,6 +374,38 @@ export type MarkCoverage = Readonly<{
   /** The channel of a loaded, verified message. */
   home: (id: string) => string | undefined;
 }>;
+/** Which of the viewer's read-state records an owner decodes. With peers,
+ * every one; without, only this installation's slot, spill and unread record,
+ * and the rest are `undecoded`. Before the journal loads, every one. */
+function readSelection(
+  viewer: string,
+  journal: ReadJournal | undefined,
+  peers: () => boolean,
+) {
+  const own = journal && !peers() ? ownCoordinates(journal) : undefined;
+  const coordinate = (event: RelayEvent) =>
+    event.pubkey === viewer ? readCoordinate(event) : undefined;
+  const mine = (at: string) => !own || own.has(at);
+  return {
+    decoded(event: RelayEvent) {
+      const at = coordinate(event);
+      return at && mine(at) ? at : undefined;
+    },
+    undecoded: (events: readonly RelayEvent[]) =>
+      events.filter((event) => {
+        const at = coordinate(event);
+        return at !== undefined && !mine(at);
+      }),
+  };
+}
+function ownCoordinates(journal: ReadJournal): ReadonlySet<string> {
+  return new Set([
+    ...[journal.slot, ...(journal.spill ?? [])].map(
+      (slot) => `read-state:${slot}`,
+    ),
+    ...(journal.unread ? [`read-state-unread-v2:${journal.unread.slot}`] : []),
+  ]);
+}
 /** One durable domain owner. Read intent is not cache; one tab never saves over another's intent. */
 export function createReadState({
   viewer,
@@ -386,6 +418,7 @@ export function createReadState({
   debounceMs = 5000,
   broadcastName,
   floor = () => now() - READ_RETENTION_SECONDS,
+  peers = () => true,
 }: {
   viewer: string;
   reader: RelayReader;
@@ -398,6 +431,11 @@ export function createReadState({
   broadcastName?: string | undefined;
   /** Every message at or before this time counts as read. */
   floor?: (() => number) | undefined;
+  /** Whether other installations' read state is decrypted and merged. False
+   * once the relay carries this account's unread (the `/buzz/v1`
+   * carryover): only this installation's own coordinates are decoded, so its
+   * reads keep publishing for older clients. Asked at every observation. */
+  peers?: (() => boolean) | undefined;
 }) {
   let closed = false;
   const lifetime = new AbortController();
@@ -1004,12 +1042,18 @@ export function createReadState({
       void flush();
     }, debounceMs);
   }
+  const selection = () => readSelection(viewer, journal, peers);
+  /** Records left undecoded still count toward the shared snapshot's size. */
+  function noteUndecoded(events: readonly RelayEvent[]) {
+    for (const event of selection().undecoded(events)) noteSize(event);
+  }
   async function decode(events: readonly RelayEvent[], signal: AbortSignal) {
     if (!host) throw new Error("Read-state decoding unsupported by this host");
     const selected = new Map<string, RelayEvent>();
+    const { decoded: select } = selection();
     for (const event of events) {
-      const coordinate = readCoordinate(event);
-      if (event.pubkey === viewer && coordinate)
+      const coordinate = select(event);
+      if (coordinate)
         selected.set(coordinate, newer(selected.get(coordinate), event));
     }
     const result: { event: RelayEvent; parsed: ParsedReadBlob }[] = [];
@@ -1158,6 +1202,7 @@ export function createReadState({
         noteSize(item.event);
       }
     }
+    noteUndecoded(events);
     if (slots.size > 4096) {
       slots.clear();
       throw new Error("Read-state coordinate capacity exceeded");
@@ -2446,14 +2491,12 @@ export function createReadState({
       }
     },
     accept(events: readonly RelayEvent[]) {
-      if (
-        closed ||
-        !host ||
-        !events.some(
-          (event) => event.pubkey === viewer && readCoordinate(event),
-        )
-      )
+      if (closed || !host) return;
+      const { decoded } = selection();
+      if (!events.some((event) => decoded(event))) {
+        noteUndecoded(events);
         return;
+      }
       const generation = epoch;
       const signal = AbortSignal.any([
         lifetime.signal,

@@ -1504,6 +1504,8 @@ export function createRelaySession(
     browserReadStateStorage(readScope, transport?.viewer ?? "");
   const readLock =
     options.readPublisherLock ?? browserReadPublisherLock(readScope);
+  /** Set below once the relay's read state exists: true after its carryover. */
+  let relayCarried = () => false;
   const reads = createReadState({
     viewer: transport?.viewer ?? "",
     reader: requests.reader,
@@ -1515,6 +1517,9 @@ export function createRelaySession(
     broadcastName: transport?.readState
       ? `buzz-read-state:${readScope}`
       : undefined,
+    // Publish-only once the relay carries unread: this device's reads still
+    // reach older clients, other installations' are no longer decrypted.
+    peers: () => !relayCarried(),
   });
   // Synced follow choices share the read-state journal and publisher lock;
   // the device-local store is only the one-time legacy import.
@@ -1556,6 +1561,7 @@ export function createRelaySession(
         storage: options.activityStorage ?? browserActivityStorage(readScope),
       })
     : undefined;
+  if (relayActivity) relayCarried = () => relayActivity.snapshot().carried;
   const unreadCapability = relayActivity
     ? createActivityUnread({
         base: unread.capability,

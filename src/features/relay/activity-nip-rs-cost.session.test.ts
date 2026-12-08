@@ -22,7 +22,8 @@ import {
  * What NIP-RS costs a `/buzz/v1` session: read-state requests and decrypts at
  * start, before and after the one-time carryover, and on a reconnect. The
  * account has read state from several installs (Stable, mobile, other
- * desktops), each its own slot, and every slot is decrypted on each read.
+ * desktops), each its own slot. Until the carryover every slot is decrypted
+ * on each read; after it only this installation's own (publish-only).
  */
 
 const owners: ReturnType<typeof createRelaySession>[] = [];
@@ -70,9 +71,18 @@ function setup(carried: boolean) {
   const decode = vi.fn(async (events: readonly RelayEvent[]) =>
     decodeReadState(events, viewer.secret),
   );
-  const ownReads = vi.fn(async () => remote);
+  const ownReads = vi.fn(async (filters?: readonly ReadFilter[]) => {
+    // A relay answers a coordinate read with those coordinates only.
+    const named = filters?.flatMap((filter) => filter["#d"] ?? []);
+    const d = (event: RelayEvent) => event.tags.find(([n]) => n === "d")?.[1];
+    return named?.length
+      ? remote.filter((event) => named.includes(d(event) ?? ""))
+      : remote;
+  });
   const query = vi.fn(async (filters: readonly ReadFilter[]) =>
-    filters.some((filter) => filter.kinds?.includes(30078)) ? ownReads() : [],
+    filters.some((filter) => filter.kinds?.includes(30078))
+      ? ownReads(filters)
+      : [],
   );
   const readStateSnapshot = vi.fn(async () => ownReads());
   let live: LiveCallbacks | undefined;
@@ -150,10 +160,11 @@ async function measure(carried: boolean) {
   await h.session.unread.ensure();
   await idle();
   const start = h.cost();
+  const sync = h.session.unread.sync();
   h.reconnect();
   await idle();
   const reconnect = h.cost();
-  return { start, reconnect };
+  return { start, reconnect, sync };
 }
 
 it("reports what NIP-RS costs a /buzz/v1 session, before and after the carryover", async () => {
@@ -164,9 +175,19 @@ it("reports what NIP-RS costs a /buzz/v1 session, before and after the carryover
       `  not carried: start ${JSON.stringify(before.start)}, reconnect ${JSON.stringify(before.reconnect)}\n` +
       `  carried:     start ${JSON.stringify(after.start)}, reconnect ${JSON.stringify(after.reconnect)}`,
   );
-  // Before the carryover, NIP-RS must load: the move reads it.
-  expect(before.start.reads).toBeGreaterThan(0);
-  expect(before.start.decrypts).toBeGreaterThanOrEqual(INSTALLS);
-  // Today a carried session still pays the same (PR 3 changes this).
-  expect(after.start).toEqual(before.start);
+  // Before the carryover, NIP-RS must load in full: the move reads it.
+  expect(before.start.reads).toBe(1);
+  expect(before.start.decrypts).toBe(INSTALLS);
+  // The move finished at start, so even that session's reconnect is
+  // publish-only. The snapshot is still read (thread follows and the shared
+  // capacity check need it), but no other install is decrypted.
+  expect(before.reconnect).toEqual({ reads: 1, decrypts: 0 });
+  expect(after.start).toEqual({ reads: 1, decrypts: 0 });
+  expect(after.reconnect).toEqual({ reads: 1, decrypts: 0 });
+  // Its own state loads complete, so the notification gate and the "new"
+  // divider open on it as before (both wait on this completeness).
+  expect(after.sync).toMatchObject({
+    status: "reconciled",
+    completeness: "snapshot",
+  });
 });
