@@ -398,6 +398,7 @@ function readSelection(
       }),
   };
 }
+type ReadSelection = ReturnType<typeof readSelection>;
 function ownCoordinates(journal: ReadJournal): ReadonlySet<string> {
   return new Set([
     ...[journal.slot, ...(journal.spill ?? [])].map(
@@ -1044,15 +1045,18 @@ export function createReadState({
   }
   const selection = () => readSelection(viewer, journal, peers);
   /** Records left undecoded still count toward the shared snapshot's size. */
-  function noteUndecoded(events: readonly RelayEvent[]) {
-    for (const event of selection().undecoded(events)) noteSize(event);
+  function noteUndecoded(events: readonly RelayEvent[], chosen: ReadSelection) {
+    for (const event of chosen.undecoded(events)) noteSize(event);
   }
-  async function decode(events: readonly RelayEvent[], signal: AbortSignal) {
+  async function decode(
+    events: readonly RelayEvent[],
+    signal: AbortSignal,
+    chosen: ReadSelection,
+  ) {
     if (!host) throw new Error("Read-state decoding unsupported by this host");
     const selected = new Map<string, RelayEvent>();
-    const { decoded: select } = selection();
     for (const event of events) {
-      const coordinate = select(event);
+      const coordinate = chosen.decoded(event);
       if (coordinate)
         selected.set(coordinate, newer(selected.get(coordinate), event));
     }
@@ -1132,7 +1136,11 @@ export function createReadState({
     signal: AbortSignal,
     generation = epoch,
   ) {
-    const committed = await decode(events, signal);
+    // One choice for the batch: a record is either decoded or size-noted,
+    // noted first so no failure or cancellation below can skip it.
+    const chosen = selection();
+    noteUndecoded(events, chosen);
+    const committed = await decode(events, signal, chosen);
     // Merge locally before admitting slot versions. Failed storage must remain retryable.
     await save((current) => {
       signal.throwIfAborted();
@@ -1202,7 +1210,6 @@ export function createReadState({
         noteSize(item.event);
       }
     }
-    noteUndecoded(events);
     if (slots.size > 4096) {
       slots.clear();
       throw new Error("Read-state coordinate capacity exceeded");
@@ -1838,7 +1845,7 @@ export function createReadState({
             )
               throw new Error("Read-state signer changed identity or version");
             // Decode signed output too: a host response cannot acknowledge a different plaintext.
-            const decoded = await decode([event], signal);
+            const decoded = await decode([event], signal, selection());
             if (
               decoded[0]?.parsed.clientId !== journal.clientId ||
               !same(decoded[0]?.parsed.state, parseReadBlob(payload).state)
@@ -1980,7 +1987,8 @@ export function createReadState({
     );
     await ingest(events, signal);
     const own = slots.get(coordinate);
-    const payload = (await decode([pending.event], signal))[0]?.parsed;
+    const payload = (await decode([pending.event], signal, selection()))[0]
+      ?.parsed;
     if (!payload) throw new Error("Saved read-state decode missing");
     if (own && own.parsed.clientId !== before.clientId)
       throw new Error("Read-state slot conflict; publication blocked");
@@ -2492,9 +2500,9 @@ export function createReadState({
     },
     accept(events: readonly RelayEvent[]) {
       if (closed || !host) return;
-      const { decoded } = selection();
-      if (!events.some((event) => decoded(event))) {
-        noteUndecoded(events);
+      const chosen = selection();
+      if (!events.some((event) => chosen.decoded(event))) {
+        noteUndecoded(events, chosen);
         return;
       }
       const generation = epoch;

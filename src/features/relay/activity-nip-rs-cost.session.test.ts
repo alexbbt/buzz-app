@@ -167,14 +167,9 @@ async function measure(carried: boolean) {
   return { start, reconnect, sync };
 }
 
-it("reports what NIP-RS costs a /buzz/v1 session, before and after the carryover", async () => {
+it("after the carryover, NIP-RS decrypts no other install's read state, at start or on reconnect", async () => {
   const before = await measure(false);
   const after = await measure(true);
-  console.info(
-    `NIP-RS cost, ${INSTALLS} installs' slots on the account:\n` +
-      `  not carried: start ${JSON.stringify(before.start)}, reconnect ${JSON.stringify(before.reconnect)}\n` +
-      `  carried:     start ${JSON.stringify(after.start)}, reconnect ${JSON.stringify(after.reconnect)}`,
-  );
   // Before the carryover, NIP-RS must load in full: the move reads it.
   expect(before.start.reads).toBe(1);
   expect(before.start.decrypts).toBe(INSTALLS);
