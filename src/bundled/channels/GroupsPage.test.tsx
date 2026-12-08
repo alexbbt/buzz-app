@@ -9,7 +9,7 @@ import { inviteGroupAgent } from "../../features/group-agents/community";
 import { enrollGroupAgent } from "../builderlab/agents/group-enrollment";
 import { createAgentClient } from "../builderlab/agents/client";
 import type { Builderlab } from "../builderlab/service";
-import { createTestSession } from "../builderlab/test-helpers";
+import { createTestSession, deferred } from "../builderlab/test-helpers";
 import { matchesEvent } from "../../features/relay/projection";
 import type { RelayData } from "../../features/relay/service";
 import { createRelaySession } from "../../features/relay/session";
@@ -210,11 +210,13 @@ function setup(
   {
     groups = true,
     shared = false,
+    canSignShared = shared,
     createGroupAgent,
     failProfileRead,
   }: {
     groups?: boolean;
     shared?: boolean;
+    canSignShared?: boolean;
     createGroupAgent?: Builderlab["createGroupAgent"];
     failProfileRead?: () => boolean;
   } = {},
@@ -224,9 +226,9 @@ function setup(
     {
       viewer: avery.pubkey,
       relayAuthor: relay.pubkey,
-      ...(shared
+      ...(shared ? { archiveAuthority: relay.pubkey } : {}),
+      ...(canSignShared
         ? {
-            archiveAuthority: relay.pubkey,
             signGroupBinding: async (template: Parameters<typeof signed>[1]) =>
               eventDto(signed(avery, template)),
           }
@@ -603,9 +605,17 @@ it("keeps the members shown and clears added people when an add is unconfirmed",
 
 it("shows the verified owning group without adding the agent to the people roster", async () => {
   later.push(receipt(design), profile(helper, { name: "Helper Bot" }));
-  setup(design, { shared: true });
+  setup(design, {
+    shared: true,
+    canSignShared: false,
+    createGroupAgent: enroll(() => ({})),
+  });
   expect(await screen.findByText("Helper Bot")).toBeVisible();
   expect(screen.getByText("Owned by Design reviews")).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Invite Helper Bot to a channel" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: "New shared agent" })).toBeNull();
   expect(
     await screen.findByRole("heading", { name: "Members · 2" }),
   ).toBeVisible();
@@ -673,6 +683,27 @@ async function startSharedAgent(user: ReturnType<typeof userEvent.setup>) {
   );
   return dialog;
 }
+
+it("lets the user cancel shared setup while waiting for sign-in", async () => {
+  const user = userEvent.setup();
+  const started = deferred<AbortSignal>();
+  setup(design, {
+    shared: true,
+    createGroupAgent({ signal }) {
+      started.resolve(signal);
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+      });
+    },
+  });
+  const dialog = await startSharedAgent(user);
+  const signal = await started.promise;
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog", { name: "New shared agent" })).toBeNull();
+  expect(signal.aborted).toBe(true);
+});
 
 it.each([17, "ATTEST_AGENT_STATUS_BOUND_PENDING_ACTIVATION"])(
   "shows bound setup with status %s as pending and discovers the agent after retry",

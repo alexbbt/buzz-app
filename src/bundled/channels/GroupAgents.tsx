@@ -84,6 +84,7 @@ export function GroupAgents({
     );
     return () => controller.abort();
   }, [session, relay, group, attempt]);
+  if (!create && !agents.length && !error) return null;
   return (
     <div className={styles.section}>
       <InlineHeader
@@ -185,6 +186,7 @@ function CreateGroupAgentDialog({
       description={`This agent will be owned by ${groupName}.`}
       action={bound ? "Retry setup" : "Create agent"}
       enabled={!!name.trim()}
+      cancellable
       close={close}
       submit={async (signal) => {
         const result = await create({
@@ -276,6 +278,7 @@ function GroupAgentDialog({
   description,
   action,
   enabled,
+  cancellable = false,
   close,
   submit,
   children,
@@ -284,6 +287,7 @@ function GroupAgentDialog({
   description: string;
   action: string;
   enabled: boolean;
+  cancellable?: boolean;
   close(): void;
   submit(signal: AbortSignal): Promise<string | undefined>;
   children: ReactNode;
@@ -294,6 +298,7 @@ function GroupAgentDialog({
   }>();
   const [working, setWorking] = useState(false);
   const attempt = useRef<AbortController>(undefined);
+  const preventClose = working && !cancellable;
   useEffect(() => () => attempt.current?.abort(), []);
   const run = async () => {
     if (attempt.current || !enabled) return;
@@ -323,12 +328,12 @@ function GroupAgentDialog({
       onOpenChange={(open) => {
         if (!open) close();
       }}
-      preventClose={working}
+      preventClose={preventClose}
       title={title}
       description={description}
       actions={
         <>
-          <Button disabled={working} onClick={close}>
+          <Button disabled={preventClose} onClick={close}>
             Cancel
           </Button>
           <Button

@@ -974,18 +974,16 @@ function GroupDetail({
                 ))}
             </LoadingRegion>
           </div>
-          {session.signGroupBinding &&
-            session.workflowAuthority &&
-            community && (
-              <GroupAgents
-                session={session}
-                owner={{ relay: session.workflowAuthority, group: id }}
-                groupName={name}
-                community={community}
-                create={createGroupAgent}
-                canManage={ready && canManageGroupAgents(viewerRole)}
-              />
-            )}
+          {session.workflowAuthority && community && (
+            <GroupAgents
+              session={session}
+              owner={{ relay: session.workflowAuthority, group: id }}
+              groupName={name}
+              community={community}
+              create={session.signGroupBinding ? createGroupAgent : undefined}
+              canManage={ready && canManageGroupAgents(viewerRole)}
+            />
+          )}
         </>
       )}
       {adding && (
