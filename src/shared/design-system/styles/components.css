@@ -933,22 +933,21 @@
     color: inherit;
   }
 
-  /* A raised card in content that opens one destination: the panel surface
-     with a hairline edge and the smallest lift, so it reads as an object on
-     the conversation rather than part of the message. */
+  /* A card in content that opens one destination: the panel surface with a
+     hairline edge and no lift, so it reads as its own object without
+     competing with the messages around it. */
   .buzz-content-card {
     --content-card-inner-radius: calc(var(--radius-container) - var(--space-2));
     display: block;
     box-sizing: border-box;
-    width: 28rem;
+    width: 24rem;
     max-width: 100%;
-    padding: var(--space-2) var(--space-3);
-    /* The panel's recipe: a transparent border keeps the geometry, and
-       shadow-panel draws a translucent contour with a stacked, soft lift. */
-    border: 1px solid transparent;
+    padding: var(--space-2);
+    /* Quiet: it sits in the conversation, not above it, so a hairline
+       draws its edge and nothing lifts it. */
+    border: 1px solid var(--border-standard);
     border-radius: var(--radius-container);
     background: var(--surface-panel);
-    box-shadow: var(--shadow-panel);
     color: var(--text-standard);
     text-decoration: none;
     cursor: pointer;

@@ -126,9 +126,6 @@ export function LinkPreview({
               )}
               <Domain domain={domain} />
             </span>
-            {page?.description && (
-              <span className={styles.description}>{page.description}</span>
-            )}
           </span>
         </span>
       </ContentCard>
