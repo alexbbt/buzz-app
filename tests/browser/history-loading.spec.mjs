@@ -382,11 +382,13 @@ test.describe("pages inside one second", () => {
   // More rows share a second than a page holds. Relay pages break ties by id,
   // rows by send time, so the next page lands among the loaded rows of that second.
   test.use({ historyRowsPerSecond: 30 });
-  // Hold the read ahead on open while reading `depth` px above the newest rows.
+  // Hold the read ahead on open while reading `depth` px above the newest rows
+  // (or at the top edge when `depth` is "top").
   async function reading(page, app, depth) {
     await open(page, app, { cold: true, hold: true });
     await history(page).hover();
-    await wheel(page, -depth);
+    if (depth === "top") await edge(page, -1);
+    else await wheel(page, -depth);
     expect(app.pending).toHaveLength(1);
     const pending = app.pending.shift();
     // The page starts among the loaded rows of that second.
@@ -433,7 +435,7 @@ test.describe("pages inside one second", () => {
       page,
       app,
     }) => {
-      const pending = await reading(page, app, 4500);
+      const pending = await reading(page, app, "top");
       const before = await anchor(page);
       const first = history(page).locator("[data-message-id]").first();
       await expect(first).toHaveAttribute("data-message-id", before.id);

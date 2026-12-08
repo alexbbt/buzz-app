@@ -1,7 +1,7 @@
 import { hoverMessage } from "./message-actions.mjs";
 import { test, expect } from "./fixture.mjs";
 import { pauseClock } from "./clock.mjs";
-import { frames, open, settle } from "./timeline.mjs";
+import { edge, frames, open, settle } from "./timeline.mjs";
 import { chooseDefaultSkinTone } from "./skin-tone.mjs";
 import { readJournal } from "./reading.mjs";
 
@@ -606,7 +606,8 @@ test("message actions reveal, copy, restore focus and reply across responsive la
   await expect(panel).toHaveCount(0);
   for (const width of [900, 603, 390]) {
     await page.setViewportSize({ width, height: 850 });
-    await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await settle(page);
+    await edge(page, -1);
     await page.mouse.move(0, 0);
     await page.mouse.click(0, 0);
     await expect(actions).toHaveCSS("opacity", "0");
