@@ -1,5 +1,8 @@
 import { SIDEBAR_PAGES_SECTION } from "../../features/relay/sidebar-preferences";
-import { PluginsMenuActions } from "../../features/sidebar/pages-menu";
+import {
+  PluginsMenuActions,
+  type UnpinnedPluginPage,
+} from "../../features/sidebar/pages-menu";
 import {
   SidebarViewMenuItems,
   type SidebarViewFilter,
@@ -20,7 +23,6 @@ import {
   type RefObject,
 } from "react";
 import {
-  MenuGroup,
   MenuIcon,
   MenuItem,
   MenuPopup,
@@ -43,6 +45,7 @@ import { Button } from "../../shared/design-system/ui/Button";
 import { Dialog } from "../../shared/design-system/ui/Dialog";
 import { Field } from "../../shared/design-system/ui/Field";
 import { Input } from "../../shared/design-system/ui/Input";
+import { NavigationItem } from "../../shared/design-system/ui/NavigationItem";
 import { NavigationSectionHeading } from "../../shared/design-system/ui/NavigationSection";
 import type { RelaySession } from "../../features/relay/session";
 import { SidebarGroupIcon } from "./SidebarGroupIcon";
@@ -166,7 +169,6 @@ export function SidebarSection({
   const id = useId();
   const cancelRemove = useRef<HTMLButtonElement>(null);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
-  const openingPlugin = useRef(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [customFilterOpen, setCustomFilterOpen] = useState(false);
   const [display, setDisplay] = useSidebarCardDisplay(
@@ -194,8 +196,7 @@ export function SidebarSection({
     pin,
     openPage,
   } = isPluginsSection ? pluginActions : {};
-  const showMenu =
-    !hideMoreActions || viewChoices || !!managePlugins || !!unpinned?.length;
+  const showMenu = !hideMoreActions || viewChoices || !!managePlugins;
   if (!showMenu && menuOpen) setMenuOpen(false);
   const [removeOpen, setRemoveOpen] = useState(false);
   const pendingToggle = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -237,13 +238,7 @@ export function SidebarSection({
   const headingActions = (
     <>
       {showMenu && (
-        <MenuRoot
-          open={menuOpen}
-          onOpenChange={(open) => {
-            if (open) openingPlugin.current = false;
-            setMenuOpen(open);
-          }}
-        >
+        <MenuRoot open={menuOpen} onOpenChange={setMenuOpen}>
           <MenuTrigger
             ref={actionsTrigger}
             render={(props) => (
@@ -259,11 +254,6 @@ export function SidebarSection({
             side={workspace || isPluginsSection ? "right" : "bottom"}
             align={workspace || isPluginsSection ? "start" : "end"}
             aria-label={`More actions for ${title}`}
-            finalFocus={() =>
-              openingPlugin.current
-                ? (document.getElementById("main-content") ?? true)
-                : true
-            }
           >
             <SidebarViewMenuItems
               title={title}
@@ -288,43 +278,6 @@ export function SidebarSection({
               }}
               display={displayChoice}
             />
-            {!!unpinned?.length && openPage && (
-              <>
-                <MenuGroup>
-                  {unpinned.map(({ key, pluginId, label, icon, active }) => (
-                    <div
-                      key={key}
-                      className={styles.pluginMenuRow}
-                      role="presentation"
-                    >
-                      <MenuItem
-                        data-open-plugin=""
-                        aria-current={active ? "page" : undefined}
-                        onClick={() => {
-                          openingPlugin.current = true;
-                          openPage(key);
-                        }}
-                      >
-                        <MenuIcon>{icon}</MenuIcon>
-                        <span className="min-w-0 truncate">{label}</span>
-                      </MenuItem>
-                      {pin && (
-                        <MenuItem
-                          data-pin-plugin=""
-                          aria-label={`Pin ${label}`}
-                          onClick={() => pin(pluginId)}
-                        >
-                          <MenuIcon>
-                            <PinIcon size={14} />
-                          </MenuIcon>
-                        </MenuItem>
-                      )}
-                    </div>
-                  ))}
-                </MenuGroup>
-                {managePlugins && <MenuSeparator />}
-              </>
-            )}
             {managePlugins && (
               <MenuItem onClick={managePlugins}>
                 <MenuIcon>
@@ -333,9 +286,7 @@ export function SidebarSection({
                 Manage plugins
               </MenuItem>
             )}
-            {(unpinned?.length || managePlugins) &&
-              !hideMoreActions &&
-              move && <MenuSeparator />}
+            {managePlugins && !hideMoreActions && move && <MenuSeparator />}
             {viewChoices &&
               !hideMoreActions &&
               (createSection || move || menuActions) && <MenuSeparator />}
@@ -584,6 +535,9 @@ export function SidebarSection({
         ) : (
           <div>{children}</div>
         )}
+        {unpinned && openPage && (
+          <PluginsOverflow pages={unpinned} openPage={openPage} pin={pin} />
+        )}
       </div>
       {heightScope && open && (
         <SidebarSectionSubnav
@@ -605,6 +559,91 @@ export function SidebarSection({
         </SidebarSectionSubnav>
       )}
     </SidebarCardFrame>
+  );
+}
+
+function PluginsOverflow({
+  pages,
+  openPage,
+  pin,
+}: {
+  pages: readonly UnpinnedPluginPage[];
+  openPage(key: string): void;
+  pin: ((id: string) => void) | undefined;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const openingPlugin = useRef(false);
+  const [open, setOpen] = useState(false);
+  const empty = pages.length === 0;
+  if (empty && open) setOpen(false);
+
+  return (
+    <div hidden={empty} className="mt-1">
+      <MenuRoot
+        open={open}
+        onOpenChange={(next) => {
+          if (next) openingPlugin.current = false;
+          setOpen(next);
+        }}
+      >
+        <MenuTrigger
+          ref={trigger}
+          render={
+            <NavigationItem
+              label="See all"
+              aria-label="See all in Plugins"
+              icon={
+                <span className="shell-page-icon">
+                  <DotsThreeIcon size={16} strokeWidth={2.5} />
+                </span>
+              }
+            />
+          }
+        />
+        <MenuPopup
+          side="right"
+          align="start"
+          aria-label="Other plugins"
+          finalFocus={() => {
+            if (openingPlugin.current)
+              return document.getElementById("main-content") ?? true;
+            if (empty)
+              return (
+                trigger.current
+                  ?.closest("[data-sidebar-section]")
+                  ?.querySelector<HTMLElement>("summary") ?? false
+              );
+            return true;
+          }}
+        >
+          {pages.map(({ key, pluginId, label, icon }) => (
+            <div key={key} className={styles.pluginMenuRow} role="presentation">
+              <MenuItem
+                data-open-plugin=""
+                onClick={() => {
+                  openingPlugin.current = true;
+                  openPage(key);
+                }}
+              >
+                <MenuIcon>{icon}</MenuIcon>
+                <span className="min-w-0 truncate">{label}</span>
+              </MenuItem>
+              {pin && (
+                <MenuItem
+                  data-pin-plugin=""
+                  aria-label={`Pin ${label}`}
+                  onClick={() => pin(pluginId)}
+                >
+                  <MenuIcon>
+                    <PinIcon size={14} />
+                  </MenuIcon>
+                </MenuItem>
+              )}
+            </div>
+          ))}
+        </MenuPopup>
+      </MenuRoot>
+    </div>
   );
 }
 

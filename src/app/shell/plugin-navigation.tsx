@@ -75,7 +75,10 @@ export function usePluginNavigation({
     () =>
       pins
         ? sidebarPages
-            .filter(({ pluginId }) => !pins.includes(pluginId))
+            .filter(
+              ({ key, pluginId }) =>
+                key !== selected && !pins.includes(pluginId),
+            )
             .map((page) => {
               const { label, icon, image } = pagePresentation(page);
               return {
@@ -83,7 +86,6 @@ export function usePluginNavigation({
                 pluginId: page.pluginId,
                 label,
                 icon: <PageIcon icon={icon} image={image} size={14} />,
-                active: page.key === selected,
               };
             })
         : [],

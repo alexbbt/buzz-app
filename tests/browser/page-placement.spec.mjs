@@ -125,7 +125,7 @@ test("pinned pages reorder by dragging and offer Unpin with the move actions", a
   await expect(agentsMenuTrigger).toBeFocused();
 });
 
-test("the Plugins menu opens and pins pages with an empty pin list", async ({
+test("See all opens and pins plugins from the overflow", async ({
   page,
   app,
 }) => {
@@ -136,17 +136,13 @@ test("the Plugins menu opens and pins pages with an empty pin list", async ({
   await openPage(page, "Messages");
   const pages = page.getByRole("navigation", { name: "Pages", exact: true });
   await expect(
-    pages.getByRole("button", { name: "All plugins", exact: true }),
-  ).toHaveCount(0);
-  await expect(
     pages.getByRole("button", { name: "Agents", exact: true }),
   ).toHaveCount(0);
 
-  await page
-    .getByRole("button", { name: "More actions for Plugins", exact: true })
-    .press("Enter");
+  const seeAll = page.getByRole("button", { name: "See all in Plugins" });
+  await seeAll.press("Enter");
   const overflowMenu = page.getByRole("menu", {
-    name: "More actions for Plugins",
+    name: "Other plugins",
   });
   const agentsItem = overflowMenu.getByRole("menuitem", {
     name: "Agents",
@@ -167,9 +163,7 @@ test("the Plugins menu opens and pins pages with an empty pin list", async ({
     pages.getByRole("button", { name: "Agents", exact: true }),
   ).toHaveCount(0);
 
-  await page
-    .getByRole("button", { name: "More actions for Plugins", exact: true })
-    .press("Enter");
+  await seeAll.press("Enter");
   const pinAgents = overflowMenu.getByRole("menuitem", {
     name: "Pin Agents",
     exact: true,
@@ -183,6 +177,11 @@ test("the Plugins menu opens and pins pages with an empty pin list", async ({
   await expect(
     pages.getByRole("button", { name: "Agents", exact: true }),
   ).toBeVisible();
+  await seeAll.press("Enter");
+  await expect(overflowMenu).toBeVisible();
+  await expect(agentsItem).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(overflowMenu).toBeHidden();
   const trigger = page.getByRole("button", {
     name: "More actions for Plugins",
     exact: true,
@@ -197,22 +196,25 @@ test("the Plugins menu opens and pins pages with an empty pin list", async ({
   ).toHaveCount(0);
 });
 
-test("the narrow Plugins menu returns focus to its ellipsis", async ({
+test("the narrow overflow menu returns focus to See all", async ({
   page,
   app,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    localStorage.setItem('buzz-view.v1:["shell","plugin-pins"]', "[]");
+  });
   await page.goto(app.origin);
   await openPage(page, "Messages");
   await page
     .getByRole("button", { name: "Show navigation", exact: true })
     .click();
   const trigger = page.getByRole("button", {
-    name: "More actions for Plugins",
+    name: "See all in Plugins",
     exact: true,
   });
   await trigger.press("Enter");
-  const menu = page.getByRole("menu", { name: "More actions for Plugins" });
+  const menu = page.getByRole("menu", { name: "Other plugins" });
   await expect(menu).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();

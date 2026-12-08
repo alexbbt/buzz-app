@@ -5,7 +5,6 @@ export type UnpinnedPluginPage = Readonly<{
   pluginId: string;
   label: string;
   icon: ReactNode;
-  active: boolean;
 }>;
 
 /** Host actions for the sidebar's Plugins card. */
