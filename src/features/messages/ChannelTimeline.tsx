@@ -2,7 +2,10 @@
 import type { DetailsState } from "./DetailsMessage";
 import { AgentConnectionSetup } from "../agents/AgentConnectionSetup";
 import { detailsSheetOverlap, useComposerScope } from "./composer-overlay";
-import { TypingIndicator, useLiveConversationAgents } from "./TypingIndicator";
+import {
+  TypingIndicator,
+  useLiveConversationActivity,
+} from "./TypingIndicator";
 import { useLatestMessageName } from "../conversation/typing-presentation";
 import { ActivityGroupPreview } from "./ActivityGroupPreview";
 import { RelayedRunPreview } from "./RelayedRunPreview";
@@ -51,6 +54,7 @@ import {
   newestRow,
   latestConversationMessage,
   publicMessageNeighbor,
+  responseAvatarAnchors,
 } from "./message-grouping";
 import { calendarDay } from "../../shared/datetime";
 import { renderedOncePerRender } from "./rendered-once-per-render";
@@ -922,7 +926,7 @@ function Timeline({
   const cueMessageId = latestConversationMessage(rows)?.id;
   // The composer's working status follows the same latest message as the cue.
   useLatestMessageName(queries, channelId, undefined, cueMessageId);
-  const liveAgents = useLiveConversationAgents(
+  const { agents: liveAgents, responding } = useLiveConversationActivity(
     queries,
     channelId,
     undefined,
@@ -985,6 +989,13 @@ function Timeline({
     [...hiddenActivity].filter(
       (id) => id !== focusedMessageId && !pinnedIds.has(id),
     ),
+  );
+  const responseAvatars = responseAvatarAnchors(
+    rows,
+    responding.includes(liveAgents[0] ?? "") ? liveAgents[0] : undefined,
+    (previous, current) =>
+      !foldedActivity.has(previous.id) &&
+      continuesMessageGroup(previous, current),
   );
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -2879,6 +2890,7 @@ function Timeline({
                     presentation.byRow.get(row.id),
                     "history",
                   )}
+                  responseAvatar={!inside && responseAvatars.has(row.id)}
                   stackPrevious={
                     inside ||
                     (!!previousRow &&
