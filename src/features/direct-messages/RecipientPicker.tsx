@@ -56,6 +56,26 @@ function shortened(text: string) {
     : text;
 }
 
+export type RecipientWording = Readonly<{
+  /** The fieldset's accessible name. */
+  group: string;
+  /** The visible label before the field; empty when a form field labels it. */
+  label: string;
+  /** The text field's accessible name. */
+  field: string;
+  /** Follows the quoted text that matches no one. */
+  invalid: string;
+  /** Shown once the field holds as many people as it takes. */
+  limit(max: number): string;
+}>;
+const messageWording: RecipientWording = {
+  group: "Recipients",
+  label: "To:",
+  field: "Message recipients",
+  invalid: "is not a valid recipient",
+  limit: (max) => `You can message up to ${max} people at once.`,
+};
+
 export function RecipientPicker({
   session,
   scope,
@@ -67,6 +87,7 @@ export function RecipientPicker({
   searchOnly = false,
   maxRecipients = 8,
   peopleOnly = false,
+  wording = messageWording,
   appearance = "header",
   channelOptions = noChannels,
   selectedChannel,
@@ -90,6 +111,9 @@ export function RecipientPicker({
   maxRecipients?: number;
   /** Offer people only: no agents, even ones you control. */
   peopleOnly?: boolean;
+  /** The field's words when it chooses people for something other than a
+   * message. */
+  wording?: RecipientWording;
   /** A panel's header row, or a filled control inside a dialog form. */
   appearance?: "header" | "field";
   channelOptions?: readonly RecipientChannel[];
@@ -514,7 +538,7 @@ export function RecipientPicker({
       }}
     >
       <fieldset
-        aria-label="Recipients"
+        aria-label={wording.group}
         className={styles.recipientHeader}
         data-appearance={appearance}
         ref={field}
@@ -540,7 +564,7 @@ export function RecipientPicker({
             }
           }}
         >
-          <label htmlFor={id}>To:</label>
+          {wording.label && <label htmlFor={id}>{wording.label}</label>}
           {selectedChannel && (
             <span className={styles.chip}>
               <Button
@@ -600,7 +624,7 @@ export function RecipientPicker({
             id={id}
             ref={input}
             className={styles.toInput}
-            aria-label="Message recipients"
+            aria-label={wording.field}
             role="combobox"
             aria-expanded={visible}
             aria-controls={listed ? highlight.listId : undefined}
@@ -705,7 +729,7 @@ export function RecipientPicker({
             role="status"
             className="mt-1 text-body-sm text-danger"
           >
-            “{shortened(query.trim())}” is not a valid recipient
+            “{shortened(query.trim())}” {wording.invalid}
           </p>
         )}
         <Popover.Portal>
@@ -734,7 +758,7 @@ export function RecipientPicker({
                     ? "Remove this channel to choose another destination."
                     : maxRecipients === 1
                       ? "One person at a time. Remove them to choose someone else."
-                      : `You can message up to ${maxRecipients} people at once.`}
+                      : wording.limit(maxRecipients)}
                 </p>
               ) : (
                 <div
