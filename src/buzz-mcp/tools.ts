@@ -107,11 +107,15 @@ const edits = {
   type: "array",
   minItems: 1,
   description:
-    "Changes to the saved text, in place of resending it all, applied in order. Each find must match the text exactly once, or every time with all; replace may be empty. Fails with nothing saved if any find does not match.",
+    "Changes to the saved text, in place of resending it all, applied in order, as a multi-edit tool applies them to a file. Each old_string must match the text exactly once, or every time with replace_all; new_string may be empty. Fails with nothing saved if any edit fails.",
   items: {
     type: "object",
-    properties: { find: str, replace: str, all: { type: "boolean" } },
-    required: ["find", "replace"],
+    properties: {
+      old_string: str,
+      new_string: str,
+      replace_all: { type: "boolean" },
+    },
+    required: ["old_string", "new_string"],
     additionalProperties: false,
   },
 } as const;
@@ -895,9 +899,9 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
     if (!tools.client.effectiveEdit)
       throw new Error("This host cannot obtain effective edit state.");
     const effective = await tools.client.effectiveEdit(id, channel);
-    // The relay keeps the newest edit without a version check, so there is
-    // no conflict to retry on: edits apply to the text the relay serves now.
-    const changed = edits && applyEdits(effective.content, edits, false);
+    // The relay keeps the newest edit without a version check: edits apply
+    // to the text the relay serves now.
+    const changed = edits && applyEdits(effective.content, edits);
     const content = changed ? changed.text : required(args, "text");
     // As the composer refuses an empty message.
     if (changed && !content.trim())
@@ -921,8 +925,7 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
       ],
     });
     if (!changed) return "edited";
-    // Another edit published meanwhile may hide this one; it is reported,
-    // not reapplied, as the newer text may already hold the edits.
+    // Another edit published meanwhile may hide this one.
     const now = await tools.client
       .effectiveEdit?.(id, channel)
       .catch(() => undefined);
@@ -1643,7 +1646,7 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
         throw new Error(
           "edits apply to the latest saved text; leave out expected.",
         );
-      return patch("mem_get", async (retried) => {
+      return patch("mem_get", async () => {
         const { entries, partial } = await tools.client.memories(key, true);
         const current = entries.find((entry) => entry.slug === key);
         if (!current)
@@ -1652,7 +1655,7 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
               ? `Memory ${key} could not be read; try again.`
               : `No memory ${key} to edit; write it whole with text to create it.`,
           );
-        const changed = applyEdits(current.body, edits, retried);
+        const changed = applyEdits(current.body, edits);
         return [
           await saveMemory(
             tools,
@@ -1769,14 +1772,14 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
       await saveNote(tools, args, () => body);
       return `saved ${NOTE}:${tools.client.pubkey}:${noteSlug(args.name)}`;
     }
-    return patch("notes_get", async (retried) => {
+    return patch("notes_get", async () => {
       let excerpts: string[] = [];
       const saved = await saveNote(tools, args, (prior) => {
         if (!prior)
           throw new Error(
             `You have no note ${noteSlug(args.name)} to edit; write it whole with text to create it.`,
           );
-        const changed = applyEdits(prior.content, edits, retried);
+        const changed = applyEdits(prior.content, edits);
         excerpts = changed.excerpts;
         return changed.text;
       });
@@ -1830,13 +1833,13 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
         throw new Error(
           "edits apply to the latest saved canvas; leave out expected.",
         );
-      return patch("canvas_get", async (retried) => {
+      return patch("canvas_get", async () => {
         const head = await canvas(tools, channel);
         if (!head)
           throw new Error(
             `No canvas in ${channel} to edit; write it whole with content to create it.`,
           );
-        const changed = applyEdits(head.content, edits, retried);
+        const changed = applyEdits(head.content, edits);
         return [
           await saveCanvas(tools, channel, changed.text, head.id),
           ...changed.excerpts,
@@ -3968,12 +3971,10 @@ async function saveNote(
 }
 
 /** A save refused before it was written, because the text changed since it
- * was read, so edits can apply again to the new text. A save that was
- * written and then overtaken is not one: the newer text may already hold
- * the edits. */
+ * was read. */
 class TextChanged extends Error {}
 
-type TextEdit = { find: string; replace: string; all: boolean };
+type TextEdit = { old: string; new: string; all: boolean };
 
 /** The edits a call gives, checked; undefined when it gives the whole text
  * in `field` or path instead. */
@@ -3989,13 +3990,17 @@ function textEdits(args: Args, field: string): TextEdit[] | undefined {
     throw new Error("edits must be a list of at least one edit.");
   return given.map((item: unknown, index) => {
     const edit = (item ?? {}) as Record<string, unknown>;
-    if (typeof edit.find !== "string" || !edit.find)
-      throw new Error(`edit ${index + 1} needs find.`);
-    if (typeof edit.replace !== "string")
-      throw new Error(`edit ${index + 1} needs replace; it may be empty.`);
-    if (edit.all !== undefined && typeof edit.all !== "boolean")
-      throw new Error(`edit ${index + 1}: all must be true or false.`);
-    return { find: edit.find, replace: edit.replace, all: edit.all === true };
+    const name = `edit ${index + 1}`;
+    if (typeof edit.old_string !== "string" || !edit.old_string)
+      throw new Error(`${name} needs old_string.`);
+    if (typeof edit.new_string !== "string")
+      throw new Error(`${name} needs new_string; it may be empty.`);
+    if (edit.old_string === edit.new_string)
+      throw new Error(`${name}: old_string and new_string are the same.`);
+    const all = edit.replace_all;
+    if (all !== undefined && typeof all !== "boolean")
+      throw new Error(`${name}: replace_all must be true or false.`);
+    return { old: edit.old_string, new: edit.new_string, all: all === true };
   });
 }
 
@@ -4016,16 +4021,11 @@ const around = (text: string, from: number, to: number) => {
 };
 
 /** `current` with `edits` applied in order, and an excerpt around each
- * change. `retried` says the text changed under the call since its first
- * try. */
-function applyEdits(
-  current: string,
-  edits: readonly TextEdit[],
-  retried: boolean,
-) {
+ * change. */
+function applyEdits(current: string, edits: readonly TextEdit[]) {
   let text = current;
   const excerpts: string[] = [];
-  edits.forEach(({ find, replace, all }, index) => {
+  edits.forEach(({ old: find, new: replace, all }, index) => {
     const name = `edit ${index + 1}`;
     const at: number[] = [];
     for (
@@ -4036,11 +4036,11 @@ function applyEdits(
       at.push(i);
     if (!at.length)
       throw new Error(
-        `${name}: find does not appear in the ${index ? `text after edit${index > 1 ? `s 1-${index}` : " 1"}` : "saved text"}.${retried ? " The text changed under you while this call saved it." : ""} Nothing was saved.`,
+        `${name}: old_string does not appear in the ${index ? `text after edit${index > 1 ? `s 1-${index}` : " 1"}` : "saved text"}. Nothing was saved.`,
       );
     if (at.length > 1 && !all)
       throw new Error(
-        `${name}: find matches ${at.length} times: ${at
+        `${name}: old_string matches ${at.length} times: ${at
           .slice(0, 5)
           .map(
             (i) =>
@@ -4048,7 +4048,7 @@ function applyEdits(
           )
           .join(
             "; ",
-          )}${at.length > 5 ? "; …" : ""}. Include more of the text around it, or set all. Nothing was saved.`,
+          )}${at.length > 5 ? "; …" : ""}. Include more of the text around it, or set replace_all. Nothing was saved.`,
       );
     const first = at[0] as number;
     text = text.split(find).join(replace);
@@ -4059,33 +4059,23 @@ function applyEdits(
   return { text, excerpts };
 }
 
-const TEXT_TRIES = 4;
-
-/** Runs a save of edits again, against the text another save left, when
- * it loses to that save; each try checks every find again. */
-async function patch(
-  reader: string,
-  save: (retried: boolean) => Promise<string>,
-) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await save(attempt > 0);
-    } catch (error) {
-      if (error instanceof TextChanged && attempt + 1 < TEXT_TRIES) continue;
-      if (error instanceof TextChanged)
-        throw new Error(
-          `Other saves kept changing the text, so your edits were not saved after ${TEXT_TRIES} tries. Try again.`,
-        );
-      // Written, then overtaken: the newer text may already hold the edits,
-      // so they are not applied again.
-      // What happened is the first sentence; its advice is for whole texts.
-      const what = /^conflict:.*?\.(?= |$)/.exec(reason(error))?.[0];
-      if (what)
-        throw new Error(
-          `${what} Check with ${reader} whether your edits are still there before you edit again.`,
-        );
-      throw error;
-    }
+/** Runs a save of edits once. Its errors advise on whole texts, so a
+ * conflict is reported as what happened, with advice for edits. */
+async function patch(reader: string, save: () => Promise<string>) {
+  try {
+    return await save();
+  } catch (error) {
+    if (error instanceof TextChanged)
+      throw new Error(
+        `Another save changed the text while this call read it, so nothing was saved. Read it with ${reader} and edit again.`,
+      );
+    // Written, then overtaken: the newer text may not hold the edits.
+    const what = /^conflict:.*?\.(?= |$)/.exec(reason(error))?.[0];
+    if (what)
+      throw new Error(
+        `${what} Check with ${reader} whether your edits are still there before you edit again.`,
+      );
+    throw error;
   }
 }
 
