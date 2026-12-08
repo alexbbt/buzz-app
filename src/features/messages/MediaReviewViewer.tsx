@@ -736,10 +736,6 @@ function ReviewComments({
             >
               <MessageRow
                 row={row}
-                followingAgents={stableActivity.agents(
-                  `following:${row.id}`,
-                  activity.followingAgents.get(row.id),
-                )}
                 recordedActivity={stableActivity.activity(
                   row.id,
                   recorded,
