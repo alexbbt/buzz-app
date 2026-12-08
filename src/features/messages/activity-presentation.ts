@@ -171,6 +171,7 @@ export function activityPresentation(
       byRow: new Map<string, ActivityRowPresentation>(),
       representedAgents: new Map<string, string[]>(),
       repliedAgents: new Map<string, string[]>(),
+      followingAgents: new Map<string, string[]>(),
       replyRequests: new Map<string, string>(),
       bubbleAnchors: new Set<string>(),
     };
@@ -263,6 +264,19 @@ export function activityPresentation(
     repliedAgents.set(requestId, [...replies.keys()]);
     for (const id of replies.values()) replyRequests.set(id, requestId);
   }
+  // Agents with a public message after each row here, whichever request that
+  // message answers: a thread reply's flattened link cannot say.
+  const followingAgents = new Map<string, string[]>();
+  let following: string[] = [];
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const row = rows[index];
+    if (!row || row.membership || row.audience === "agents") continue;
+    if (following.length) followingAgents.set(row.id, following);
+    if (isAgent(row) && !following.includes(row.authorId))
+      following = [...following, row.authorId];
+  }
+  if (rootId && following.length && !followingAgents.has(rootId))
+    followingAgents.set(rootId, following);
   const groups: ActivityPresentation[] = [];
   const activityKey = (row: ChannelMessage) =>
     JSON.stringify([
@@ -382,6 +396,7 @@ export function activityPresentation(
     byRow,
     representedAgents,
     repliedAgents,
+    followingAgents,
     replyRequests,
     bubbleAnchors,
   };
@@ -481,7 +496,8 @@ export function useStableRowActivity(rows?: readonly { id: string }[]) {
         const ids = new Set(rows.map((row) => row.id));
         for (const values of [activities, agents])
           for (const id of values.keys())
-            if (!ids.has(id.replace(/^replied:/, ""))) values.delete(id);
+            if (!ids.has(id.replace(/^(replied|following):/, "")))
+              values.delete(id);
       },
     };
   });

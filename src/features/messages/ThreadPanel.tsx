@@ -2432,6 +2432,10 @@ function ThreadMessages({
               `replied:${row.id}`,
               presentation.repliedAgents.get(row.id),
             )}
+            followingAgents={stableActivity.agents(
+              `following:${row.id}`,
+              presentation.followingAgents.get(row.id),
+            )}
             stoppedRequest={requestId ? requestRows.get(requestId) : undefined}
             recordedActivity={stableActivity.activity(
               row.id,
@@ -3009,6 +3013,10 @@ function ThreadMessages({
                     repliedAgents={stableActivity.agents(
                       `replied:${snapshot.root.id}`,
                       rootReplies.repliedAgents.get(snapshot.root.id),
+                    )}
+                    followingAgents={stableActivity.agents(
+                      `following:${snapshot.root.id}`,
+                      rootReplies.followingAgents.get(snapshot.root.id),
                     )}
                     recordedActivity={stableActivity.activity(
                       snapshot.root.id,
