@@ -2,6 +2,7 @@ import {
   DndContext,
   PointerSensor,
   pointerWithin,
+  useDndMonitor,
   useDraggable,
   useDroppable,
   useSensor,
@@ -262,11 +263,37 @@ function PluginPageRow({
     [setDragRef, setDropRef],
   );
   const menuTrigger = useRef<HTMLButtonElement>(null);
+  const dragged = useRef(false);
+  useDndMonitor({
+    onDragStart: ({ active }) => {
+      if (active.id === id) dragged.current = true;
+    },
+  });
   return (
     <div
       ref={rowRef}
       className="shell-pinned-page"
       data-dragging={drag.isDragging || undefined}
+      onPointerDownCapture={(event) => {
+        if (
+          event.target instanceof Node &&
+          event.currentTarget.contains(event.target)
+        ) {
+          dragged.current = false;
+        }
+      }}
+      onClickCapture={(event) => {
+        // Escape can cancel the drag before the pointer is released.
+        if (
+          dragged.current &&
+          event.detail !== 0 &&
+          event.target instanceof Node &&
+          event.currentTarget.contains(event.target)
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
     >
       {edge && <DropLine edge={edge} />}
       {children(pinned ? drag.listeners : undefined)}
