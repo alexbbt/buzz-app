@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { AgentPortrait } from "./AgentCard";
 
@@ -20,7 +21,11 @@ afterEach(() => {
 });
 
 function setup() {
-  vi.stubGlobal("fetch", async () => Response.json({}));
+  // The relay serves the animation as a fitting APNG.
+  const apng = readFileSync("tests/fixtures/attachment-media/animated.png");
+  vi.stubGlobal("fetch", async (url: string) =>
+    url === proxied(animation) ? new Response(apng) : Response.json({}),
+  );
   const decoded = vi.fn(() => Promise.resolve());
   HTMLImageElement.prototype.decode = decoded;
   return decoded;

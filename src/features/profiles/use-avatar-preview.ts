@@ -13,7 +13,7 @@ import { useEffect, useState } from "react";
 import { communityDestination } from "../communities/destination";
 import { registerBrokerCommunity } from "../relay/transport";
 import { avatarPreview } from "./avatar-upload";
-import { savedAnimationFits } from "./saved-animation";
+import { avatarAnimationFits } from "./avatar-animation";
 
 /** A protected image must not mount before its destination is registered. */
 export function useAvatarPreview(
@@ -52,26 +52,29 @@ export function useAvatarPreview(
 // rest.
 const waiting = new Map<string, Set<() => void>>();
 
-/** An animated avatar's full-size animation once it has decoded. The poster
- * shows until then, and whenever motion is reduced. A failed load retries on
- * the same schedule as a mounted image, and when a connection recovers. */
+/** An animated avatar's full-size animation once it has passed the playback
+ * check and decoded. The poster shows until then, and whenever motion is
+ * reduced. A failed load retries on the same schedule as a mounted image, and
+ * when a connection recovers. Pass `media` where a session has already bound
+ * the community's media access, `community` elsewhere. */
 export function useAvatarAnimation(
   picture: string | undefined,
   community?: string,
+  media?: (url: string) => string | undefined,
 ): string | undefined {
   const still = usePrefersReducedMotion();
   // Reduced motion never fetches the animation.
   const parts = still ? undefined : animatedAvatar(picture);
   const saved = still || parts ? undefined : savedAnimation(picture);
+  const animation = parts?.animation ?? saved?.animation;
   // Full size: the relay's thumbnail is only the first frame.
-  const preview = useAvatarPreview(
-    parts?.animation ?? saved?.animation ?? "",
-    community,
-  );
-  // A saved picture is read before it plays, which only the community's media
+  const brokered = useAvatarPreview(media ? "" : (animation ?? ""), community);
+  const preview = media ? animation && media(animation) : brokered;
+  // Every animation is read before it plays, which only the community's media
   // access allows; one hosted elsewhere stays still.
-  const source = saved && preview === saved.animation ? undefined : preview;
-  const check = saved?.type;
+  const source = preview === animation ? undefined : preview;
+  // A saved picture must also be the kind its name says.
+  const type = saved?.type;
   const [loaded, setLoaded] = useState<string>();
   useEffect(() => {
     if (!source) return;
@@ -95,8 +98,8 @@ export function useAvatarAnimation(
       pending = true;
       recovered = false;
       const attempt = async () => {
-        // A saved file over the budget never plays, so it isn't retried.
-        if (check && !(await savedAnimationFits(source, check, request.signal)))
+        // An animation over the budget never plays, so it isn't retried.
+        if (!(await avatarAnimationFits(source, type, request.signal)))
           return false;
         const image = new Image();
         image.src = source;
@@ -142,6 +145,6 @@ export function useAvatarAnimation(
       window.clearTimeout(timer);
       stop();
     };
-  }, [source, check]);
+  }, [source, type]);
   return loaded === source ? source : undefined;
 }

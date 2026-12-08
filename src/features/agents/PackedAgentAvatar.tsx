@@ -17,7 +17,12 @@ const prefersReducedMotion = () =>
 
 /** The system's reduced-motion setting, followed live while mounted. */
 export function usePrefersReducedMotion() {
-  return useSyncExternalStore(subscribeReducedMotion, prefersReducedMotion);
+  // Markup rendered without a window (static export) stays still.
+  return useSyncExternalStore(
+    subscribeReducedMotion,
+    prefersReducedMotion,
+    () => true,
+  );
 }
 
 // Covered panes stay laid out under `visibility: hidden`, which an

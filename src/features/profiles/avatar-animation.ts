@@ -1,10 +1,26 @@
 import { pngChunks, webpChunks } from "../messages/image-metadata";
-import { imageType, MIB } from "../relay/attachment-limits";
+import { imageType } from "../relay/attachment-limits";
+import { ANIMATION_MAX } from "../relay/video-preparation";
 
-const MAX_BYTES = 16 * MIB;
-const MAX_EDGE = 512;
-const MAX_FRAMES = 128;
-const MAX_FRAME_PIXELS = 16 * MIB;
+/** The one playback budget: what an upload must meet to animate, and what an
+ * avatar's animation must meet before it plays. Frames may depend on earlier
+ * ones, so it budgets a full canvas per frame. */
+export function fitsAvatarAnimation(
+  width: number,
+  height: number,
+  frames: number,
+  bytes: number,
+) {
+  return (
+    width > 0 &&
+    height > 0 &&
+    width <= 512 &&
+    height <= 512 &&
+    width * height * frames <= 16_777_216 &&
+    bytes <= ANIMATION_MAX
+  );
+}
+
 const invalid = () =>
   new Error("Avatar animation exceeds playback limits or is malformed.");
 const view = (b: Uint8Array) =>
@@ -16,8 +32,8 @@ const u24 = (b: Uint8Array, at: number) => {
 
 /** Inspect compressed containers before handing any bytes to an image decoder.
  * The frame-pixel budget estimates RGBA storage, not total decoder memory. */
-export function avatarAnimationBlob(bytes: Uint8Array): Blob {
-  if (!bytes.length || bytes.length > MAX_BYTES) throw invalid();
+function inspectAvatarAnimation(bytes: Uint8Array) {
+  if (!bytes.length || bytes.length > ANIMATION_MAX) throw invalid();
   const type = imageType(bytes);
   const v = view(bytes);
   let width = 0;
@@ -25,14 +41,15 @@ export function avatarAnimationBlob(bytes: Uint8Array): Blob {
   let frames = 0;
   let poster = 0;
   function canvas(w: number, h: number) {
-    if (!w || !h || w > MAX_EDGE || h > MAX_EDGE) throw invalid();
+    if (!fitsAvatarAnimation(w, h, 1, bytes.length)) throw invalid();
     width = w;
     height = h;
   }
   function frame(w: number, h: number, x = 0, y = 0) {
     if (!w || !h || x + w > width || y + h > height) throw invalid();
-    if (++frames > MAX_FRAMES) throw invalid();
-    if (width * height * (frames + poster) > MAX_FRAME_PIXELS) throw invalid();
+    frames++;
+    if (!fitsAvatarAnimation(width, height, frames + poster, bytes.length))
+      throw invalid();
   }
   if (type === "image/png") {
     const chunks = pngChunks(bytes);
@@ -137,45 +154,163 @@ export function avatarAnimationBlob(bytes: Uint8Array): Blob {
     }
     if (!ended) throw invalid();
   } else throw invalid();
-  if (!frames) throw invalid();
-  return new Blob([bytes.slice()], { type });
+  // One frame is a still: the thumbnail already shows it.
+  if (frames < 2) throw invalid();
 }
 
-/** Fetch only through the caller's authenticated community media resolver.
- * Native custom-scheme requests may finish in the host after JS cancellation;
- * this budget bounds bytes admitted to the image decoder, not native traffic. */
-export async function loadAvatarAnimation(source: string, signal: AbortSignal) {
-  const response = await fetch(source, { signal });
-  if (
-    !response.ok ||
-    !response.body ||
-    Number(response.headers.get("content-length")) > MAX_BYTES
-  ) {
-    await response.body?.cancel();
-    throw invalid();
-  }
-  const reader = response.body.getReader();
-  const parts: Uint8Array[] = [];
-  let length = 0;
+/** Whether these bytes are a GIF, WebP or APNG animation within the playback
+ * budget, read from its container without decoding it. */
+export function playsAsAvatarAnimation(bytes: Uint8Array) {
   try {
-    for (;;) {
-      signal.throwIfAborted();
-      const chunk = await reader.read();
-      signal.throwIfAborted();
-      if (chunk.done) break;
-      length += chunk.value.byteLength;
-      if (length > MAX_BYTES) throw invalid();
-      parts.push(chunk.value);
+    inspectAvatarAnimation(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Animations checked against the playback budget: settled verdicts by source
+// (the latest few), and checks in flight. A check nobody waits on any more is
+// cancelled.
+const VERDICTS_KEPT = 200;
+const verdicts = new Map<string, boolean>();
+const checking = new Map<
+  string,
+  { verdict: Promise<boolean>; waiting: number; cancel: AbortController }
+>();
+// Checks download at most this many files at once, so a page of animated
+// avatars doesn't fetch them all together.
+const CHECKS_AT_ONCE = 2;
+let checksRunning = 0;
+const checksQueued: (() => void)[] = [];
+
+function checkSlot(signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const start = () => {
+      signal.removeEventListener("abort", leave);
+      checksRunning++;
+      resolve();
+    };
+    const leave = () => {
+      checksQueued.splice(checksQueued.indexOf(start), 1);
+      reject(signal.reason);
+    };
+    if (checksRunning < CHECKS_AT_ONCE) {
+      start();
+    } else {
+      checksQueued.push(start);
+      signal.addEventListener("abort", leave, { once: true });
     }
+  });
+}
+
+function freeCheckSlot() {
+  checksRunning--;
+  checksQueued.shift()?.();
+}
+
+/** Whether the animation at `source` plays: of `type` when given, and within
+ * the budget new uploads must meet. Asks for one byte past that budget, so a
+ * large file stays a still without being downloaded whole. A failed request
+ * rejects. */
+async function readAnimationFits(
+  source: string,
+  type: "image/gif" | "image/webp" | undefined,
+  signal: AbortSignal,
+) {
+  await checkSlot(signal);
+  try {
+    const response = await fetch(source, {
+      headers: { Range: `bytes=0-${ANIMATION_MAX}` },
+      signal,
+    });
+    if ((response.status !== 200 && response.status !== 206) || !response.body)
+      throw new Error(`Avatar animation ${response.status}`);
+    const size =
+      response.status === 206
+        ? response.headers.get("content-range")?.split("/")[1]
+        : response.headers.get("content-length");
+    if (Number(size) > ANIMATION_MAX) {
+      void response.body.cancel();
+      return false;
+    }
+    const reader = response.body.getReader();
+    const parts: Uint8Array[] = [];
+    let length = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.length;
+      if (length > ANIMATION_MAX) {
+        void reader.cancel();
+        return false;
+      }
+      parts.push(value);
+    }
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+    for (const part of parts) {
+      bytes.set(part, offset);
+      offset += part.length;
+    }
+    return (
+      (!type || imageType(bytes) === type) && playsAsAvatarAnimation(bytes)
+    );
   } finally {
-    await reader.cancel().catch(() => {});
-    reader.releaseLock();
+    freeCheckSlot();
   }
-  const bytes = new Uint8Array(length);
-  let at = 0;
-  for (const part of parts) {
-    bytes.set(part, at);
-    at += part.length;
+}
+
+/** Whether an avatar's animation plays, with one shared check per source. It
+ * rejects if the check fails, or if `signal` aborts first. */
+export function avatarAnimationFits(
+  source: string,
+  type: "image/gif" | "image/webp" | undefined,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const known = verdicts.get(source);
+  if (known !== undefined) return Promise.resolve(known);
+  let check = checking.get(source);
+  if (!check) {
+    const cancel = new AbortController();
+    const verdict = readAnimationFits(source, type, cancel.signal);
+    const entry = { verdict, waiting: 0, cancel };
+    checking.set(source, entry);
+    void verdict
+      .then(
+        (fits) => {
+          verdicts.delete(source);
+          verdicts.set(source, fits);
+          for (const oldest of verdicts.keys()) {
+            if (verdicts.size <= VERDICTS_KEPT) break;
+            verdicts.delete(oldest);
+          }
+        },
+        () => {
+          // Not remembered: the next attempt asks again.
+        },
+      )
+      .then(() => {
+        if (checking.get(source) === entry) checking.delete(source);
+      });
+    check = entry;
   }
-  return avatarAnimationBlob(bytes);
+  const shared = check;
+  shared.waiting++;
+  return new Promise((resolve, reject) => {
+    let joined = true;
+    const leave = () => {
+      joined = false;
+      if (--shared.waiting === 0) {
+        shared.cancel.abort();
+        if (checking.get(source) === shared) checking.delete(source);
+      }
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", leave, { once: true });
+    void shared.verdict.then(resolve, reject).finally(() => {
+      signal.removeEventListener("abort", leave);
+      if (joined) shared.waiting--;
+    });
+  });
 }

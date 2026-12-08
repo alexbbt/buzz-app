@@ -209,6 +209,18 @@ it("keeps initials after rejected registration and never registers public artwor
 describe("an animated avatar", () => {
   const animation = `${community}/media/${"b".repeat(64)}.png`;
   const descriptor = `${picture}#buzz-anim=${encodeURIComponent(animation)}`;
+  const fixture = (name: string) =>
+    readFileSync(
+      new FileURL(
+        `../../../tests/fixtures/attachment-media/${name}`,
+        import.meta.url,
+      ),
+    );
+  /** The relay serves every animation as a fitting APNG. */
+  const serve = async (url: string) =>
+    url.includes("/media?")
+      ? new Response(fixture("animated.png"))
+      : Response.json({});
   /** Images the hook preloads, each decoding as `decode` says. */
   function preloads(decode: () => Promise<void>) {
     const sources: string[] = [];
@@ -221,7 +233,7 @@ describe("an animated avatar", () => {
         decode = decode;
       },
     );
-    vi.stubGlobal("fetch", async () => Response.json({}));
+    vi.stubGlobal("fetch", serve);
     return sources;
   }
 
@@ -242,17 +254,10 @@ describe("an animated avatar", () => {
     expect(result.current).toBe(full);
   });
 
-  const fixture = (name: string) =>
-    readFileSync(
-      new FileURL(
-        `../../../tests/fixtures/attachment-media/${name}`,
-        import.meta.url,
-      ),
-    );
   const full = (url: string) =>
     `/api/relay/${encodeURIComponent(community)}/media?url=${encodeURIComponent(url)}`;
 
-  it("plays a GIF saved before descriptors, but keeps saved animations over the playback budget still", async () => {
+  it("plays a GIF saved before descriptors, but keeps animations over the playback budget still", async () => {
     const small = `${community}/media/${"c".repeat(64)}.gif`;
     const large = `${community}/media/${"d".repeat(64)}.gif`;
     const wide = `${community}/media/${"e".repeat(64)}.webp`;
@@ -289,13 +294,16 @@ describe("an animated avatar", () => {
         );
       return Response.json({});
     });
-    const views = [small, large, wide, elsewhere].map((saved) =>
+    // An uploaded descriptor meets the same check.
+    const described = `${picture}#buzz-anim=${encodeURIComponent(wide)}`;
+    const views = [small, large, wide, elsewhere, described].map((saved) =>
       renderHook(() => useAvatarAnimation(saved, community)),
     );
     await waitFor(() => expect(views[0]?.result.current).toBe(full(small)));
     await waitFor(() => expect(largeCancelled && wideRead).toBe(true));
     await act(() => new Promise((settled) => setTimeout(settled, 0)));
     expect(views.slice(1).map((view) => view.result.current)).toEqual([
+      undefined,
       undefined,
       undefined,
       undefined,
@@ -366,7 +374,7 @@ describe("an animated avatar", () => {
   it("never fetches the animation under reduced motion, and follows the setting live", async () => {
     const setReduced = motionSetting(true);
     const sources = preloads(() => Promise.resolve());
-    const fetcher = vi.fn(async () => Response.json({}));
+    const fetcher = vi.fn(serve);
     vi.stubGlobal("fetch", fetcher);
     const saved = `${community}/media/${"3".repeat(64)}.gif`;
     renderHook(() => useAvatarAnimation(saved, community));

@@ -15,6 +15,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
 import { useLayoutEffect } from "react";
 import {
   afterEach,
@@ -641,10 +642,19 @@ it("pans and zooms an uploaded image, then saves the framed crop", async () => {
 it.each(["zip", "webp"])(
   "saves and previews an animated %s avatar",
   async (format) => {
-    // The broker registers the community before its media mounts.
-    vi.stubGlobal("fetch", async () => Response.json({}));
     const relay = "https://a.example";
-    const animation = `${relay}/media/${"b".repeat(64)}.${format === "zip" ? "png" : format}`;
+    const extension = format === "zip" ? "png" : format;
+    const animation = `${relay}/media/${"b".repeat(64)}.${extension}`;
+    const bytes = readFileSync(
+      `tests/fixtures/attachment-media/animated.${extension}`,
+    );
+    // The broker registers the community before its media mounts, then
+    // serves the animation for its playback check.
+    vi.stubGlobal("fetch", async (url: string) =>
+      url.includes(encodeURIComponent(animation))
+        ? new Response(bytes)
+        : Response.json({}),
+    );
     const descriptor = `${relay}/media/${"a".repeat(64)}.png#buzz-anim=${encodeURIComponent(animation)}`;
     const file = new File(["animation"], `avatar.${format}`, {
       type: format === "zip" ? "application/zip" : `image/${format}`,

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import * as React from "react";
 import {
   act,
@@ -1811,7 +1812,11 @@ it("does not repeat consecutive sonar messages across sweeps", () => {
 });
 
 it("shows an uploaded Gloopie through its community's media access, animated once it decodes", async () => {
-  vi.stubGlobal("fetch", async () => Response.json({}));
+  const apng = readFileSync("tests/fixtures/attachment-media/animated.png");
+  // Registration, then the playback check reads the animation.
+  vi.stubGlobal("fetch", async (url: string) =>
+    url.includes("/media?") ? new Response(apng) : Response.json({}),
+  );
   HTMLImageElement.prototype.decode = () => Promise.resolve();
   try {
     const relay = "https://relay.example.test";

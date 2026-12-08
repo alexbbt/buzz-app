@@ -15,6 +15,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import type {
@@ -749,7 +750,13 @@ it("shows every affected community with unsaved shared settings and submits the 
 });
 
 it("plays an uploaded Gloopie behind the portrait as well as in it", async () => {
-  vi.stubGlobal("fetch", async () => Response.json({}));
+  // The relay serves the animation as a fitting APNG.
+  const apng = readFileSync("tests/fixtures/attachment-media/animated.png");
+  vi.stubGlobal("fetch", async (url: string) =>
+    url.includes(encodeURIComponent("b".repeat(64)))
+      ? new Response(apng)
+      : Response.json({}),
+  );
   HTMLImageElement.prototype.decode = () => Promise.resolve();
   try {
     const origin = "https://current.example";

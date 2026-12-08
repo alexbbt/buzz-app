@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import { afterEach, expect, it, vi } from "vitest";
-import { avatarAnimationBlob, loadAvatarAnimation } from "./avatar-animation";
+import { expect, it } from "vitest";
+import { playsAsAvatarAnimation } from "./avatar-animation";
 import { pngChunks, webpChunks } from "../messages/image-metadata";
 
 const fixture = (extension: string) =>
@@ -23,15 +23,11 @@ const join = (...parts: Uint8Array[]) => {
 };
 const view = (b: Uint8Array) =>
   new DataView(b.buffer, b.byteOffset, b.byteLength);
-afterEach(() => vi.unstubAllGlobals());
 
 it.each(["gif", "webp", "png"])(
   "accepts the existing real %s animation bytes",
-  async (ext) => {
-    const bytes = fixture(ext);
-    const blob = avatarAnimationBlob(bytes);
-    expect(blob.type).toBe(`image/${ext}`);
-    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes);
+  (ext) => {
+    expect(playsAsAvatarAnimation(fixture(ext))).toBe(true);
   },
 );
 
@@ -46,7 +42,7 @@ it.each(["gif", "webp", "png"])(
       if (!header) throw new Error("Missing fixture header");
       header.set([0, 2, 0], 4); // width is stored minus one.
     }
-    expect(() => avatarAnimationBlob(bytes)).toThrow();
+    expect(playsAsAvatarAnimation(bytes)).toBe(false);
   },
 );
 
@@ -97,17 +93,15 @@ function webpFrames(
 it.each(["VP8L", "VP8 "])(
   "rejects oversized encoded %s frames behind a small rectangle",
   (codec) => {
-    expect(() => avatarAnimationBlob(webpFrames(2, 32, codec))).not.toThrow();
-    expect(() => avatarAnimationBlob(webpFrames(2, 32, codec, 513))).toThrow();
+    expect(playsAsAvatarAnimation(webpFrames(2, 32, codec))).toBe(true);
+    expect(playsAsAvatarAnimation(webpFrames(2, 32, codec, 513))).toBe(false);
   },
 );
 
-it("bounds actual WebP frame count and combined canvas storage", () => {
-  expect(() => avatarAnimationBlob(webpFrames(128))).not.toThrow();
-  expect(() => avatarAnimationBlob(webpFrames(129))).toThrow();
-  expect(() => avatarAnimationBlob(webpFrames(96, 400))).not.toThrow();
-  expect(() => avatarAnimationBlob(webpFrames(64, 512))).not.toThrow();
-  expect(() => avatarAnimationBlob(webpFrames(65, 512))).toThrow();
+it("bounds a WebP's actual frames by combined canvas storage", () => {
+  expect(playsAsAvatarAnimation(webpFrames(96, 400))).toBe(true);
+  expect(playsAsAvatarAnimation(webpFrames(64, 512))).toBe(true);
+  expect(playsAsAvatarAnimation(webpFrames(65, 512))).toBe(false);
 });
 
 it("cross-checks APNG's declared frames and rejects out-of-canvas frames", () => {
@@ -116,113 +110,26 @@ it("cross-checks APNG's declared frames and rejects out-of-canvas frames", () =>
   const control = chunks.find((c) => c.kind === "acTL")?.payload;
   if (!control) throw new Error("Missing fixture animation control");
   view(control).setUint32(0, 1);
-  expect(() => avatarAnimationBlob(bytes)).toThrow();
+  expect(playsAsAvatarAnimation(bytes)).toBe(false);
   view(control).setUint32(0, chunks.filter((c) => c.kind === "fcTL").length);
   const frame = chunks.find((c) => c.kind === "fcTL")?.payload;
   if (!frame) throw new Error("Missing fixture frame control");
   view(frame).setUint32(12, 512);
-  expect(() => avatarAnimationBlob(bytes)).toThrow();
+  expect(playsAsAvatarAnimation(bytes)).toBe(false);
 });
 
 it("counts GIF image descriptors and rejects truncated sub-blocks", () => {
-  const head = new Uint8Array([71, 73, 70, 56, 57, 97, 1, 0, 1, 0, 0, 0, 0]);
+  // A 512 × 512 canvas has room for 64 frames.
+  const head = new Uint8Array([71, 73, 70, 56, 57, 97, 0, 2, 0, 2, 0, 0, 0]);
   const frame = new Uint8Array([44, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 68, 1, 0]);
-  expect(() =>
-    avatarAnimationBlob(
-      join(
-        head,
-        ...Array.from({ length: 128 }, () => frame),
-        new Uint8Array([59]),
-      ),
-    ),
-  ).not.toThrow();
-  expect(() =>
-    avatarAnimationBlob(
-      join(
-        head,
-        ...Array.from({ length: 129 }, () => frame),
-        new Uint8Array([59]),
-      ),
-    ),
-  ).toThrow();
-  expect(() => avatarAnimationBlob(join(head, frame.slice(0, -1)))).toThrow();
-});
-
-it("rejects unsupported bytes even with an image MIME header", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn().mockResolvedValue(
-      new Response("<svg></svg>", {
-        headers: { "content-type": "image/webp" },
-      }),
-    ),
-  );
-  await expect(
-    loadAvatarAnimation("/protected", new AbortController().signal),
-  ).rejects.toThrow();
-});
-
-it("rejects oversized declared bodies without reading them", async () => {
-  const cancel = vi.fn();
-  const stream = new ReadableStream({ cancel });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn().mockResolvedValue(
-      new Response(stream, {
-        headers: { "content-length": String(16 * 1024 * 1024 + 1) },
-      }),
-    ),
-  );
-  await expect(
-    loadAvatarAnimation("/protected", new AbortController().signal),
-  ).rejects.toThrow();
-  expect(cancel).toHaveBeenCalledOnce();
-});
-
-it("cancels at the byte cap when content-length is absent or misleading", async () => {
-  for (const headers of [{}, { "content-length": "1" }]) {
-    const cancel = vi.fn();
-    const stream = new ReadableStream({
-      start(c) {
-        c.enqueue(new Uint8Array(16 * 1024 * 1024));
-        c.enqueue(new Uint8Array([1]));
-      },
-      cancel,
-    });
-    const fetch = vi.fn().mockResolvedValue(new Response(stream, { headers }));
-    vi.stubGlobal("fetch", fetch);
-    const signal = new AbortController().signal;
-    await expect(loadAvatarAnimation("/protected", signal)).rejects.toThrow();
-    expect(fetch).toHaveBeenCalledWith("/protected", { signal });
-    expect(cancel).toHaveBeenCalledOnce();
-  }
-});
-
-it("does not admit data returned after cancellation", async () => {
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let started!: () => void;
-  const reading = new Promise<void>((resolve) => {
-    started = resolve;
-  });
-  const cancel = vi.fn();
-  const stream = new ReadableStream({
-    async pull(c) {
-      started();
-      await gate;
-      c.enqueue(fixture("gif"));
-    },
-    cancel,
-  });
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(stream)));
-  const controller = new AbortController();
-  const load = loadAvatarAnimation("/protected", controller.signal);
-  const rejected = expect(load).rejects.toThrow();
-  await reading;
-  controller.abort();
-  release();
-  await rejected;
-  expect(cancel).toHaveBeenCalledOnce();
+  const gif = (count: number, last = frame) =>
+    join(
+      head,
+      ...Array.from({ length: count - 1 }, () => frame),
+      last,
+      new Uint8Array([59]),
+    );
+  expect(playsAsAvatarAnimation(gif(64))).toBe(true);
+  expect(playsAsAvatarAnimation(gif(65))).toBe(false);
+  expect(playsAsAvatarAnimation(gif(2, frame.slice(0, -1)))).toBe(false);
 });
