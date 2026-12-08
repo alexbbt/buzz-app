@@ -79,6 +79,7 @@ import {
   sourceCompleted,
   sourceSignature,
   nextOccurrence,
+  timerHandoffId,
   timerSpent,
   timerState,
   type TimerState,
@@ -3422,7 +3423,11 @@ export class AgentRunners {
       ...(this.host.durableTimerHandoff && {
         timerHandoff: {
           due: next.state,
-          next: { ...ran, delivery: "handing-off" as const },
+          next: {
+            ...ran,
+            delivery: "handing-off" as const,
+            [timerHandoffId]: Symbol(),
+          },
         },
       }),
       trigger: {
@@ -4512,20 +4517,27 @@ export class AgentRunners {
           if (saved?.timers?.[slug] === timerHandoff.next) {
             await this.host.change(agent.key, (record) => {
               const state = record.timers?.[slug];
-              if (state !== timerHandoff.next) return record;
-              const { delivery: _, ...finished } = state;
+              const { due, next } = timerHandoff;
+              if (!state || state[timerHandoffId] !== next[timerHandoffId])
+                return record;
+              const { delivery: _, [timerHandoffId]: _id, ...finished } = state;
+              let settled: TimerState = finished;
+              if (!attempted) {
+                settled = {
+                  ...finished,
+                  used: due.used,
+                  nextDue: state === next ? due.nextDue : state.nextDue,
+                };
+              } else if (
+                lifetime.aborted ||
+                !working.ok() ||
+                working.undelivered()
+              ) {
+                settled = { ...finished, delivery: "uncertain" };
+              }
               return {
                 ...record,
-                timers: {
-                  ...record.timers,
-                  [slug]: !attempted
-                    ? timerHandoff.due
-                    : !lifetime.aborted &&
-                        working.ok() &&
-                        !working.undelivered()
-                      ? finished
-                      : { ...finished, delivery: "uncertain" },
-                },
+                timers: { ...record.timers, [slug]: settled },
               };
             });
           }
