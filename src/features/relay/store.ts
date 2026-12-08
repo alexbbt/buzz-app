@@ -421,12 +421,8 @@ export function createChannelStore(
       input.author === author &&
       sameEvents(input.events, events) &&
       !ownersChanged(foldOwners.get(previous))
-    ) {
-      // New copies of the same events: the rows now answer for these, so
-      // that the copies they were folded from need not stay reachable.
-      foldInputs.set(previous, { channelId, author, events });
+    )
       return previous;
-    }
     const started = performance.now();
     const owners = new Map<string, string | undefined>();
     const rows = foldMessages(channelId, author, events, {
@@ -1526,19 +1522,32 @@ export function createChannelStore(
         throw new DOMException("Stale request", "AbortError");
       const retained = heads.peek(channelId);
       if (retained?.events === events) return retained;
-      head = {
-        // A re-read of an unchanged head keeps its rows.
-        rows: freezeArray(
-          foldChannelMessages(
-            channelId,
-            transport.relayAuthor,
-            page.events,
-            retained?.rows,
-          ),
+      const rows = freezeArray(
+        foldChannelMessages(
+          channelId,
+          transport.relayAuthor,
+          page.events,
+          retained?.rows,
         ),
+      );
+      // The reused rows share text with the events they came from. Keep those
+      // events and take the new signed bounds for the current cursor.
+      const retainedPage =
+        retained && rows === retained.rows
+          ? retained.events.filter((event) => event.kind !== 39006)
+          : undefined;
+      let retainedIndex = 0;
+      head = {
+        rows,
         cursor: page.cursor,
         hasMore: page.hasMore,
-        events,
+        events: retainedPage
+          ? events.map((event) =>
+              event.kind === 39006
+                ? event
+                : (retainedPage[retainedIndex++] ?? event),
+            )
+          : events,
         // Notices outside the channel are left to the window's own read,
         // which rejects them (see `fillNotices`).
         ...(notices?.every(

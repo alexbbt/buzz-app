@@ -3003,14 +3003,15 @@ it("re-reads an unchanged head as it was and a changed one with its change", asy
   }
 });
 
-it("keeps only the newest copy of a re-read head's events", async () => {
+it("reuses a head's event copies and takes the latest signed bounds", async () => {
   setFlagsFromString("--expose-gc");
   const collect = runInNewContext("gc") as () => void;
   let clock = 1_000_000;
   const scripted = scriptedTransport(viewer.pubkey, relay.pubkey);
   // The channel store alone: a session also keeps copies, as unread
   // evidence and recent events.
-  const { reader } = createRelayReader(scripted.transport);
+  const { reader, dispose } = createRelayReader(scripted.transport);
+  const profiles = createProfileDirectory(reader);
   const store = createChannelStore(
     {
       read: (filters, settings) => reader.read(filters, settings),
@@ -3020,7 +3021,7 @@ it("keeps only the newest copy of a re-read head's events", async () => {
       revokeAccess: (commit) => commit(),
       visible: (events) => events,
     },
-    createProfileDirectory(reader),
+    profiles,
     { prepared: true, now: () => clock },
   );
   const queries = store.queries;
@@ -3036,9 +3037,15 @@ it("keeps only the newest copy of a re-read head's events", async () => {
     const events = Array.from({ length: 50 }, (_, index) =>
       message(alice, "a", `message ${index}`, 10 + index),
     );
+    const oldest = events[0];
+    assert(oldest);
+    const latestBounds = bounds(relay, "a", "head", {
+      has_more: true,
+      next_cursor: { created_at: oldest.created_at, id: oldest.id },
+    });
     const copies = new Map<string, WeakRef<RelayEvent>[]>();
     // Each read returns new verified copies, as a relay transport does.
-    const readHead = async () => {
+    const readHead = async (last: boolean) => {
       clock += FRESH_FOR;
       queries.prepare?.("a");
       const read = scripted.pending.find(
@@ -3046,17 +3053,25 @@ it("keeps only the newest copy of a re-read head's events", async () => {
       );
       assert(read);
       scripted.pending.splice(scripted.pending.indexOf(read), 1);
-      read.respond([
-        ...events.map((event) => {
-          const copy = eventDto(JSON.parse(JSON.stringify(event)));
-          copies.set(copy.id, [
-            ...(copies.get(copy.id) ?? []),
-            new WeakRef(copy),
-          ]);
-          return copy;
-        }),
-        bounds(relay, "a", "head", { has_more: false, next_cursor: null }),
-      ]);
+      const page = events.map((event) => {
+        const copy = eventDto(JSON.parse(JSON.stringify(event)));
+        copies.set(copy.id, [
+          ...(copies.get(copy.id) ?? []),
+          new WeakRef(copy),
+        ]);
+        return copy;
+      });
+      read.respond(
+        last
+          ? [latestBounds, ...page]
+          : [
+              ...page,
+              bounds(relay, "a", "head", {
+                has_more: false,
+                next_cursor: null,
+              }),
+            ],
+      );
       await flush();
       // A pending profile read holds its head until it answers.
       for (const other of scripted.pending.splice(0)) other.respond([]);
@@ -3065,16 +3080,20 @@ it("keeps only the newest copy of a re-read head's events", async () => {
         ?.preview;
     };
     for (let read = 0; read < 20; read += 1)
-      expect(await readHead()).toBe("message 49");
+      expect(await readHead(read === 19)).toBe("message 49");
 
     await new Promise<void>((resolve) => setImmediate(resolve));
     collect();
     const reachable = [...copies.values()].map((refs) =>
       refs.flatMap((ref, read) => (ref.deref() ? [read] : [])),
     );
-    expect(reachable).toEqual(events.map(() => [19]));
-    expect(queries.list().channels[0]?.preview).toBe("message 49");
+    expect(reachable).toEqual(events.map(() => [0]));
+    queries.ensure("a");
+    expect(queries.window("a").hasMore).toBe(true);
+    expect(store.retainedEvent(latestBounds.id)).toBe(latestBounds);
   } finally {
     store.dispose();
+    profiles.dispose();
+    dispose();
   }
 });
