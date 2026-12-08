@@ -1796,6 +1796,25 @@ it("opens a pasted buzz://message link for an unjoined channel and a buzz://sett
       kind: "settings",
       section: "appearance",
     });
+
+    await t.open();
+    await userEvent.clear(t.field());
+    await userEvent.paste("buzz://plugin?id=buzz.channels");
+    const pluginGroup = await screen.findByRole("group", { name: "Link" });
+    expect(
+      within(pluginGroup).getByRole("option", { name: /^Messages/ }),
+    ).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await t.closed();
+    expect(t.navigate).toHaveBeenLastCalledWith({
+      version: 1,
+      kind: "plugin",
+      scope: {
+        viewer: expect.any(String),
+        communityOrigin: "https://relay.example",
+      },
+      pluginId: "buzz.channels",
+    });
   } finally {
     await t.dispose();
   }

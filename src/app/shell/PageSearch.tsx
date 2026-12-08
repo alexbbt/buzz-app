@@ -404,6 +404,7 @@ export function PageSearch({
               place={place.current}
               services={services}
               pages={destinations}
+              allPages={searchPages}
               pagePresentation={(target) => {
                 const page = pages.find(
                   (page) => page.key === `${target.pluginId}/${target.pageId}`,
@@ -457,6 +458,7 @@ function CommunitySearch({
   place,
   services,
   pages,
+  allPages,
   query,
   onQueryChange,
   input,
@@ -476,6 +478,10 @@ function CommunitySearch({
   place: SearchPlace;
   services: SearchServices;
   pages: readonly SearchDestination[];
+  allPages: readonly Pick<
+    SearchDestination,
+    "key" | "label" | "icon" | "image"
+  >[];
   /** How search shows a registered page, or undefined when it isn't one. */
   pagePresentation: (
     target: PageTarget,
@@ -663,6 +669,7 @@ function CommunitySearch({
         input={input}
         open={open}
         pages={pages}
+        linkPages={allPages}
         scopedChannelId={scopedChannelId}
         currentChannelId={currentChannelId}
         conversationBinding={conversationBinding}

@@ -45,7 +45,7 @@ export function buildBuzzLinkGroup({
   channel: ChannelSummary | undefined;
   channelRef: ChannelReference;
   profiles: ReadonlyMap<string, Profile>;
-  pages: readonly SearchDestination[];
+  pages: readonly Pick<SearchDestination, "key" | "label" | "icon" | "image">[];
   agentIdentities: readonly { pubkey: string; name: string }[];
   media: RelaySession["media"];
   resolveName: (pubkey: string, fallback: string) => string;

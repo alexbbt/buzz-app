@@ -281,6 +281,7 @@ export function SearchResults({
   input,
   open,
   pages,
+  linkPages,
   scopedChannelId,
   currentChannelId,
   conversationBinding,
@@ -316,6 +317,10 @@ export function SearchResults({
   /** Tabs that switch this search to other views of it. */
   views?: SearchViews | undefined;
   pages: readonly SearchDestination[];
+  /** All registered pages before query filtering, used to label pasted plugin links. */
+  linkPages?:
+    | readonly Pick<SearchDestination, "key" | "label" | "icon" | "image">[]
+    | undefined;
   scopedChannelId?: string | undefined;
   currentChannelId?: string | undefined;
   /** The chord that searches the current conversation, hinted below. */
@@ -3043,7 +3048,7 @@ export function SearchResults({
           channel: knownLinkChannel,
           channelRef: buzzLinkChannelRef,
           profiles,
-          pages,
+          pages: linkPages ?? pages,
           agentIdentities: agents.identities,
           media: session.media,
           resolveName,
