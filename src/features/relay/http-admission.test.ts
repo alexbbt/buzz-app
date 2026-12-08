@@ -257,6 +257,20 @@ it.each([
 ])("marks only relay-shaped %i refusals as denied", (status, body, denied) => {
   expect(apiFailure(status, body).denied).toBe(denied);
 });
+it.each([
+  [400, { error: "invalid filters: invalid length 0, expected 64" }, true],
+  [400, { error: "too many explicit channels" }, true],
+  [400, { error: "Bad Request" }, undefined],
+  [503, { error: "invalid filters: x" }, undefined],
+])(
+  "marks only the relay's own %i filter refusals as refused",
+  (status, body, refused) => {
+    const failure = apiFailure(status, body);
+    expect(failure.refused).toBe(refused);
+    // The relay's detail stays out of the page.
+    expect(failure.error).toBe(`Relay request failed (${status})`);
+  },
+);
 it("reads an edge 403 page as unavailable, not as the relay's denial", async () => {
   const page = new Response("<html><body>Forbidden</body></html>", {
     status: 403,

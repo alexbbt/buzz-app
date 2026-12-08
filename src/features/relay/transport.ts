@@ -535,6 +535,7 @@ async function readResponseError(response: Response) {
     failure.error,
     response.status,
     failure.retryAfterMs,
+    failure.refused,
   );
 }
 
@@ -547,6 +548,7 @@ async function relayReadError(response: Response) {
     failure.error,
     response.status,
     failure.retryAfterMs,
+    failure.refused,
   );
 }
 

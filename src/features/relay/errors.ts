@@ -10,6 +10,9 @@ export class ReadError extends Error {
     readonly status?: number,
     /** Host API admission delay, not proof of history completeness or denial. */
     readonly retryAfterMs?: number,
+    /** The relay refused the request itself, such as its filters: sending
+     * it again fails the same way. */
+    readonly refused?: true,
   ) {
     super(message);
     this.name = "ReadError";
@@ -70,7 +73,10 @@ function isCodeTypeError(error: unknown): boolean {
  * denial, an invalid response or a deterministic local check is not. */
 export function isTransientFailure(error: unknown): boolean {
   if (error instanceof ReadError)
-    return error.kind === "unavailable" || error.kind === "cancelled";
+    return (
+      (error.kind === "unavailable" && !error.refused) ||
+      error.kind === "cancelled"
+    );
   if (typeof error === "string") return NATIVE_TRANSIENT.has(error);
   // fetch rejects with TypeError when the network is unreachable.
   if (

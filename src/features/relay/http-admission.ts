@@ -34,8 +34,19 @@ export type ApiFailure = Readonly<{
   /** The relay refused this account at its front door, for every request in
    * the community, not one item: its sign-in ended or it has no access. */
   admission?: CommunityRefusal;
+  /** The relay's own 400 for the request's filters: sending the same request
+   * again fails the same way, so it is not an outage. */
+  refused?: true;
 }>;
 export type CommunityRefusal = "sign-in" | "access";
+/** The starts of the relay's fixed 400 reasons for a read whose filters it
+ * cannot accept (buzz-relay `api/bridge.rs`). An edge page with the same
+ * status has none of these texts. */
+const FILTER_REFUSALS = [
+  "invalid filters",
+  "too many explicit channels",
+  "mixed search and non-search",
+];
 /** The development broker's mark on a response whose relay request the
  * community refused (`relay-broker.mjs`). */
 export const BROKER_REFUSAL_HEADER = "x-buzz-refusal";
@@ -195,6 +206,10 @@ export function apiFailure(status: number, value: unknown): ApiFailure {
     error: known.includes(reason) ? reason : `Relay request failed (${status})`,
     ...(body.sent === false ? { sent: false } : {}),
     ...((status === 401 || status === 403) && reason ? { denied: true } : {}),
+    ...(status === 400 &&
+    FILTER_REFUSALS.some((start) => reason.startsWith(start))
+      ? { refused: true }
+      : {}),
   };
 }
 /** Consumes one bounded error body; success payloads remain their owner's concern.

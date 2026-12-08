@@ -71,6 +71,8 @@ it("does not start a retry after the 10-second quiet window", async () => {
 it.each([
   new ReadError("denied", "denied", 403),
   new ReadError("invalid-response", "invalid", 400),
+  // The relay's own refusal of the filters, unlike an edge 400 page above.
+  new ReadError("unavailable", "refused", 400, undefined, true),
   new Error("Invalid input"),
 ])("surfaces permanent failures immediately: %s", async (error) => {
   const read = vi.fn().mockRejectedValue(error);
