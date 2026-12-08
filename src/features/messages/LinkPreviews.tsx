@@ -21,20 +21,14 @@ import type {
 } from "../conversation/contracts";
 import { useTargetOpener } from "../conversation/opener";
 import { Button } from "../../shared/design-system/ui/Button";
-import {
-  PopoverPopup,
-  PopoverRoot,
-  PopoverTrigger,
-} from "../../shared/design-system/ui/Popover";
+import { ScrollRow } from "../../shared/design-system/ui/ScrollRow";
 import { combineStatuses, linkPreviewStatus } from "./link-preview-status";
 import type { PreviewLink } from "./preview-links";
 import styles from "./LinkPreviews.module.css";
 
-/** A sent message shows one card. The rest open in a popover over the
- * timeline, which closes on its own when the reader opens one or looks away,
- * so a message with several links never grows into a stack of cards. */
-export const FOLD_AFTER = 1;
-/** A draft shows more, so its author can see and remove cards before sending. */
+/** A draft folds its cards after this many, so its author can still see and
+ * remove them before sending. A sent message keeps every card in one row that
+ * scrolls sideways, so several links never grow into a tall pile of cards. */
 export const DRAFT_FOLD_AFTER = 3;
 
 const none: readonly Contribution<LinkPreviewRenderer>[] = [];
@@ -157,8 +151,6 @@ export function LinkPreviews({
     registry?.snapshot ?? noSnapshot,
   );
   const [open, setOpen] = useState(false);
-  const [more, setMore] = useState(false);
-  const moreList = useRef<HTMLDivElement>(null);
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -247,13 +239,15 @@ export function LinkPreviews({
   });
   if (!registry || !matched.length) return null;
   const draft = messageId === undefined;
-  const foldAfter = draft ? DRAFT_FOLD_AFTER : FOLD_AFTER;
-  const shown = open && draft ? cards : cards.slice(0, foldAfter);
+  const foldAfter = draft ? DRAFT_FOLD_AFTER : cards.length;
+  const shown = open ? cards : cards.slice(0, foldAfter);
   const hidden = cards.length - shown.length;
-  const renderCard = (
-    { url, at, renderer, status }: (typeof cards)[number],
-    onOpened?: () => void,
-  ) => {
+  const renderCard = ({
+    url,
+    at,
+    renderer,
+    status,
+  }: (typeof cards)[number]) => {
     const key = contributionKey(renderer);
     const section = sectionOf.get(renderer);
     if (status === "needs-setup" && settings && section) {
@@ -270,7 +264,6 @@ export function LinkPreviews({
               registry.snapshot().includes(renderer) &&
               settings.has(section)
             ) {
-              onOpened?.();
               settings.open(section);
             }
           }}
@@ -288,14 +281,11 @@ export function LinkPreviews({
           messageId={messageId}
           registry={registry}
           renderer={renderer}
-          open={() => {
-            const opened =
-              live.current && registry.snapshot().includes(renderer)
-                ? onOpenLink(url)
-                : false;
-            if (opened) onOpened?.();
-            return opened;
-          }}
+          open={() =>
+            live.current && registry.snapshot().includes(renderer)
+              ? onOpenLink(url)
+              : false
+          }
           dismiss={
             dismissLink && at !== undefined
               ? () => dismissLink({ url, at })
@@ -317,8 +307,16 @@ export function LinkPreviews({
       aria-label="Link previews"
       tabIndex={-1}
       data-link-previews={cards.length ? "" : undefined}
+      data-sent={draft ? undefined : ""}
     >
-      {shown.map((card) => renderCard(card))}
+      {!draft && cards.length > 1 ? (
+        // Every card in one row that scrolls sideways; the next one peeks in.
+        <div className={styles.scroll}>
+          <ScrollRow>{cards.map((card) => renderCard(card))}</ScrollRow>
+        </div>
+      ) : (
+        shown.map((card) => renderCard(card))
+      )}
       {draft && (hidden > 0 || (open && cards.length > foldAfter)) && (
         <Button
           variant="ghost"
@@ -328,34 +326,6 @@ export function LinkPreviews({
         >
           {open ? "Show fewer previews" : moreLabel}
         </Button>
-      )}
-      {!draft && hidden > 0 && (
-        <PopoverRoot open={more} onOpenChange={setMore}>
-          <PopoverTrigger
-            render={
-              <Button variant="ghost" size="sm" type="button">
-                {moreLabel}
-              </Button>
-            }
-          />
-          <PopoverPopup
-            size="fit"
-            padding="list"
-            side="bottom"
-            align="start"
-            aria-label="More link previews"
-            // Focus lands on the first card, not on a remove button.
-            initialFocus={() =>
-              moreList.current?.querySelector<HTMLElement>("a[href]") ?? true
-            }
-          >
-            <div ref={moreList} className={styles.more}>
-              {cards
-                .slice(foldAfter)
-                .map((card) => renderCard(card, () => setMore(false)))}
-            </div>
-          </PopoverPopup>
-        </PopoverRoot>
       )}
     </div>
   );

@@ -10,6 +10,11 @@
 .previews:empty {
   margin-top: 0;
 }
+/* A sent message's cards sit apart from the bubble above and the message
+   below, whether one card or a scrolling row. */
+.previews[data-sent]:not(:empty) {
+  margin-block: var(--space-2) var(--space-4);
+}
 .previews:focus {
   outline: none;
 }
@@ -60,7 +65,7 @@ html[data-keyboard-navigation] .setup:focus-visible {
   line-height: var(--text-caption--line-height);
   color: var(--text-subtle);
 }
-.more {
-  display: flex;
-  flex-direction: column;
+.scroll {
+  min-width: 0;
+  width: 100%;
 }

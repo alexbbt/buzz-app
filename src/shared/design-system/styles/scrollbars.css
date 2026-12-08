@@ -10,6 +10,15 @@
   scrollbar-color: var(--scrollbar-thumb-quiet) transparent;
 }
 
+/* ScrollRow: the peeking item shows there is more, so no visible bar.
+   Lives here so it beats the global thumb even where this file loads unlayered. */
+.buzz-scroll-row {
+  scrollbar-width: none;
+}
+.buzz-scroll-row::-webkit-scrollbar {
+  display: none;
+}
+
 /* Match the sidebar's quiet thumb without changing geometry on hover.
    Keep this with the defaults: picker imports also load outside the base layer. */
 .buzz-tabs[data-variant="navigation"] .buzz-tabs-list {

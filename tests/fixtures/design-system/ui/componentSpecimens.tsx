@@ -115,6 +115,7 @@ import { ComponentAnatomy } from "./ComponentAnatomy";
 import { Panel } from "../../../../src/shared/design-system/ui/Panel";
 import { FullPageSurface } from "../../../../src/shared/design-system/ui/FullPageSurface";
 import { PreviewCard } from "../../../../src/shared/design-system/ui/PreviewCard";
+import { ScrollRow } from "../../../../src/shared/design-system/ui/ScrollRow";
 import { ContentCard } from "../../../../src/shared/design-system/ui/ContentCard";
 import type { ChipAddress } from "../../../../src/shared/design-system/chips/address";
 import { chipFaces } from "../../../../src/shared/design-system/chips/faceResolver";
@@ -2636,6 +2637,18 @@ export const COMPONENT_SPECIMENS: Record<string, () => ReactNode> = {
         </span>
       </span>
     </ContentCard>
+  ),
+  "scroll-row": () => (
+    <ScrollRow>
+      {["One", "Two", "Three"].map((title) => (
+        <ContentCard key={title} href={`https://example.com/${title}`}>
+          <span className="flex flex-col gap-0.5">
+            <span className="text-body-sm">{title}</span>
+            <span className="text-caption text-subtle">example.com</span>
+          </span>
+        </ContentCard>
+      ))}
+    </ScrollRow>
   ),
   "preview-card": PreviewCardSpecimen,
   "inline-chip": InlineChipSpecimen,

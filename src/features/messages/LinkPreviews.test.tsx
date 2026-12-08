@@ -5,7 +5,7 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Contribution } from "../../plugins/contributions";
@@ -69,13 +69,13 @@ it("lets the lowest order claim a link ahead of the default card", () => {
       onOpenLink={() => true}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show 1 more preview" }));
-  expect(screen.getByText("web https://a.example/")).toBeTruthy();
-  expect(screen.getByText("special https://special.example/")).toBeTruthy();
+  const list = screen;
+  expect(list.getByText("web https://a.example/")).toBeTruthy();
+  expect(list.getByText("special https://special.example/")).toBeTruthy();
   expect(screen.queryByText("web https://special.example/")).toBeNull();
 });
 
-it("opens a sent message's other cards in a popover that closes once one opens", async () => {
+it("keeps every card of a sent message in one row, each opening its own link", () => {
   const onOpenLink = vi.fn(() => true);
   const urls = [1, 2, 3, 4, 5].map((n) => `https://${n}.example/`);
   render(
@@ -86,19 +86,16 @@ it("opens a sent message's other cards in a popover that closes once one opens",
       onOpenLink={onOpenLink}
     />,
   );
-  expect(screen.getAllByRole("button", { name: /^web/ })).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "Show 4 more previews" }));
-  expect(screen.getAllByRole("button", { name: /^web/ })).toHaveLength(5);
+  const row = document.querySelector(".buzz-scroll-row");
+  if (!row) throw new Error("no row");
+  expect(
+    within(row as HTMLElement).getAllByRole("button", { name: /^web/ }),
+  ).toHaveLength(5);
   fireEvent.click(
     screen.getByRole("button", { name: "web https://5.example/" }),
   );
   expect(onOpenLink).toHaveBeenCalledWith("https://5.example/");
-  await waitFor(() =>
-    expect(screen.getAllByRole("button", { name: /^web/ })).toHaveLength(1),
-  );
-  expect(
-    screen.queryByRole("button", { name: "Show fewer previews" }),
-  ).toBeNull();
+  expect(screen.queryByRole("button", { name: /more preview/ })).toBeNull();
 });
 
 it("lets a card open its plugin's own target while its link opens as before", () => {
@@ -204,7 +201,6 @@ it("drops a card whose renderer throws and keeps the rest", () => {
       onOpenLink={() => true}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show 1 more preview" }));
   expect(screen.getByText("web https://ok.example/")).toBeTruthy();
 });
 
@@ -278,7 +274,6 @@ it("draws a setup card that opens the plugin's Settings card while a renderer ne
       settings={settingsWith(onOpenSettings)}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show 1 more preview" }));
   const setups = screen.getAllByRole("button", {
     name: "Set up Tracker for previews tracker.example · Open Settings",
   });
@@ -312,14 +307,14 @@ it("swaps every card from a renderer once it reports ready, and draws none while
   );
   expect(screen.queryAllByRole("button")).toHaveLength(0);
   act(() => state.set("needs-setup"));
-  fireEvent.click(screen.getByRole("button", { name: "Show 1 more preview" }));
-  expect(
-    screen.getAllByRole("button", { name: /^Set up Tracker/ }),
-  ).toHaveLength(2);
+  const list = screen;
+  expect(list.getAllByRole("button", { name: /^Set up Tracker/ })).toHaveLength(
+    2,
+  );
   act(() => state.set("ready"));
   expect(screen.queryAllByRole("button", { name: /^Set up/ })).toHaveLength(0);
-  expect(screen.getByText("tracker https://tracker.example/1")).toBeTruthy();
-  expect(screen.getByText("tracker https://tracker.example/2")).toBeTruthy();
+  expect(list.getByText("tracker https://tracker.example/1")).toBeTruthy();
+  expect(list.getByText("tracker https://tracker.example/2")).toBeTruthy();
 });
 
 it("draws no setup card where the host cannot open Settings", () => {
@@ -391,7 +386,7 @@ it("treats a status that throws as ready", () => {
   expect(screen.getByText("tracker https://tracker.example/1")).toBeTruthy();
 });
 
-it("folds only the links that draw, and keeps folded links' status live", () => {
+it("draws only the links that draw, and keeps every link's status live", () => {
   const state = provider("checking");
   const urls = [1, 2, 3, 4].map((n) => `https://tracker.example/${n}`);
   render(
@@ -414,9 +409,8 @@ it("folds only the links that draw, and keeps folded links' status live", () => 
   act(() => state.set("needs-setup"));
   expect(
     screen.getAllByRole("button", { name: /^Set up Tracker/ }),
-  ).toHaveLength(1);
-  expect(screen.queryByText("web https://web.example/")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Show 4 more previews" }));
+  ).toHaveLength(4);
+  expect(screen.getByText("web https://web.example/")).toBeTruthy();
   act(() => state.set("checking"));
   expect(screen.queryAllByRole("button", { name: /^Set up/ })).toHaveLength(0);
   expect(screen.getByText("web https://web.example/")).toBeTruthy();

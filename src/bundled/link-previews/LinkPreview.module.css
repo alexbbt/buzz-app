@@ -130,8 +130,10 @@
   top: var(--space-1);
   right: var(--space-1);
 }
+/* Keyboard focus shows it too, but not focus a click or an opening popover
+ * placed there, or a pointer would see two at once. */
 @media (hover: hover) and (pointer: fine) {
-  .frame:not(:hover, :focus-within) .dismiss {
+  .frame:not(:hover, :has(:focus-visible)) .dismiss {
     opacity: 0;
   }
 }
