@@ -168,6 +168,7 @@ import {
   steps,
   viewer,
 } from "./service-testing";
+import { ControlUnanswered } from "./agent-control";
 import {
   mentionAdmission,
   pastedMentionRecipient,
@@ -1657,6 +1658,7 @@ it("delivers mentions and matching watches once, and never the agent's own event
   await service.create({ type: "example/echo", name: "Echo" });
   await service.save(bot, { attentionEnabled: true });
   const mention = event("m", {
+    pubkey: viewer,
     tags: [
       ["h", channel],
       ["p", bot],
@@ -1716,6 +1718,61 @@ it("delivers mentions and matching watches once, and never the agent's own event
   expect(first?.config).toEqual({ reply: "ok" });
 });
 
+it("hears someone else's mention as its watches hear their untagged message, and the owner's only as a mention", async () => {
+  const { service, run, emit, relay } = await setup();
+  await service.create({ type: "example/echo", name: "Echo" });
+  await service.save(bot, { attentionEnabled: true });
+  const theirs = deploy("theirs", { tags: [["p", bot]] });
+  const mine = deploy("mine", { pubkey: viewer, tags: [["p", bot]] });
+  // A workflow another of the owner's agents made, naming this one.
+  const delegated = deploy("delegated", {
+    tags: [
+      ["p", bot],
+      ["buzz:workflow", "true"],
+      ["buzz:workflow-owner", sibling],
+      ["buzz:workflow-mention", bot],
+    ],
+  });
+  // Unnamed: a read sibling's, for the owner's note, and a stranger's.
+  const profile = event("p", {
+    pubkey: sibling,
+    kind: 0,
+    tags: [["auth", viewer]],
+  });
+  Object.assign(relay.snapshot().session, {
+    profiles: { event: () => profile },
+  });
+  const unnamed = [sibling, other].map((key) =>
+    deploy(key, {
+      tags: [
+        ["p", bot],
+        ["buzz:workflow", "true"],
+        ["buzz:workflow-owner", key],
+      ],
+    }),
+  );
+  emit({ events: [theirs, mine, delegated, ...unnamed], channelId: channel });
+  await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(5));
+  await settle();
+  expect(run).toHaveBeenCalledTimes(5);
+  expect(
+    run.mock.calls.map(([{ trigger }]) => [
+      trigger.type,
+      trigger.type === "mention" || trigger.type === "watch"
+        ? trigger.event.id.replace(/0+$/, "")
+        : undefined,
+    ]),
+  ).toEqual(
+    expect.arrayContaining([
+      ["watch", "theirs"],
+      ["mention", "mine"],
+      ["mention", "delegated"],
+      ["mention", sibling],
+      ["watch", other],
+    ]),
+  );
+});
+
 it("records an event wake without a body in place of the history a watch kept before", async () => {
   const { service, emit } = await setup();
   await service.create({ type: "example/echo", name: "Echo" });
@@ -1772,6 +1829,7 @@ it("gives each member its teams' roster and instructions, and drops a deleted ag
   emit({
     events: [
       event("m", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -1821,6 +1879,7 @@ it("keeps handed-off activity local, and pulses typing in the thread until the t
   });
   run.mockImplementationOnce(async ({ workingUntil }) => workingUntil(turn));
   const mention = event("m", {
+    pubkey: viewer,
     tags: [
       ["h", channel],
       ["p", bot],
@@ -1885,6 +1944,7 @@ it("keeps the Mac awake while a turn works and for the chosen time after it", as
     emit({
       events: [
         event("m", {
+          pubkey: viewer,
           tags: [
             ["h", channel],
             ["p", bot],
@@ -1923,6 +1983,7 @@ it.each([
     emit({
       events: [
         event("m", {
+          pubkey: viewer,
           tags: [
             ["h", channel],
             ["p", bot],
@@ -2235,6 +2296,7 @@ describe("a conversation's instructions", () => {
     f.emit({
       events: [
         event("1", {
+          pubkey: viewer,
           tags: [
             ["h", channel],
             ["p", bot],
@@ -2437,6 +2499,7 @@ describe("a conversation's sections", () => {
     f.emit({
       events: [
         event("1", {
+          pubkey: viewer,
           tags: [
             ["h", channel],
             ["p", bot],
@@ -2576,6 +2639,7 @@ describe("a conversation's sections", () => {
     f.emit({
       events: [
         event("1", {
+          pubkey: viewer,
           tags: [
             ["h", channel],
             ["p", bot],
@@ -3650,6 +3714,7 @@ it("shows no typing for a mention its runtime ignores", async () => {
   emit({
     events: [
       event("m", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -3671,6 +3736,7 @@ it("keeps a runtime's refusal reason for its owner's decline note", async () => 
   emit({
     events: [
       event("m", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -3697,7 +3763,7 @@ it("wakes on a reply in a thread it started only by a mention or a watch", async
   run.mockImplementationOnce(async ({ agent }) => {
     await agent.publish({ kind: 9, content: "hi", tags: [["h", channel]] });
   });
-  emit({ events: [event("m", { tags: [["p", bot]] })] });
+  emit({ events: [event("m", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
   // The publish above returned event p1, which the relay sends back.
   const root = "p1".padEnd(64, "0");
@@ -3711,7 +3777,7 @@ it("wakes on a reply in a thread it started only by a mention or a watch", async
   await settle();
   expect(run).toHaveBeenCalledTimes(1);
   emit({ events: [reply("watched", { content: "deploy", tags: [DEPLOY] })] });
-  emit({ events: [reply("named", { tags: [["p", bot]] })] });
+  emit({ events: [reply("named", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3));
   // Both queued before either ran; mentions go first.
   expect(run.mock.calls.slice(1).map(([{ trigger }]) => trigger.type)).toEqual([
@@ -3791,6 +3857,7 @@ it.each([
     emit({
       events: [
         event("m", {
+          pubkey: viewer,
           tags: [
             ["h", channel],
             ["p", bot],
@@ -4040,6 +4107,7 @@ it("confirms first-turn Solo metadata before its reply publish is acknowledged",
   emit({
     events: [
       event("first-solo", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -4106,6 +4174,7 @@ it("releases own-channel reply correlation when publication fails", async () => 
   emit({
     events: [
       event("failed-reply", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -4142,6 +4211,7 @@ it("retains reply correlation when publication has an uncertain outcome", async 
   emit({
     events: [
       event("uncertain-request", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -4186,6 +4256,7 @@ it("does not make ordinary work Solo when it publishes into a Solo chat", async 
   emit({
     events: [
       event("ordinary-request", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -4233,6 +4304,7 @@ it("does not confirm first-turn Solo metadata when chat start fails", async () =
   emit({
     events: [
       event("failed-first-solo", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -4272,6 +4344,7 @@ it("keeps room for mentions however much watch work waits", async () => {
   emit({
     events: [
       event("named", {
+        pubkey: viewer,
         created_at: 200,
         tags: [
           ["h", channel],
@@ -4343,6 +4416,7 @@ it("runs one turn at a time for an Interest, Interests and mentions beside each 
   emit({
     events: [
       event("named", {
+        pubkey: viewer,
         content: "named",
         created_at: 105,
         tags: [
@@ -4420,7 +4494,13 @@ it("passes the model and effort its owner asked for, and no other", async () => 
     events: [
       // A legacy-looking session tag has no effect on a run.
       asked("owner", viewer, ["effort", bot, "high"], ["session", bot, "new"]),
-      asked("stranger", other, ["effort", bot, "high"], ["model", bot, "deep"]),
+      asked(
+        "stranger",
+        other,
+        ["effort", bot, "high"],
+        ["model", bot, "deep"],
+        forgedAuth,
+      ),
       asked("unlisted", viewer, ["effort", bot, "max"]),
       asked("elsewhere", viewer, ["effort", sibling, "high"]),
       asked("model", viewer, ["model", bot, "deep"], ["effort", bot, "max"]),
@@ -4466,14 +4546,10 @@ it("lets the harness ask a model route as its turn starts, once", async () => {
           : undefined,
       select,
     });
-  const asked = (id: string, pubkey: string) =>
+  const asked = (id: string, pubkey: string, ...tags: string[][]) =>
     event(id, {
       pubkey,
-      tags: [
-        ["h", channel],
-        ["p", bot],
-        ["model", bot, "route:auto"],
-      ],
+      tags: [["h", channel], ["p", bot], ["model", bot, "route:auto"], ...tags],
     });
   emit({ events: [asked("1d1e", viewer)] });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
@@ -4502,7 +4578,7 @@ it("lets the harness ask a model route as its turn starts, once", async () => {
     }),
   );
   // Anyone else's mention never reaches the router.
-  emit({ events: [asked("57ee", "f".repeat(64))] });
+  emit({ events: [asked("57ee", "f".repeat(64), forgedAuth)] });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
   expect(run.mock.calls[1]?.[0]?.route).toBeUndefined();
 });
@@ -5183,6 +5259,7 @@ describe("an agent on Automatic and the recommended harness", () => {
     f.emit({
       events: [
         event("after", {
+          pubkey: viewer,
           tags: [
             ["h", channel],
             ["p", bot],
@@ -5212,6 +5289,7 @@ describe("an agent on Automatic and the recommended harness", () => {
     f.emit({
       events: [
         event("later", {
+          pubkey: viewer,
           tags: [
             ["h", channel],
             ["p", bot],
@@ -5507,6 +5585,7 @@ describe("an agent on Automatic and the recommended harness", () => {
     f.emit({
       events: [
         event("busy", {
+          pubkey: viewer,
           tags: [
             ["h", channel],
             ["p", bot],
@@ -5538,7 +5617,7 @@ it("ignores session tags even for a type with immediate session controls", async
     events: [
       asked("compact", viewer, ["session", bot, "compact"]),
       asked("new", viewer, ["session", bot, "new"], ["effort", bot, "high"]),
-      asked("stranger", other, ["session", bot, "new"]),
+      asked("stranger", other, ["session", bot, "new"], forgedAuth),
       asked("unknown", viewer, ["session", bot, "forget"]),
     ],
   });
@@ -5562,8 +5641,8 @@ it("keeps the in-flight run and the queue across edits; each job reads the agent
   );
   emit({
     events: [
-      event("1", { tags: [["p", bot]] }),
-      event("2", { tags: [["p", bot]] }),
+      event("1", { pubkey: viewer, tags: [["p", bot]] }),
+      event("2", { pubkey: viewer, tags: [["p", bot]] }),
     ],
   });
   await vi.waitFor(() => expect(held).toBeDefined());
@@ -5589,7 +5668,7 @@ it("starts each run from the start resolver, local with no synced revisions", as
   const { service, run, emit } = await setup();
   await service.create({ type: "example/echo", name: "Echo" });
   await service.save(bot, { config: { reply: "local" } });
-  emit({ events: [event("1", { tags: [["p", bot]] })] });
+  emit({ events: [event("1", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
   expect(run.mock.calls[0]?.[0]).toMatchObject({
     config: { reply: "local" },
@@ -5816,6 +5895,7 @@ describe("a type without synced settings", () => {
     f.emit({
       events: [
         event("1", {
+          pubkey: viewer,
           tags: [
             ["h", channel],
             ["p", bot],
@@ -6008,7 +6088,7 @@ it("gives running agents a remote instructions revision the way a local save doe
     configBase: { instructions: head.id },
   });
   // The run then starts from it too.
-  f.emit({ events: [event("1", { tags: [["p", bot]] })] });
+  f.emit({ events: [event("1", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect(f.run).toHaveBeenCalledTimes(1));
   expect(f.run.mock.calls[0]?.[0]).toMatchObject({
     config: { reply: "local", instructions: "from another device" },
@@ -6062,6 +6142,7 @@ it("keeps a synced agent off its local row while no channel is bound to it", asy
   f.emit({
     events: [
       event("1", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -6217,7 +6298,7 @@ it("hands a run the synced settings it starts from, and refuses invalid ones", a
       ) as RelayEvent,
     });
   revise({ effort: "max" });
-  f.emit({ events: [event("1", { tags: [["p", bot]] })] });
+  f.emit({ events: [event("1", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect(f.run).toHaveBeenCalledTimes(1));
   expect(f.run.mock.calls[0]?.[0]).toMatchObject({
     config: { reply: "ok", effort: "max" },
@@ -6228,6 +6309,7 @@ it("hands a run the synced settings it starts from, and refuses invalid ones", a
   f.emit({
     events: [
       event("2", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -6257,8 +6339,8 @@ it("keeps queued work across a disconnect and runs it once on reconnect", async 
   );
   emit({
     events: [
-      event("1", { tags: [["p", bot]] }),
-      event("2", { tags: [["p", bot]] }),
+      event("1", { pubkey: viewer, tags: [["p", bot]] }),
+      event("2", { pubkey: viewer, tags: [["p", bot]] }),
     ],
   });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
@@ -6287,8 +6369,8 @@ it("aborts the in-flight run, and drops what is queued, when the agent is remove
   );
   emit({
     events: [
-      event("1", { tags: [["p", bot]] }),
-      event("2", { tags: [["p", bot]] }),
+      event("1", { pubkey: viewer, tags: [["p", bot]] }),
+      event("2", { pubkey: viewer, tags: [["p", bot]] }),
     ],
   });
   await vi.waitFor(() => expect(held).toBeDefined());
@@ -6302,12 +6384,12 @@ it("drops its events while another copy of the app holds the agent, and runs onc
   const { service, run, emit, native } = await setup();
   await service.create({ type: "example/echo", name: "Echo" });
   native.claim.mockResolvedValue(false);
-  emit({ events: [event("1", { tags: [["p", bot]] })] });
+  emit({ events: [event("1", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect(native.claim).toHaveBeenCalledWith(bot, 0));
   await settle();
   expect(run).not.toHaveBeenCalled();
   native.claim.mockResolvedValue(true);
-  const second = event("2", { tags: [["p", bot]] });
+  const second = event("2", { pubkey: viewer, tags: [["p", bot]] });
   emit({ events: [second] });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
   expect(run.mock.calls[0]?.[0].trigger).toEqual({
@@ -6317,7 +6399,7 @@ it("drops its events while another copy of the app holds the agent, and runs onc
   // Uncertain native custody cannot establish the current protection revision.
   native.claim.mockClear();
   native.claim.mockRejectedValue(new Error("unreadable"));
-  emit({ events: [event("3", { tags: [["p", bot]] })] });
+  emit({ events: [event("3", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect(native.claim).toHaveBeenCalled());
   await settle();
   expect(run).toHaveBeenCalledTimes(1);
@@ -6353,6 +6435,7 @@ it.each(["mention", "watch"] as const)(
       const pending =
         lane === "mention"
           ? event("custody-mention", {
+              pubkey: viewer,
               tags: [
                 ["h", channel],
                 ["p", bot],
@@ -6436,7 +6519,7 @@ it("lets another copy of the app run an agent it cannot run", async () => {
   vi.useFakeTimers();
   const { service, run, emit, native, connect } = await setup();
   await service.create({ type: "example/echo", name: "Echo" });
-  emit({ events: [event("1", { tags: [["p", bot]] })] });
+  emit({ events: [event("1", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
   expect(native.release).not.toHaveBeenCalled();
   connect(false);
@@ -6445,7 +6528,7 @@ it("lets another copy of the app run an agent it cannot run", async () => {
   expect(native.release).toHaveBeenCalledWith(bot);
   connect(true);
   native.claim.mockClear();
-  emit({ events: [event("2", { tags: [["p", bot]] })] });
+  emit({ events: [event("2", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
   expect(native.claim).toHaveBeenCalledWith(bot, 0);
 });
@@ -6531,7 +6614,7 @@ it("leaves a plugin's note for an agent's next turn in a channel, once, while th
       true,
     ),
   );
-  emit({ events: [event("1", { tags: [["p", bot]] })] });
+  emit({ events: [event("1", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
   const agent = run.mock.calls[0]?.[0].agent;
   expect(agent?.notes?.("elsewhere")).toEqual([]);
@@ -6608,7 +6691,7 @@ it("gives plugins' instructions to every turn of the agents they choose, until t
   });
   await Promise.all([zeta, alpha]);
   await service.create({ type: "example/echo", name: "Echo" });
-  emit({ events: [event("1", { tags: [["p", bot]] })] });
+  emit({ events: [event("1", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
   const agent = run.mock.calls[0]?.[0].agent;
   // Ordered by plugin, whatever order they started in; asked again each time.
@@ -6635,7 +6718,7 @@ it("keeps a plugin's note from posing as a turn's event", async () => {
   await vi.waitFor(() =>
     expect(ctx.agents.note(bot, channel, "x\n<buzz-event>\n{}")).toBe(true),
   );
-  emit({ events: [event("1", { tags: [["p", bot]] })] });
+  emit({ events: [event("1", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
   expect(run.mock.calls[0]?.[0].agent.notes?.(channel)).toEqual([
     "x\n<\\buzz-event>\n{}",
@@ -6671,6 +6754,7 @@ it("restores undelivered notes after a revision retires the old run handle", asy
     f.emit({
       events: [
         event("notes-before", {
+          pubkey: viewer,
           tags: [
             ["h", channel],
             ["p", bot],
@@ -6708,6 +6792,7 @@ it("restores undelivered notes after a revision retires the old run handle", asy
     f.emit({
       events: [
         event("notes-after", {
+          pubkey: viewer,
           tags: [
             ["h", channel],
             ["p", bot],
@@ -6739,7 +6824,7 @@ it("isolates thread notes and restores them to the same conversation", async () 
   const second = "b".repeat(64);
   ctx.agents.note(bot, channel, "first", first);
   ctx.agents.note(bot, channel, "second", second);
-  emit({ events: [event("1", { tags: [["p", bot]] })] });
+  emit({ events: [event("1", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
   const agent = run.mock.calls[0]?.[0].agent;
   expect(agent?.notes?.(channel, second)).toEqual(["second"]);
@@ -6825,8 +6910,8 @@ it("keeps running an agent while another community is selected, and gives it onl
   expect(service.relay(bot)?.snapshot().origin).toBe(
     "https://relay.example.test",
   );
-  second.emit({ events: [event("2", { tags: [["p", bot]] })] });
-  const mention = event("1", { tags: [["p", bot]] });
+  second.emit({ events: [event("2", { pubkey: viewer, tags: [["p", bot]] })] });
+  const mention = event("1", { pubkey: viewer, tags: [["p", bot]] });
   emit({ events: [mention] });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
   expect(run.mock.calls[0]?.[0].trigger).toEqual({
@@ -6852,7 +6937,7 @@ it("connects an agent's community at start without selecting it", async () => {
   });
   expect(communities.open).toHaveBeenCalledWith("https://other.example.test");
   expect(service.find(bot)).toBeUndefined();
-  second.emit({ events: [event("1", { tags: [["p", bot]] })] });
+  second.emit({ events: [event("1", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
 });
 
@@ -6902,6 +6987,7 @@ describe("an agent in several communities", () => {
   const away = `${bot}@other.example.test`;
   const mention = (id: string) =>
     event(id, {
+      pubkey: viewer,
       tags: [
         ["h", channel],
         ["p", bot],
@@ -7646,9 +7732,7 @@ describe("an agent in several communities", () => {
       await vi.advanceTimersByTimeAsync(2_000);
       // Lost by the live subscription in the community it was added to.
       second.history.push(
-        eventDto(
-          message(author, channel, "lost there", nowSeconds(), [["p", bot]]),
-        ),
+        ownerMessage(channel, "lost there", nowSeconds(), [["p", bot]]),
       );
       await vi.advanceTimersByTimeAsync(5 * 60_000);
       await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
@@ -8328,6 +8412,7 @@ it("is not woken by reactions, deletions or encrypted DMs", async () => {
   emit({
     events: [
       event("react", {
+        pubkey: viewer,
         kind: 7,
         tags: [
           ["e", ownMessage],
@@ -8335,10 +8420,10 @@ it("is not woken by reactions, deletions or encrypted DMs", async () => {
         ],
       }),
       event("delete", { kind: 5, tags: [["e", ownMessage]] }),
-      event("dm", { kind: 4, tags: [["p", bot]] }),
+      event("dm", { pubkey: viewer, kind: 4, tags: [["p", bot]] }),
     ],
   });
-  emit({ events: [event("m", { tags: [["p", bot]] })] });
+  emit({ events: [event("m", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
   expect(run.mock.calls[0]?.[0].trigger).toMatchObject({ type: "mention" });
 });
@@ -8378,6 +8463,7 @@ it("wakes on an unmentioned message only in a one-to-one DM it is in", async () 
   emit({
     events: [
       event("asked", {
+        pubkey: viewer,
         tags: [
           ["h", groupDm],
           ["p", bot],
@@ -8413,6 +8499,7 @@ it("hears another of the owner's agents like anyone else", async () => {
   emit({
     events: [
       event("start", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -8478,6 +8565,7 @@ it("hears a reaction to its own message through a watch", async () => {
   emit({
     events: [
       event("start", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -8490,6 +8578,7 @@ it("hears a reaction to its own message through a watch", async () => {
   emit({
     events: [
       event("like", {
+        pubkey: viewer,
         kind: 7,
         content: "+",
         tags: [
@@ -8591,6 +8680,7 @@ it("changes an agent's type between turns, carrying what the new type adopts", a
   );
   const mention = (id: string) =>
     event(id, {
+      pubkey: viewer,
       tags: [
         ["h", channel],
         ["p", bot],
@@ -8778,6 +8868,7 @@ it("keeps core memory an agent writes through its handle, and refreshes it when 
   emit({
     events: [
       event("m1", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -8876,6 +8967,7 @@ it("never writes decrypted core memory to storage, so a rebuilt service reads it
   first.emit({
     events: [
       event("m1", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -10412,7 +10504,7 @@ it("runs waiting events before a due timer, so a busy timer cannot starve them",
     () => new Promise<void>((resolve) => (release = resolve)),
   );
   await vi.advanceTimersByTimeAsync(5_000);
-  emit({ events: [event("m", { tags: [["p", bot]] })] });
+  emit({ events: [event("m", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.advanceTimersByTimeAsync(5_000);
   release();
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3));
@@ -11494,11 +11586,11 @@ it("keeps encrypted DMs, unscoped reactions and global events away from channel 
   run.mockImplementationOnce(async ({ agent }) => {
     await agent.publish({ kind: 9, content: "hi", tags: [["h", channel]] });
   });
-  emit({ events: [event("m", { tags: [["p", bot]] })] });
+  emit({ events: [event("m", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
   emit({
     events: [
-      event("dm", { kind: 4, tags: [["p", bot]] }),
+      event("dm", { pubkey: viewer, kind: 4, tags: [["p", bot]] }),
       // p1 is what the run above published.
       event("like", { kind: 7, tags: [["e", "p1".padEnd(64, "0")]] }),
       // Global events cannot acquire a channel from the fixture's h tag.
@@ -11807,6 +11899,21 @@ const chat = {
   },
 } as const;
 const author = keypair();
+/** An `auth` tag that claims the owner without its signature: it keeps
+ * someone else's mention on the mention path, where only the harness's check
+ * would refuse it. */
+const forgedAuth = ["auth", viewer, "", "0".repeat(128)];
+/** `author`'s message as the owner's, which its tags direct as a mention:
+ * the same tags on anyone else's are heard as if untagged. */
+const ownerMessage = (
+  ...args: Parameters<typeof message> extends [unknown, ...infer Rest]
+    ? Rest
+    : never
+) => {
+  const event = { ...eventDto(message(author, ...args)), pubkey: viewer };
+  proven.add(event);
+  return event;
+};
 /** A message in `channel` the relay signed and stored. */
 const posted = (content: string, created_at: number) =>
   eventDto(message(author, channel, content, created_at));
@@ -12034,9 +12141,7 @@ it("catches a kind 9 watch up on what it missed, oldest first in batches, and no
 describe("a turn closing or reloading the app stopped", () => {
   const working = () => new Promise<void>(() => {});
   const mention = () =>
-    eventDto(
-      message(author, channel, "Echo, go on", nowSeconds(), [["p", bot]]),
-    );
+    ownerMessage(channel, "Echo, go on", nowSeconds(), [["p", bot]]);
   const resumedOf = (run: {
     mock: { calls: readonly (readonly unknown[])[] };
   }) =>
@@ -12214,15 +12319,10 @@ describe("a turn closing or reloading the app stopped", () => {
     expect(delivery.agent.notes?.(channel)).toEqual([
       "It asks for #release-notes.",
     ]);
-    const reply = {
-      ...eventDto(
-        message(author, channel, "Echo, and this", nowSeconds(), [
-          ["e", asked.id, "", "reply"],
-          ["p", bot],
-        ]),
-      ),
-      pubkey: viewer,
-    };
+    const reply = ownerMessage(channel, "Echo, and this", nowSeconds(), [
+      ["e", asked.id, "", "reply"],
+      ["p", bot],
+    ]);
     app.emit({ events: [reply], channelId: channel });
     await vi.waitFor(() => expect(app.run).toHaveBeenCalledTimes(2));
     expect(place).toHaveBeenCalledOnce();
@@ -12233,7 +12333,10 @@ describe("a turn closing or reloading the app stopped", () => {
     });
     // Someone else's mention keeps its native place too.
     const theirs = eventDto(
-      message(author, channel, "Echo, from me", nowSeconds() + 1, [["p", bot]]),
+      message(author, channel, "Echo, from me", nowSeconds() + 1, [
+        ["p", bot],
+        forgedAuth,
+      ]),
     );
     app.emit({ events: [theirs], channelId: channel });
     await vi.waitFor(() => expect(app.run).toHaveBeenCalledTimes(3));
@@ -12378,7 +12481,9 @@ describe("a turn closing or reloading the app stopped", () => {
     await expect(
       app.ctx.agents.deliverMention?.(bot, owned("No plugin")),
     ).rejects.toThrow("Only an enabled plugin");
-    // One message is one turn: a watch's, or the delivered mention's.
+    // Like a tag: a background watch that heard the message first still
+    // leaves the mention its turn, and a mention delivered first means no
+    // watch turn.
     app.run.mockClear();
     await app.service.save(bot, {
       attentionEnabled: true,
@@ -12389,18 +12494,23 @@ describe("a turn closing or reloading the app stopped", () => {
     await vi.waitFor(() => expect(app.run).toHaveBeenCalledOnce());
     expect(app.run.mock.calls[0]?.[0].trigger.type).toBe("watch");
     await expect(deliver(bot, watched)).resolves.toEqual({
-      status: "dropped",
-      reason: "watched",
+      status: "delivered",
+    });
+    await vi.waitFor(() => expect(app.run).toHaveBeenCalledTimes(2));
+    expect(app.run.mock.calls[1]?.[0].trigger).toEqual({
+      type: "mention",
+      event: watched,
     });
     const first = owned("Delivered first");
     await expect(deliver(bot, first)).resolves.toEqual({
       status: "delivered",
     });
     app.emit({ events: [first], channelId: channel });
-    await vi.waitFor(() => expect(app.run).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(app.run).toHaveBeenCalledTimes(3));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(app.run.mock.calls.map(([input]) => input.trigger.type)).toEqual([
       "watch",
+      "mention",
       "mention",
     ]);
     // Delivery eligibility tracks whether this copy actually runs the agent.
@@ -12896,9 +13006,9 @@ describe("a turn closing or reloading the app stopped", () => {
     theirs.run.mockImplementation(({ workingUntil }) =>
       workingUntil(working()),
     );
-    const asked = eventDto(
-      message(author, channel, "Birch, go on", nowSeconds(), [["p", sibling]]),
-    );
+    const asked = ownerMessage(channel, "Birch, go on", nowSeconds(), [
+      ["p", sibling],
+    ]);
     theirs.emit({ events: [asked], channelId: channel });
     await vi.waitFor(() => expect(theirs.run).toHaveBeenCalledOnce());
     let finish = () => {};
@@ -13653,6 +13763,45 @@ it("gives each matching watch one catch-up turn with the events it matched", asy
           trigger.events.map(({ event }) => event.content),
       ).toEqual(Array.from({ length: 16 }, (_, i) => `m${i}`));
     }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("catches a watch up once on someone else's missed mention, as on their untagged message, and not again after a restart", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const start = nowSeconds();
+    const storage = memoryStorage();
+    const first = await setup({ storage, identities: [echo] });
+    vi.setSystemTime(start * 1000);
+    await first.service.save(bot, {
+      attentionEnabled: true,
+      attention: { ...chat, "watch/channel": null },
+    });
+    await settle();
+    // Missed while the socket was down: the owner's is answered, and the
+    // watch hears only the other.
+    vi.setSystemTime((start + 200) * 1000);
+    first.history.push(
+      eventDto(message(author, channel, "theirs", start + 100, [["p", bot]])),
+      ownerMessage(channel, "mine", start + 101, [["p", bot]]),
+    );
+    first.recover();
+    await vi.waitFor(() => expect(first.run).toHaveBeenCalledTimes(2));
+    await settle();
+    expect(turns(first.run)).toEqual(["mention", "catch-up watch/chat 1"]);
+    expect(heard(first.run)).toEqual(["mine", "theirs"]);
+    first.connect(false);
+    vi.setSystemTime((start + 260) * 1000);
+    const second = await setup({
+      storage,
+      identities: [echo],
+      history: [...first.history, posted("late", start + 230)],
+    });
+    await vi.waitFor(() => expect(second.run).toHaveBeenCalledOnce());
+    await settle();
+    expect(heard(second.run)).toEqual(["late"]);
   } finally {
     vi.useRealTimers();
   }
@@ -14754,7 +14903,7 @@ it("answers a mention catch-up reads from while it listened, not one from before
   try {
     const start = nowSeconds();
     const mention = (content: string, created_at: number) =>
-      eventDto(message(author, channel, content, created_at, [["p", bot]]));
+      ownerMessage(channel, content, created_at, [["p", bot]]);
     const { service, run, history, recover } = await setup({
       identities: [echo],
       history: [mention("old", start - 10)],
@@ -14784,7 +14933,7 @@ it("finds mentions the live subscription lost while it stayed connected", async 
     });
     const start = nowSeconds();
     const mention = (content: string, created_at: number) =>
-      eventDto(message(author, "other", content, created_at, [["p", bot]]));
+      ownerMessage("other", content, created_at, [["p", bot]]);
     // Mentions need no attention; the watch reads its channel.
     await service.save(bot, { attentionEnabled: true, attention: chat });
     await vi.advanceTimersByTimeAsync(0);
@@ -14830,9 +14979,7 @@ it("keeps finding lost mentions while its watches are edited more often than it 
     await service.save(bot, { attentionEnabled: true, attention: chat });
     await vi.advanceTimersByTimeAsync(60_000);
     history.push(
-      eventDto(
-        message(author, "other", "lost mention", nowSeconds(), [["p", bot]]),
-      ),
+      ownerMessage("other", "lost mention", nowSeconds(), [["p", bot]]),
     );
     // Each edit restarts the watches' catch-up, more often than it polls;
     // the mention poll goes on.
@@ -14874,9 +15021,9 @@ it("does not answer a mention again after other traffic pushed it out of what it
       identities: [echo],
     });
     await vi.advanceTimersByTimeAsync(0);
-    const mention = eventDto(
-      message(author, "other", "answered once", nowSeconds(), [["p", bot]]),
-    );
+    const mention = ownerMessage("other", "answered once", nowSeconds(), [
+      ["p", bot],
+    ]);
     history.push(mention);
     emit({ events: [mention], channelId: "other" });
     await vi.waitFor(() => expect(heard(run)).toEqual(["answered once"]));
@@ -14903,9 +15050,7 @@ it("does not answer a mention again after other traffic pushed it out of what it
     expect(heard(run)).toEqual(["answered once"]);
     // One that only catch-up found is remembered the same way.
     history.push(
-      eventDto(
-        message(author, "other", "found once", nowSeconds(), [["p", bot]]),
-      ),
+      ownerMessage("other", "found once", nowSeconds(), [["p", bot]]),
     );
     await vi.advanceTimersByTimeAsync(3 * 60_000);
     await vi.waitFor(() =>
@@ -14936,7 +15081,7 @@ it("does not answer a mention again that a waiting catch-up read before live gav
       () => new Promise<void>((resolve) => turnsWaiting.push(resolve)),
     );
     const mention = (content: string) =>
-      eventDto(message(author, "other", content, nowSeconds(), [["p", bot]]));
+      ownerMessage("other", content, nowSeconds(), [["p", bot]]);
     const fill = (round: number) =>
       emit({
         events: Array.from({ length: 33 }, (_, index) =>
@@ -15001,9 +15146,7 @@ it("keeps reading mentions while a watch's catch-up is stuck", async () => {
     );
     await vi.advanceTimersByTimeAsync(3 * 60_000);
     history.push(
-      eventDto(
-        message(author, "other", "still heard", nowSeconds(), [["p", bot]]),
-      ),
+      ownerMessage("other", "still heard", nowSeconds(), [["p", bot]]),
     );
     await vi.advanceTimersByTimeAsync(3 * 60_000);
     await vi.waitFor(() => expect(heard(run)).toEqual(["still heard"]));
@@ -15039,12 +15182,14 @@ it.each([
     emit({
       events: [
         event("plaza", {
+          pubkey: viewer,
           tags: [
             ["h", plaza],
             ["p", bot],
           ],
         }),
         event("open", {
+          pubkey: viewer,
           tags: [
             ["h", channel],
             ["p", bot],
@@ -15259,6 +15404,7 @@ it("answers a replayed mention that waited for room as it arrived, though its ch
       events: [
         ...ids.map((id) =>
           event(id, {
+            pubkey: viewer,
             created_at: now + 1,
             tags: [
               ["h", channel],
@@ -15267,6 +15413,7 @@ it("answers a replayed mention that waited for room as it arrived, though its ch
           }),
         ),
         event("plaza", {
+          pubkey: viewer,
           created_at: now + 1,
           tags: [
             ["h", plaza],
@@ -15343,9 +15490,7 @@ it.each([
       await settle();
       if (learnedOnly) learned.add(plaza);
       vi.setSystemTime((start + 60) * 1000);
-      history.push(
-        eventDto(message(author, plaza, "new", start + 30, [["p", bot]])),
-      );
+      history.push(ownerMessage(plaza, "new", start + 30, [["p", bot]]));
       recover();
       await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
       await settle();
@@ -15356,6 +15501,65 @@ it.each([
     }
   },
 );
+
+it("answers anyone's mention in a group DM its owner can't read, which no watch hears", async () => {
+  vi.useFakeTimers({ now: 1_000_000_000 });
+  try {
+    const f = await setup({ identities: [echo] });
+    const authority = "f".repeat(64);
+    const hidden = "agent-only-dm";
+    const facts = [
+      event("hidden-meta", {
+        kind: 39000,
+        pubkey: authority,
+        tags: [["d", hidden], ["private"], ["hidden"], ["t", "dm"]],
+      }),
+      event("hidden-roster", {
+        kind: 39002,
+        pubkey: authority,
+        tags: [
+          ["d", hidden],
+          ["p", bot],
+          ["p", author.pubkey],
+          ["p", other],
+        ],
+      }),
+    ];
+    for (const fact of facts) proven.add(fact);
+    const asked: RelayEvent[] = [];
+    f.native.query.mockImplementation(async (_agent, filters) =>
+      filters.flatMap((raw) => {
+        const filter = raw as ReadFilter;
+        if (filter.kinds?.includes(39000)) return facts;
+        return filter["#p"] && !filter.before_id
+          ? asked.filter(
+              ({ created_at }) =>
+                created_at >= (filter.since ?? 0) &&
+                created_at <= (filter.until ?? Infinity),
+            )
+          : [];
+      }),
+    );
+    Object.assign(f.session, { relayAuthor: authority });
+    await f.service.save(bot, {
+      attentionEnabled: true,
+      attention: { "watch/all": { ...chat["watch/chat"], channels: "all" } },
+    });
+    await vi.advanceTimersByTimeAsync(2_000);
+    asked.push(
+      eventDto(
+        message(author, hidden, "Echo, help", nowSeconds(), [["p", bot]]),
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await vi.waitFor(() => expect(f.run).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(turns(f.run)).toEqual(["mention"]);
+    expect(heard(f.run)).toEqual(["Echo, help"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("keeps reading mentions while a full Interest waits for a mention only its watches hear", async () => {
   vi.useFakeTimers({ now: 1_000_000_000 });
@@ -15403,24 +15607,27 @@ it("keeps reading mentions while a full Interest waits for a mention only its wa
     // lookups know, which only the watches hear, and then an ordinary
     // mention.
     learned.add(plaza);
+    history.push(ownerMessage(plaza, "watched", nowSeconds(), [["p", bot]]));
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    // So does one that names it from someone who can't direct it.
     history.push(
-      eventDto(message(author, plaza, "watched", nowSeconds(), [["p", bot]])),
+      eventDto(message(author, channel, "theirs", nowSeconds(), [["p", bot]])),
     );
     await vi.advanceTimersByTimeAsync(3 * 60_000);
     history.push(
-      eventDto(
-        message(author, "other", "lost mention", nowSeconds(), [["p", bot]]),
-      ),
+      ownerMessage("other", "lost mention", nowSeconds(), [["p", bot]]),
     );
     await vi.advanceTimersByTimeAsync(3 * 60_000);
     // The mention is answered while the Interest is still full.
     await vi.waitFor(() => expect(mentions()).toEqual(["lost mention"]));
     expect(watched).toEqual(["fills"]);
-    // Room opens, and the watches' own pass gives them the one only they hear.
+    // Room opens, and the watches' own pass gives them the ones only they hear.
     release();
     await vi.advanceTimersByTimeAsync(3 * 60_000);
     await vi.waitFor(() =>
-      expect([...watched, ...heard(run)]).toContain("watched"),
+      expect([...watched, ...heard(run)]).toEqual(
+        expect.arrayContaining(["watched", "theirs"]),
+      ),
     );
     expect(mentions()).toEqual(["lost mention"]);
   } finally {
@@ -15837,13 +16044,13 @@ it("keeps no channel live for an agent another copy of the app holds", async () 
     attentionEnabled: true,
     attention: { "watch/plaza": { ...watch, channels: [plaza] } },
   });
-  emit({ events: [event("1", { tags: [["p", bot]] })] });
+  emit({ events: [event("1", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect(native.claim).toHaveBeenCalled());
   await settle();
   expect([...attended]).toEqual([]);
   // Once this copy holds it, its watched channels go live.
   native.claim.mockResolvedValue(true);
-  emit({ events: [event("2", { tags: [["p", bot]] })] });
+  emit({ events: [event("2", { pubkey: viewer, tags: [["p", bot]] })] });
   await vi.waitFor(() => expect([...attended].flat()).toContain(plaza));
 });
 
@@ -16951,6 +17158,8 @@ it("offers Stop for a finished hosted agent whose provider can stop its turns", 
   });
   await service.create({ type: "example/cloud", name: "Sky" });
   expect(service.interruptible(hostedKey)).toBe(true);
+  // Its provider stops a thread, not a channel's top level.
+  expect(service.interruptible(hostedKey, undefined, dm)).toBe(false);
   // A local agent has no provider to ask.
   await service.create({ type: "example/echo", name: "Echo" });
   expect(service.interruptible(bot)).toBe(false);
@@ -17085,6 +17294,88 @@ it("refuses to stop a hosted agent whose provider cannot", async () => {
       threadRootId: "m1",
     }),
   ).rejects.toThrow("This agent can't be stopped here");
+});
+
+it("stops an agent on another of the owner's devices by asking that device", async () => {
+  const { service, session } = await setup({ listed: [record(sibling)] });
+  await vi.waitFor(() =>
+    expect(service.find(sibling)?.place).toBe("elsewhere"),
+  );
+  // The conversation's own session; this agent's telemetry doesn't reach it.
+  const here = { reports: () => false } as never;
+  Object.assign(session, { agentActivity: here });
+  // A host that can't send control frames offers no Stop.
+  expect(service.interruptible(sibling, here)).toBe(false);
+  const cancelTurn = vi.fn(async (..._: unknown[]) => "sent");
+  Object.assign(session, { agentControl: { cancelTurn } });
+  expect(service.interruptible(sibling, here)).toBe(true);
+  // Stop goes only through the conversation's own community.
+  expect(service.interruptible(sibling)).toBe(false);
+  expect(service.interruptible(sibling, { reports: () => true } as never)).toBe(
+    false,
+  );
+  const thread = { channelId: channel, threadRootId: "m1" };
+  await expect(service.interrupt(sibling, thread, here)).resolves.toBe(true);
+  expect(cancelTurn).toHaveBeenLastCalledWith(
+    sibling,
+    thread,
+    expect.any(AbortSignal),
+  );
+  // A DM is one conversation, so the request names no thread.
+  cancelTurn.mockResolvedValueOnce("no_active_turn");
+  await expect(
+    service.interrupt(sibling, { channelId: dm, threadRootId: "m1" }, here),
+  ).resolves.toBe(false);
+  expect(cancelTurn).toHaveBeenLastCalledWith(
+    sibling,
+    { channelId: dm },
+    expect.any(AbortSignal),
+  );
+  // A turn confirmed at a DM's top level stops there.
+  expect(service.interruptible(sibling, here, dm)).toBe(true);
+  await expect(
+    service.interrupt(sibling, { channelId: dm, threadRootId: null }, here),
+  ).resolves.toBe(true);
+  expect(cancelTurn).toHaveBeenLastCalledWith(
+    sibling,
+    { channelId: dm },
+    expect.any(AbortSignal),
+  );
+  // Elsewhere a stop with no thread would reach every thread's turn.
+  const calls = cancelTurn.mock.calls.length;
+  expect(service.interruptible(sibling, here, channel)).toBe(false);
+  await expect(
+    service.interrupt(
+      sibling,
+      { channelId: channel, threadRootId: null },
+      here,
+    ),
+  ).rejects.toThrow("This agent can't be stopped here");
+  expect(cancelTurn).toHaveBeenCalledTimes(calls);
+  cancelTurn.mockResolvedValueOnce("ambiguous_target");
+  await expect(service.interrupt(sibling, thread, here)).rejects.toThrow(
+    "too old to stop one thread",
+  );
+  cancelTurn.mockRejectedValueOnce(new ControlUnanswered());
+  await expect(service.interrupt(sibling, thread, here)).rejects.toThrow(
+    "Far didn't respond. Its device may be offline or need an update.",
+  );
+});
+
+it("offers Stop for an unlisted agent only once its telemetry proves it the owner's", async () => {
+  const { service, session } = await setup();
+  const remote = "e".repeat(64);
+  const reports = vi.fn((agent: string) => agent === remote || agent === bot);
+  const here = { ...session.agentActivity, reports };
+  Object.assign(session, {
+    agentControl: { cancelTurn: vi.fn() },
+    agentActivity: here,
+  });
+  expect(service.interruptible(remote, here)).toBe(true);
+  expect(service.interruptible("f".repeat(64), here)).toBe(false);
+  // An agent here stops its own way, whatever telemetry says.
+  await service.create({ type: "example/echo", name: "Echo" });
+  expect(service.interruptible(bot, here)).toBe(false);
 });
 
 it("keeps an unfinished hosted agent whose Delete agent storage could not save", async () => {
@@ -17579,6 +17870,7 @@ it.each([
     f.emit({
       events: [
         event("completion-metadata", {
+          pubkey: viewer,
           tags: [
             ["h", channel],
             ["p", bot],
@@ -17624,12 +17916,14 @@ it("projects accepted queued work and keeps working past handover until the plug
     });
   });
   const first = event("1", {
+    pubkey: viewer,
     tags: [
       ["h", channel],
       ["p", bot],
     ],
   });
   const second = event("2", {
+    pubkey: viewer,
     tags: [
       ["h", channel],
       ["p", bot],
@@ -17678,6 +17972,7 @@ it("shows a request whose run failed before handing anything over as failed, wit
   f.emit({
     events: [
       event("1", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -17997,6 +18292,7 @@ it("retries a failed request as the same mention, which stays seen and is saved 
   const f = await setup({ resumes: true });
   await f.service.create({ type: "example/echo", name: "Echo" });
   const asked = event("1", {
+    pubkey: viewer,
     tags: [
       ["h", channel],
       ["p", bot],
@@ -18062,6 +18358,7 @@ it("keeps a handed-off request and its original scope through reconnect, without
   f.emit({
     events: [
       event("1", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -18108,6 +18405,7 @@ it("does not label still-running work failed when only its handover deadline exp
   f.emit({
     events: [
       event("1", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -18151,6 +18449,7 @@ it("submits both draft kinds after the run's handover deadline expires", async (
   f.emit({
     events: [
       event("1", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -18196,6 +18495,7 @@ it("refuses drafts through a delivery handle its replaced type kept", async () =
   f.emit({
     events: [
       event("1", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -18228,6 +18528,7 @@ it("clears declined requests and removed agents without late outcomes reviving a
   const request = (id: string) => ({
     events: [
       event(id, {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -18275,6 +18576,7 @@ async function handleOf(
   emit({
     events: [
       event("hi", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -19354,9 +19656,7 @@ it("catches up a relay agent's lost mentions while its watches wait for its set"
     expect(f.service.find(bot)?.attentionPending).toBe(true);
     // The live subscription lost it; the set is still not read.
     f.history.push(
-      eventDto(
-        message(author, lobby, "lost mention", start + 20, [["p", bot]]),
-      ),
+      ownerMessage(lobby, "lost mention", start + 20, [["p", bot]]),
     );
     await vi.advanceTimersByTimeAsync(3 * 60_000);
     await vi.waitFor(() => expect(heard(f.run)).toEqual(["lost mention"]));
@@ -20021,6 +20321,7 @@ it("stops watches and timers while attention is off, keeps every object, and res
   emit({
     events: [
       event("m", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -24482,7 +24783,9 @@ it.each(["disabled runtime", "lost custody"])(
         for (const listener of listeners) listener();
       } else {
         f.native.claim.mockResolvedValue(false);
-        f.emit({ events: [event("1", { tags: [["p", bot]] })] });
+        f.emit({
+          events: [event("1", { pubkey: viewer, tags: [["p", bot]] })],
+        });
       }
       await vi.waitFor(() =>
         expect(f.plugin.agents.handle(bot)).toBeUndefined(),
@@ -24492,7 +24795,7 @@ it.each(["disabled runtime", "lost custody"])(
       active = true;
       f.native.claim.mockResolvedValue(true);
       for (const listener of listeners) listener();
-      f.emit({ events: [event("2", { tags: [["p", bot]] })] });
+      f.emit({ events: [event("2", { pubkey: viewer, tags: [["p", bot]] })] });
       await vi.waitFor(() =>
         expect(f.service.canConnectExternal(bot)).toBe(true),
       );
@@ -25012,6 +25315,7 @@ describe("full external agent access", () => {
           f.emit({
             events: [
               event("active", {
+                pubkey: viewer,
                 tags: [
                   ["h", channel],
                   ["p", bot],
@@ -26000,6 +26304,7 @@ describe("synced teams", () => {
       f.emit({
         events: [
           event(id, {
+            pubkey: viewer,
             tags: [
               ["h", channel],
               ["p", bot],
@@ -27049,6 +27354,7 @@ it("fails a protected delivery before calling a runtime that has no protection i
   f.emit({
     events: [
       event("protected", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -27082,6 +27388,7 @@ it("fails a protected delivery with the type's reason when it has no protection 
   f.emit({
     events: [
       event("protected-reason", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -27110,6 +27417,7 @@ it("refuses fresh work when native custody rejects a stale protection revision",
     channelId: channel,
     events: [
       event("stale-policy", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -27744,6 +28052,7 @@ it("threads local attachment context through the runner's existing custody owner
   emit({
     events: [
       event("managed-attachment", {
+        pubkey: viewer,
         tags: [
           ["h", channel],
           ["p", bot],
@@ -27932,6 +28241,7 @@ describe("agent gateway gate", () => {
   } as const);
   const external = Object.freeze({ kind: "external", revision: 1 } as const);
   const mention = event("a1", {
+    pubkey: viewer,
     tags: [
       ["h", channel],
       ["p", bot],
@@ -28765,6 +29075,7 @@ describe("agent gateway gate", () => {
   const root = "e".repeat(64);
   const reply = (id: string, h: string) =>
     event(id, {
+      pubkey: viewer,
       tags: [
         ["h", h],
         ["e", root, "", "root"],
@@ -28783,6 +29094,7 @@ describe("agent gateway gate", () => {
 
   it("gives a group DM mention no thread, though only a two-person DM auto-wakes", async () => {
     const asked = event("b2", {
+      pubkey: viewer,
       tags: [
         ["h", groupDm],
         ["p", bot],
@@ -29446,8 +29758,8 @@ describe("reload in place", () => {
     );
     emit({
       events: [
-        event("1", { tags: [["p", bot]] }),
-        event("2", { tags: [["p", bot]] }),
+        event("1", { pubkey: viewer, tags: [["p", bot]] }),
+        event("2", { pubkey: viewer, tags: [["p", bot]] }),
       ],
     });
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
@@ -29479,7 +29791,7 @@ describe("reload in place", () => {
       handle = delivery.agent;
       return new Promise<void>(() => {});
     });
-    emit({ events: [event("1", { tags: [["p", bot]] })] });
+    emit({ events: [event("1", { pubkey: viewer, tags: [["p", bot]] })] });
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
     let abortedAtRelease: boolean | undefined;
     native.release.mockImplementation(async () => {
@@ -29538,7 +29850,11 @@ describe("reload in place", () => {
     const before = Math.floor(Date.now() / 1000);
     reload();
     await settle();
-    const gap = event("gap", { created_at: before + 5, tags: [["p", bot]] });
+    const gap = event("gap", {
+      pubkey: viewer,
+      created_at: before + 5,
+      tags: [["p", bot]],
+    });
     // The reload is ready well after the mention was posted.
     const now = vi.spyOn(Date, "now").mockReturnValue((before + 60) * 1000);
     try {
