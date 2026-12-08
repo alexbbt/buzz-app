@@ -48,6 +48,7 @@ import {
   newMessageTarget,
   soloDraftTarget,
 } from "../../features/channel-navigation/routes";
+import { buzzLinkTarget } from "../../features/navigation/buzz-links";
 import { readView, writeView } from "../../shared/view-state";
 import {
   hasDraftContent,
@@ -632,6 +633,17 @@ function CommunitySearch({
       ...(threadRootId ? { threadRootId } : {}),
     });
   };
+  const openLink = (href: string) => {
+    if (!current()) return;
+    const target = buzzLinkTarget(href, scope);
+    if (!target) return;
+    close(
+      target.kind === "conversation" && !target.messageId
+        ? target.channelId
+        : undefined,
+    );
+    void services.navigation.open(target);
+  };
   const views =
     !scopedChannelId && !saved && connection.session.channels.readDirectory
       ? {
@@ -663,6 +675,7 @@ function CommunitySearch({
         views={views}
         offline={saved ? offline : undefined}
         openConversation={openConversation}
+        openLink={openLink}
         supplements={
           supplements.length
             ? {

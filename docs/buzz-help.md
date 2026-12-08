@@ -284,7 +284,10 @@ if that desktop app is up and running.
 - **Search** supports `from:people` (messages people wrote, leaving out agents
   and workflows; `from:agents` for the reverse), `from:`, `in:#channel`, `in:@person`, `after:`, `before:`,
   `"exact phrase"` and `-word`; type `?` for the full list. `ask:`
-  sends the query to your default agent as a new chat. Search also finds
+  sends the query to your default agent as a new chat. Pasting a `buzz://`
+  navigation link (message, thread, channel, DM, plugin, Settings or agent
+  card) jumps straight to it, with a message preview before you press Enter.
+  Search also finds
   messages this device already received from any letters you remember
   (`dplyrlbk` finds "deploy rollback"), as you type, before the community's
   results arrive. Sorting a conversation's results by **Most recent** shows

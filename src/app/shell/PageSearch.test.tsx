@@ -1761,3 +1761,41 @@ it("goes back to Top results on Escape from a clicked group filter, and closes o
     await t.dispose();
   }
 });
+
+it("opens a pasted buzz://message link for an unjoined channel and a buzz://settings link via navigation", async () => {
+  const t = memorySearch();
+  const messageId = "a".repeat(64);
+  const messageHref = `buzz://message?channel=unjoined-room&id=${messageId}`;
+  try {
+    await t.open();
+    await userEvent.type(t.field(), messageHref);
+    await screen.findByRole("group", { name: "Link" });
+    await userEvent.keyboard("{Enter}");
+    await t.closed();
+    expect(t.navigate).toHaveBeenLastCalledWith({
+      version: 1,
+      kind: "conversation",
+      scope: {
+        viewer: expect.any(String),
+        communityOrigin: "https://relay.example",
+      },
+      channelId: "unjoined-room",
+      messageId,
+      messageLink: true,
+    });
+
+    await t.open();
+    await userEvent.clear(t.field());
+    await userEvent.type(t.field(), "buzz://settings?section=appearance");
+    await screen.findByRole("group", { name: "Link" });
+    await userEvent.keyboard("{Enter}");
+    await t.closed();
+    expect(t.navigate).toHaveBeenLastCalledWith({
+      version: 1,
+      kind: "settings",
+      section: "appearance",
+    });
+  } finally {
+    await t.dispose();
+  }
+});

@@ -13895,3 +13895,138 @@ it("keeps a chosen plugin group in Peek while it answers again for the same text
     owner.dispose();
   }
 });
+
+it("previews a pasted buzz://message link, skips message search, and opens it on Enter", async () => {
+  const relay = keypair(),
+    viewer = keypair(),
+    alice = keypair();
+  const note = message(
+    alice,
+    "design",
+    "Ship the link shortcut today",
+    1_700_000_050,
+  );
+  const queries: (readonly { search?: unknown }[])[] = [];
+  const owner = createRelaySession({
+    ...scriptedTransport(viewer.pubkey, relay.pubkey).transport,
+    query: async (filters) => {
+      queries.push(filters);
+      return filters.flatMap((filter) => {
+        if (filter.kinds?.includes(39000))
+          return [metadata(relay, "design", "design", 1_700_000_000)];
+        if (filter.kinds?.includes(39002))
+          return [roster(relay, "design", [viewer.pubkey, alice.pubkey])];
+        if (filter.ids?.includes(note.id)) return [note];
+        if (filter.kinds?.includes(0) && filter.authors?.includes(alice.pubkey))
+          return [profile(alice, { name: "Alice Rivera" })];
+        return [];
+      });
+    },
+  });
+  const openLink = vi.fn();
+  const href = `buzz://message?channel=design&id=${note.id}`;
+  try {
+    render(
+      <SearchResults
+        session={owner.session}
+        query={`  ${href}  `}
+        onQueryChange={() => {}}
+        input={createRef()}
+        pages={[]}
+        openNewMessage={() => {}}
+        openConversation={() => {}}
+        openLink={openLink}
+      />,
+    );
+    const group = await screen.findByRole("group", { name: "Link" });
+    expect(within(group).getByRole("option")).toHaveTextContent(
+      "Message in #design",
+    );
+    expect(
+      await screen.findByText("Ship the link shortcut today"),
+    ).toBeVisible();
+    expect(
+      queries.some((filters) =>
+        filters.some((filter) => typeof filter.search === "string"),
+      ),
+    ).toBe(false);
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    expect(openLink).toHaveBeenCalledExactlyOnceWith(href);
+  } finally {
+    cleanup();
+    owner.dispose();
+  }
+});
+
+it("offers direct jump rows for other buzz:// link types and falls back to search for excluded links", async () => {
+  const relay = keypair(),
+    viewer = keypair(),
+    sam = keypair();
+  const owner = createRelaySession({
+    ...scriptedTransport(viewer.pubkey, relay.pubkey).transport,
+    query: async (filters) =>
+      filters.flatMap((filter) => {
+        if (filter.kinds?.includes(39000))
+          return [metadata(relay, "design", "design", 1_700_000_000)];
+        if (filter.kinds?.includes(39002))
+          return [roster(relay, "design", [viewer.pubkey])];
+        if (filter.kinds?.includes(0) && filter.authors?.includes(sam.pubkey))
+          return [profile(sam, { name: "Sam Rivera" })];
+        return [];
+      }),
+  });
+  const openLink = vi.fn();
+  const pages = [
+    {
+      key: "com.example.catalog/detail",
+      label: "Catalog",
+      icon: ChatCircleIcon,
+      run: () => {},
+    },
+  ];
+  const baseProps = {
+    session: owner.session,
+    onQueryChange: () => {},
+    input: createRef<HTMLInputElement>(),
+    pages,
+    openNewMessage: () => {},
+    openConversation: () => {},
+    openLink,
+  };
+  try {
+    const view = render(
+      <SearchResults {...baseProps} query="buzz://channel/design" />,
+    );
+    const channelGroup = await screen.findByRole("group", { name: "Link" });
+    expect(within(channelGroup).getByRole("option")).toHaveTextContent(
+      "design",
+    );
+
+    const cases: readonly [string, string][] = [
+      [`buzz://dm/new?to=${sam.pubkey}`, "Sam Rivera"],
+      ["buzz://plugin?id=com.example.catalog&page=detail", "Catalog"],
+      ["buzz://settings?section=appearance", "Settings"],
+      ["buzz://agent/new?card=tinker", "New agent"],
+    ];
+    for (const [href, expected] of cases) {
+      view.rerender(<SearchResults {...baseProps} query={href} />);
+      const group = await screen.findByRole("group", { name: "Link" });
+      const option = within(group).getByRole("option");
+      await waitFor(() => expect(option).toHaveTextContent(expected));
+      fireEvent.click(option);
+      expect(openLink).toHaveBeenLastCalledWith(href);
+    }
+
+    // Join and plugin-install links stay out of search and fall back instead.
+    for (const excluded of [
+      "buzz://join?relay=wss%3A%2F%2Frelay.example&code=abc",
+      "buzz://plugin-install?repository=https%3A%2F%2Fexample.org%2Fp.git&ref=main",
+    ]) {
+      view.rerender(<SearchResults {...baseProps} query={excluded} />);
+      expect(screen.queryByRole("group", { name: "Link" })).toBeNull();
+    }
+  } finally {
+    cleanup();
+    owner.dispose();
+  }
+});

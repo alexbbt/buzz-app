@@ -17,7 +17,7 @@ import {
  * `tinker` or `av_…`. */
 export const AGENT_CARD_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-type BuzzLink =
+export type BuzzLink =
   | { format: "plugin-install"; source: PluginLinkSource }
   | { format: "settings"; section?: string; provider?: string }
   | { format: "agent-card"; card: string }
@@ -300,6 +300,30 @@ export const settingsTarget = ({
     ...(section !== undefined && { section }),
     ...(provider !== undefined && { provider }),
   }) as const;
+
+export type SearchBuzzLink = Exclude<
+  BuzzLink,
+  { format: "plugin-install" } | { format: "removed" } | { format: "entity" }
+>;
+
+/** Parse a pasted Buzz link that search can jump straight to. Consent flows
+ * (`plugin-install`), community joins (`join`/`connect`), sign-in and
+ * authorization links return null so they stay out of search. */
+export function parseSearchBuzzLink(
+  input: string,
+): Readonly<{ href: string; link: SearchBuzzLink }> | null {
+  const href = input.trim();
+  if (!href) return null;
+  const link = parseBuzzLink(href);
+  if (
+    !link ||
+    link.format === "plugin-install" ||
+    link.format === "removed" ||
+    link.format === "entity"
+  )
+    return null;
+  return { href, link };
+}
 
 export function buzzLinkKind(href: string) {
   const link = parseBuzzLink(href);

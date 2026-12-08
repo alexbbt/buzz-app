@@ -17,6 +17,12 @@ import { termMatches } from "../../features/search/snippet";
 import { SEARCH_DEBOUNCE_MS } from "../../shared/search-debounce";
 import { formatItemTimestamp } from "../../shared/datetime";
 import { Avatar } from "../../shared/design-system/ui/Avatar";
+import {
+  BuzzLinkPreview,
+  ChannelLinkPreview,
+  previewFailures,
+} from "../../features/conversation/BuzzLinkPreview";
+import { useChannelReference } from "../../features/conversation/channel-reference";
 import { MessageRow } from "../../features/messages/MessageRow";
 import type { SearchDestination, SearchTone } from "./SearchChoices";
 import { SEARCH_KINDS, eventMentions, searchText } from "./useSearchMessages";
@@ -33,7 +39,14 @@ export type PeekTarget =
       mentioned: PreviewMentions;
     }
   | { kind: "channel"; channelId: string; about?: string | undefined }
-  | { kind: "person"; pubkey: string };
+  | { kind: "person"; pubkey: string }
+  | { kind: "buzz-message"; channelId: string; messageId: string }
+  | { kind: "buzz-channel"; channelId: string };
+
+type LinePeekTarget = Exclude<
+  PeekTarget,
+  { kind: "buzz-message" } | { kind: "buzz-channel" }
+>;
 
 /** A highlight nobody has moved follows the first row, which more typing
  * (`text`) or results still arriving (`busy`) may replace. */
@@ -73,7 +86,11 @@ const keyOf = (target: PeekTarget) =>
     ? `m:${target.messageId}`
     : target.kind === "channel"
       ? `c:${target.channelId}`
-      : `p:${target.pubkey}`;
+      : target.kind === "person"
+        ? `p:${target.pubkey}`
+        : target.kind === "buzz-message"
+          ? `lm:${target.channelId}:${target.messageId}`
+          : `lc:${target.channelId}`;
 
 function linesOf(events: readonly { [key: string]: unknown }[]): Line[] {
   return events.flatMap((raw) => {
@@ -102,7 +119,7 @@ function linesOf(events: readonly { [key: string]: unknown }[]): Line[] {
 
 async function readLines(
   session: RelaySession,
-  target: PeekTarget,
+  target: LinePeekTarget,
   signal: AbortSignal,
 ): Promise<readonly Line[]> {
   const read = async (filter: ReadFilter) =>
@@ -172,7 +189,7 @@ async function readLines(
 function useLines(
   session: RelaySession,
   cache: PreviewCache,
-  target: PeekTarget | undefined,
+  target: LinePeekTarget | undefined,
   follow: PeekFollow | undefined,
 ) {
   const key = target ? keyOf(target) : "";
@@ -256,7 +273,15 @@ export function SearchPreview({
   const readable = (line: { channelId: string }) =>
     !!session.channels.get?.(line.channelId);
   const target = row?.peek;
-  const read = useLines(session, cache, target, follow);
+  const lineTarget =
+    target && target.kind !== "buzz-message" && target.kind !== "buzz-channel"
+      ? target
+      : undefined;
+  const channelLinkRef = useChannelReference(
+    session.channels,
+    target?.kind === "buzz-channel" ? target.channelId : undefined,
+  );
+  const read = useLines(session, cache, lineTarget, follow);
   const lines = read.lines?.filter(readable);
   const { failed } = read;
   const card = useRef<HTMLDivElement>(null);
@@ -384,7 +409,34 @@ export function SearchPreview({
           <p className="search-peek-about text-body-sm">{target.about}</p>
         )}
       </div>
-      {!target && row.action && (
+      {target?.kind === "buzz-message" && (
+        <div className="search-peek-link text-body">
+          <BuzzLinkPreview
+            session={session}
+            channelId={target.channelId}
+            messageId={target.messageId}
+          />
+        </div>
+      )}
+      {target?.kind === "buzz-channel" &&
+        (channelLinkRef.state === "found" ? (
+          <div className="search-peek-link text-body">
+            <ChannelLinkPreview channel={channelLinkRef} />
+          </div>
+        ) : channelLinkRef.state === "withheld" ? (
+          <p className="search-peek-empty" role="status">
+            {previewFailures.withheld}
+          </p>
+        ) : channelLinkRef.state === "looking" ? (
+          <p className="search-peek-empty" role="status">
+            Loading channel…
+          </p>
+        ) : null)}
+      {((!target && row.action) ||
+        (target?.kind === "buzz-message" && row.action) ||
+        (target?.kind === "buzz-channel" &&
+          channelLinkRef.state !== "withheld" &&
+          row.action)) && (
         <p className="search-peek-start m-0 text-body-sm text-subtle">
           <span aria-hidden="true">
             <kbd>↵</kbd>
@@ -429,7 +481,7 @@ export function SearchPreview({
         </ol>
       )}
       {failed && <p className="search-peek-empty">Couldn’t load a preview.</p>}
-      {target && !message && lines?.length === 0 && (
+      {lineTarget && !message && lines?.length === 0 && (
         <p className="search-peek-empty">No recent messages.</p>
       )}
     </div>

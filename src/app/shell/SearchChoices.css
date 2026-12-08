@@ -453,6 +453,12 @@
     margin: 0;
     color: var(--text-secondary);
   }
+  .search-peek-link {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    color: var(--text-standard);
+  }
   .search-peek-lines {
     display: flex;
     flex-direction: column;
