@@ -62,16 +62,21 @@ export type ArtifactCollectionChange =
       ids: readonly string[];
       /**
        * The entry revision after the commit, aligned with ids. A coalesced hint
-       * has each ID's highest revision. Absent when any merged commit lacked one.
+       * has each ID's highest revision. Absent when any merged commit lacked
+       * one, or when one ID has commits of different generations.
        */
       revisions?: readonly number[];
+      /** The generation of each revision, present with revisions. */
+      generations?: readonly string[];
     }>
   | Readonly<{ reset: true }>;
 /**
- * A committed entry. The revision counts commits to this entry and restarts
- * after a purge. A reset hint covers that restart.
+ * A committed entry. The revision counts commits to this entry within its
+ * generation. A purge removes the entry, and a later commit starts a new
+ * generation, so a generation and revision never name two entry values.
  */
 export type ArtifactCommit = Readonly<{
+  generation: string;
   revision: number;
   entry: ArtifactEntry;
 }>;

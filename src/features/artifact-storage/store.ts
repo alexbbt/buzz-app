@@ -23,7 +23,11 @@ type Row = {
   scope: string;
   collection: string;
   id: string;
-  /** Absent on rows from older hosts, which count as revision 0. */
+  /**
+   * Created with the row, so a row that a purge removed and a later commit
+   * recreated never repeats an earlier revision. Absent on older rows.
+   */
+  generation?: string;
   revision?: number;
 };
 type StoredPreference = { value: JsonValue };
@@ -43,9 +47,12 @@ const MAX_CHANGE_IDS = 512;
 const MAX_CHANGE_CHARACTERS = 16_384;
 // Bound one read transaction like a page.
 const MAX_LOOKUP_IDS = 1000;
+// A purge resets this window's handles before it resolves. Other windows wait
+// for its broadcast.
+const windowResets = new Map<string, Set<() => void>>();
 function changeBuffer() {
   let ids = new Set<string>();
-  let revisions = new Map<string, number>();
+  let revisions = new Map<string, { generation: string; revision: number }>();
   let revised = true;
   let characters = 0;
   let reset = false;
@@ -56,8 +63,14 @@ function changeBuffer() {
       else
         for (const [index, id] of change.ids.entries()) {
           const revision = change.revisions?.[index];
-          if (revision === undefined) revised = false;
-          else revisions.set(id, Math.max(revisions.get(id) ?? 0, revision));
+          const generation = change.generations?.[index];
+          const merged = revisions.get(id);
+          if (revision === undefined || generation === undefined)
+            revised = false;
+          // Revisions of different generations have no order.
+          else if (merged && merged.generation !== generation) revised = false;
+          else if (!merged || revision > merged.revision)
+            revisions.set(id, { generation, revision });
           if (ids.has(id)) continue;
           characters += id.length;
           if (
@@ -81,7 +94,10 @@ function changeBuffer() {
               ...(revised
                 ? {
                     revisions: Object.freeze(
-                      list.map((id) => revisions.get(id) ?? 0),
+                      list.map((id) => revisions.get(id)?.revision ?? 0),
+                    ),
+                    generations: Object.freeze(
+                      list.map((id) => revisions.get(id)?.generation ?? ""),
                     ),
                   }
                 : {}),
@@ -116,18 +132,30 @@ function receivedChange(data: unknown): ArtifactCollectionChange | undefined {
       change.ids.length <= MAX_CHANGE_IDS &&
       change.ids.every((id) => typeof id === "string" && id.length > 0)
     ) {
-      const revisions =
+      const revised =
         "revisions" in change &&
+        "generations" in change &&
         Array.isArray(change.revisions) &&
+        Array.isArray(change.generations) &&
         change.revisions.length === change.ids.length &&
+        change.generations.length === change.ids.length &&
         change.revisions.every(
           (revision) => Number.isSafeInteger(revision) && revision > 0,
-        )
-          ? (change.revisions as number[])
-          : undefined;
+        ) &&
+        change.generations.every(
+          (generation) => typeof generation === "string" && generation !== "",
+        );
       const buffer = changeBuffer();
       // A sender without valid revisions still names its changed IDs.
-      buffer.add({ ids: change.ids, ...(revisions ? { revisions } : {}) });
+      buffer.add({
+        ids: change.ids,
+        ...(revised
+          ? {
+              revisions: change.revisions as number[],
+              generations: change.generations as string[],
+            }
+          : {}),
+      });
       return buffer.take();
     }
   }
@@ -369,6 +397,13 @@ export function createArtifactStore(viewer: string, relay: string) {
     };
     const resetChanges = () => notifyChanges({ reset: true });
     channel.onmessageerror = resetChanges;
+    const purged = () => {
+      changed();
+      resetChanges();
+    };
+    const resets = windowResets.get(channelName) ?? new Set();
+    windowResets.set(channelName, resets);
+    resets.add(purged);
     const resume = () => {
       if (document.visibilityState === "visible") resetChanges();
     };
@@ -589,9 +624,18 @@ export function createArtifactStore(viewer: string, relay: string) {
               next();
               return;
             }
-            const revision = (saved?.revision ?? 0) + 1;
-            tx.objectStore("records").put({ ...result.row, revision });
-            changes.add({ ids: [id], revisions: [revision] });
+            const generation = saved?.generation ?? crypto.randomUUID();
+            const revision = saved?.generation ? (saved.revision ?? 0) + 1 : 1;
+            tx.objectStore("records").put({
+              ...result.row,
+              generation,
+              revision,
+            });
+            changes.add({
+              ids: [id],
+              revisions: [revision],
+              generations: [generation],
+            });
             if (result.preference !== undefined)
               tx.objectStore("preferences").put({
                 scope,
@@ -601,6 +645,7 @@ export function createArtifactStore(viewer: string, relay: string) {
               });
             reindex(tx, then, result.row, preference, () =>
               next({
+                generation,
                 revision,
                 entry: {
                   record: result.row.record,
@@ -1131,6 +1176,9 @@ export function createArtifactStore(viewer: string, relay: string) {
           window.removeEventListener("pageshow", restore);
         }
         channel.close();
+        resets.delete(purged);
+        if (!resets.size && windowResets.get(channelName) === resets)
+          windowResets.delete(channelName);
         collections.delete(handle);
       },
     };
@@ -1159,9 +1207,9 @@ export function createArtifactStore(viewer: string, relay: string) {
         }
       });
       for (const collection of affected) {
-        const channel = new BroadcastChannel(
-          `${DB}:${JSON.stringify([scope, collection])}`,
-        );
+        const name = `${DB}:${JSON.stringify([scope, collection])}`;
+        for (const reset of windowResets.get(name) ?? []) reset();
+        const channel = new BroadcastChannel(name);
         channel.postMessage(null);
         channel.close();
       }

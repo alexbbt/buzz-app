@@ -1918,11 +1918,14 @@ test("purges one identity and relay across collections", async ({
     other.close();
     const observer = createArtifactStore("viewer", "relay");
     const observed = observer.collection("test", definition);
-    await observed.get("task");
+    const before = await observed.preferences.update("task", () => true);
+    const hints = [];
+    observed.subscribeChanges((hint) => hints.push(hint));
     const notification = new Promise((resolve) => observed.subscribe(resolve));
     await purgeArtifactStorage("viewer", "relay");
+    // This window's handles hear the purge before it resolves.
+    const resetFirst = hints.length === 1 && hints[0].reset === true;
     await notification;
-    observer.close();
     const reopened = createArtifactStore("viewer", "relay");
     const a = reopened.collection("test", definition);
     const b = reopened.collection("test", { ...definition, name: "two" });
@@ -1936,8 +1939,15 @@ test("purges one identity and relay across collections", async ({
     };
     reopened.close();
     retained.close();
-    return values;
+    // A recreated entry starts a new generation, so its revisions name new values.
+    const after = await observed.preferences.update("task", () => true);
+    observer.close();
+    return { ...values, resetFirst, before, after };
   });
+  expect(result.resetFirst).toBe(true);
+  expect(result.before.revision).toBe(3);
+  expect(result.after.revision).toBe(1);
+  expect(result.after.generation).not.toBe(result.before.generation);
   expect(result.one).toBeUndefined();
   expect(result.two).toBeUndefined();
   expect(result.pref).toBeUndefined();
@@ -2341,14 +2351,18 @@ test("emits only changed IDs after commit and keeps metadata notifications", asy
     };
   });
   // Each entry commit advances its revision, also twice in one transaction.
+  const a = result.commit.generation;
+  const b = result.changes[0].generations[1];
+  expect(typeof a === "string" && typeof b === "string" && a !== b).toBe(true);
   expect(result.changes).toEqual([
-    { ids: ["a", "b"], revisions: [2, 1] },
-    { ids: ["a"], revisions: [3] },
-    { ids: ["a"], revisions: [5] },
-    { ids: ["a"], revisions: [6] },
+    { ids: ["a", "b"], revisions: [2, 1], generations: [a, b] },
+    { ids: ["a"], revisions: [3], generations: [a] },
+    { ids: ["a"], revisions: [5], generations: [a] },
+    { ids: ["a"], revisions: [6], generations: [a] },
   ]);
   expect(result.unchanged).toBeUndefined();
   expect(result.commit).toEqual({
+    generation: a,
     revision: 3,
     entry: {
       record: { id: "a", availability: { state: "unknown" }, local: {} },
@@ -2432,17 +2446,16 @@ test("delivers hints to same-collection handles and windows with isolated scopes
   expect((await other.evaluate(() => window.change)).record.local).toEqual({
     saved: true,
   });
-  expect(await other.evaluate(() => window.hints)).toEqual([
-    { ids: ["a"], revisions: [1] },
-    { ids: ["barrier"], revisions: [1] },
-  ]);
-  expect(local).toEqual({
-    hints: [
-      { ids: ["a"], revisions: [1] },
-      { ids: ["barrier"], revisions: [1] },
-    ],
-    leaks: [],
-  });
+  const hints = [
+    { ids: ["a"], revisions: [1], generations: [expect.any(String)] },
+    { ids: ["barrier"], revisions: [1], generations: [expect.any(String)] },
+  ];
+  const received = await other.evaluate(() => window.hints);
+  expect(received).toEqual(hints);
+  expect(local).toEqual({ hints, leaks: [] });
+  expect(received.map(({ generations }) => generations)).toEqual(
+    local.hints.map(({ generations }) => generations),
+  );
 });
 
 test("resets for legacy delivery, lifecycle gaps, upgrades and removals", async ({
@@ -2474,7 +2487,10 @@ test("resets for legacy delivery, lifecycle gaps, upgrades and removals", async 
       { version: 42 },
       { version: 1, change: { ids: [1] } },
       // A sender with invalid revisions still names its changed IDs.
-      { version: 1, change: { ids: ["a"], revisions: [0] } },
+      {
+        version: 1,
+        change: { ids: ["a"], revisions: [0], generations: ["g"] },
+      },
     ]) {
       const received = notification();
       channel.postMessage(data);
@@ -2580,7 +2596,9 @@ test("bounds a 5000-record hint and updates one entry without rescanning", async
     }
   });
   expect(result.initial).toEqual([{ reset: true }]);
-  expect(result.hints).toEqual([{ ids: ["task-2500"], revisions: [2] }]);
+  expect(result.hints).toEqual([
+    { ids: ["task-2500"], revisions: [2], generations: [expect.any(String)] },
+  ]);
   expect(result.rows).toBe(1);
   expect(result.preference).toEqual({ pinned: true });
   expect(result.gets).toBe(6);
