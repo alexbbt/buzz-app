@@ -70,6 +70,7 @@ mod claude_key;
 #[cfg(unix)]
 mod cli_link;
 mod clipboard;
+mod input_mute;
 mod jev;
 mod keep_awake;
 #[cfg(target_os = "macos")]
@@ -779,6 +780,10 @@ fn commands<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Sen
         huddle_close,
         huddle_pcm,
         huddle_touch,
+        input_mute::input_mute_start,
+        input_mute::input_mute_set,
+        input_mute::input_mute_stop,
+        input_mute::input_mute_device,
         pairing::pairing_account,
         pairing::pairing_start,
         pairing::pairing_status,
@@ -833,6 +838,7 @@ fn commands<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Sen
         webhook_gateway::webhook_gateway_discover,
         webhook_gateway::webhook_gateway_create_integration,
         webhook_gateway::webhook_gateway_put_integration,
+        webhook_gateway::webhook_gateway_put_integration_secret,
         webhook_gateway::webhook_gateway_delete_integration,
         webhook_gateway::webhook_gateway_list_integrations,
         relay_project_git,
@@ -1040,6 +1046,10 @@ fn register_spellcheck_default() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // One process-wide TLS provider before any client exists. Otherwise the
+    // updater installs ring on its first check, and reqwest clients and
+    // tokio-tungstenite sockets get ring or aws-lc-rs by startup order.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     credential_service::drop_inherited();
     #[cfg(target_os = "macos")]
     register_spellcheck_default();
@@ -1439,6 +1449,7 @@ pub fn run() {
                 webview.state::<relay::Spools>().cancel_all(&webview.state::<relay::Uploads>());
                 // Processes belong to the page that started them.
                 webview.state::<Huddles>().stop_all();
+                input_mute::release();
                 webview.state::<federated_identity::access::Registrations>().clear();
                 webview.state::<federated_identity::socket::Sockets>().clear();
                 webview.state::<federated_identity::FederatedIdentity>().clear_discoveries();
