@@ -95,8 +95,14 @@ export function SessionPullLauncher({
         <Icon
           size="1rem"
           aria-hidden="true"
-          // The header's glyphs take its ink; an approved one is green.
-          className={pullApproved(pull.state) ? styles.approved : undefined}
+          // The header's glyphs take its ink; approved is green, closed red.
+          className={
+            pullApproved(pull.state)
+              ? styles.approved
+              : pull.state?.state === "closed"
+                ? styles.closed
+                : undefined
+          }
         />
       }
       {...(inBuzz
