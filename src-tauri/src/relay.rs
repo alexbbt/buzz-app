@@ -493,11 +493,6 @@ fn validate_event(community: &str, event: &EventTemplate) -> Result<()> {
 fn validate_group_binding_request(event: &EventTemplate, relay: &Url) -> Result<()> {
     let failure = || "Invalid group agent binding request";
     let endpoint = relay.join("/agent-bindings").map_err(|_| failure())?;
-    let validators: [(&str, fn(&str) -> bool); 3] = [
-        ("p", hex_key),
-        ("a", valid_group_coordinate),
-        ("ref", channel_writes::uuid),
-    ];
     let [op, agent, group, url, reference] = event.tags.as_slice() else {
         return Err(failure().into());
     };
@@ -507,7 +502,12 @@ fn validate_group_binding_request(event: &EventTemplate, relay: &Url) -> Result<
     {
         return Err(failure().into());
     }
-    if ![agent, group, reference].into_iter().zip(validators).all(|(tag, (key, validate))| {
+    let checked_tags = [
+        (agent, "p", hex_key as fn(&str) -> bool),
+        (group, "a", valid_group_coordinate),
+        (reference, "ref", channel_writes::uuid),
+    ];
+    if !checked_tags.into_iter().all(|(tag, key, validate)| {
         matches!(tag.as_slice(), [name, value] if name == key && validate(value))
     }) {
         return Err(failure().into());
