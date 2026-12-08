@@ -24,6 +24,8 @@ use url::Url;
 
 mod catalog;
 mod channel_writes;
+mod community_agents;
+pub(crate) use community_agents::relay_community_agents;
 mod kit;
 pub(crate) use channel_writes::{
     relay_channel_publish, relay_channel_sign, relay_direct_message, relay_kit_decode,
@@ -1151,6 +1153,7 @@ async fn evidence(
 struct AuthorizationContext<'a> {
     fi: Option<&'a FederatedIdentity>,
     assertion: Option<&'a Authorization>,
+    expected_viewer: Option<&'a str>,
 }
 async fn admit(
     host: &IdentityHost,
@@ -1184,6 +1187,7 @@ async fn send(
             AuthorizationContext {
                 fi,
                 assertion: assertion.as_ref(),
+                expected_viewer: None,
             },
             url,
             method,
@@ -1315,6 +1319,12 @@ async fn send_authorized(
                 .concat(),
             })
             .await?;
+        if authorization
+            .expected_viewer
+            .is_some_and(|viewer| auth["pubkey"].as_str() != Some(viewer))
+        {
+            return Err("Community identity changed".into());
+        }
         request = request
             .header(
                 "Authorization",
@@ -1775,6 +1785,7 @@ async fn upload_file(
             AuthorizationContext {
                 fi,
                 assertion: assertion.as_ref(),
+                expected_viewer: None,
             },
             url,
             kind,
