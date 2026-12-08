@@ -16,6 +16,7 @@ import {
   memo,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -24,6 +25,7 @@ import { SoloRegions } from "../../bundled/channels/SoloRegions";
 import { SidebarSectionsService } from "./sidebar-sections-service";
 import { PrimarySidebar } from "../../app/shell/sidebar-section-testing";
 import { TeamRowChannelGroup } from "./RegionChannelGroup";
+import { RegionDestinationContext } from "./SoloDestination";
 import { SoloInventory } from "../../bundled/channels/SoloInventory";
 import {
   ChannelNavigationProvider,
@@ -625,6 +627,69 @@ it("restores accepted state in a new host service, including JSON null", async (
   await restarted.register({ component });
   mount(restarted);
   expect(props?.state.get()).toBeNull();
+});
+
+it("keeps unchanged source rows and the destination context through region renders", async () => {
+  const h = fixture();
+  const contexts: unknown[] = [];
+  const Probe = memo(function Probe() {
+    contexts.push(useContext(RegionDestinationContext));
+    return null;
+  });
+  const renderShared = vi.fn();
+  const Shared = memo(function Shared({ ui }: Pick<SoloRegionProps, "ui">) {
+    return (
+      <ui.Conversation channelId="shared">
+        {(c) => {
+          renderShared();
+          return <c.Link label={c.name} />;
+        }}
+      </ui.Conversation>
+    );
+  });
+  const source = await h.register({
+    component: ({ snapshot, ui }) => (
+      <>
+        <Probe />
+        <Row
+          ui={ui}
+          channelId="owned"
+          supporting={String(snapshot.model ?? "Waiting")}
+        />
+        <Shared ui={ui} />
+      </>
+    ),
+  });
+  const view = mount(h);
+  const shared = screen.getByRole("button", { name: "Shared" });
+  const context = contexts.at(-1);
+  renderShared.mockClear();
+  // A source revision and a host render both draw the region again.
+  await act(() =>
+    source.update({
+      status: "ready",
+      binding: source.binding(),
+      revision: 2,
+      model: "Working",
+    }),
+  );
+  act(() => view.navigate({ version: 1, kind: "home" }));
+  expect(screen.getByRole("button", { name: "Owned Working" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Shared" })).toBe(shared);
+  expect(renderShared).not.toHaveBeenCalled();
+  expect(contexts.at(-1)).toBe(context);
+  // A change to a row the region shows still reaches every destination.
+  act(() =>
+    h.roster(
+      h.session.channels
+        .list()
+        .channels.map((channel) =>
+          channel.id === "shared" ? { ...channel, name: "Renamed" } : channel,
+        ),
+    ),
+  );
+  expect(screen.getByRole("button", { name: "Renamed" })).toBe(shared);
+  expect(renderShared).toHaveBeenCalledOnce();
 });
 
 it("keeps Destination navigation, unread and local state stable across source updates, with host-only menu actions", async () => {

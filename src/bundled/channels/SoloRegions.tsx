@@ -527,18 +527,10 @@ function RegionFrame({
             {...presentation}
             ui={
               composing
-                ? {
-                    ...destinationUi,
-                    Workspace: RegionWorkspace,
-                    Chats: RegionChats,
-                    ChatList: RegionChatList,
-                  }
+                ? composedUi
                 : source.composeWorkspaces
                   ? destinationUi
-                  : {
-                      ...destinationUi,
-                      Workspace: RegionWorkspace,
-                    }
+                  : workspaceUi
             }
           />
         )}
@@ -721,4 +713,11 @@ const destinationUi = {
   Disclosure: SoloDisclosure,
   ChannelGroup: RegionChannelGroup,
   headerMenuActions: true as const,
+};
+// Shared values keep memoised source rows from rendering on each region render.
+const workspaceUi = { ...destinationUi, Workspace: RegionWorkspace };
+const composedUi = {
+  ...workspaceUi,
+  Chats: RegionChats,
+  ChatList: RegionChatList,
 };
