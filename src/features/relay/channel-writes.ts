@@ -39,6 +39,14 @@ function pause(ms: number, signal: AbortSignal) {
   });
 }
 
+/** The least time between two background rechecks of one channel's listing. */
+const REVALIDATE_INTERVAL_MS = 5 * 60_000;
+/** How long preflights collect channels before their batched recheck. */
+const REVALIDATE_DEBOUNCE_MS = 2_000;
+/** The most channels in one recheck read. */
+const REVALIDATE_BATCH = 32;
+const REVALIDATE_CHANNEL_LIMIT = 4_096;
+
 /** Channel write commands use the same durable outbox and connection lifetime. */
 export function createChannelWrites(
   outbox: Outbox | undefined,
@@ -412,6 +420,95 @@ export function createChannelWrites(
         "Could not refresh channel membership. Retry to continue.",
       );
     return channel;
+  }
+  /** Channels that write preflights answered from the list, waiting for one
+   * background read that rechecks them together, and when each may be read
+   * again. */
+  const revalidation = {
+    queue: new Set<string>(),
+    due: new Map<string, number>(),
+    timer: undefined as ReturnType<typeof setTimeout> | undefined,
+    reading: false,
+  };
+  function revalidate(id: string) {
+    const now = Date.now();
+    const due = revalidation.due.get(id);
+    // A clock set back past the interval rechecks at once.
+    if (due !== undefined && now < due && due - now <= REVALIDATE_INTERVAL_MS)
+      return;
+    revalidation.due.delete(id);
+    revalidation.due.set(id, now + REVALIDATE_INTERVAL_MS);
+    if (revalidation.due.size > REVALIDATE_CHANNEL_LIMIT)
+      revalidation.due.delete(revalidation.due.keys().next().value as string);
+    revalidation.queue.add(id);
+    scheduleRevalidation();
+  }
+  function scheduleRevalidation() {
+    if (
+      revalidation.timer !== undefined ||
+      revalidation.reading ||
+      !revalidation.queue.size ||
+      signal.aborted
+    )
+      return;
+    revalidation.timer = setTimeout(() => {
+      revalidation.timer = undefined;
+      void flushRevalidation();
+    }, REVALIDATE_DEBOUNCE_MS);
+  }
+  async function flushRevalidation() {
+    const ids = [...revalidation.queue].slice(0, REVALIDATE_BATCH);
+    for (const id of ids) revalidation.queue.delete(id);
+    if (!ids.length || !relayAuthor || signal.aborted) return;
+    revalidation.reading = true;
+    try {
+      // One read for the batch; the store applies its metadata and rosters
+      // to the list, as for any roster read.
+      await reader.read(
+        [39000, 39002].map((kind) => ({
+          kinds: [kind],
+          authors: [relayAuthor],
+          "#d": ids,
+          limit: ids.length,
+        })),
+        { signal, fresh: true, priority: "background" },
+      );
+    } catch {
+      // The list stays as it was; a later preflight after the interval retries.
+    } finally {
+      revalidation.reading = false;
+      scheduleRevalidation();
+    }
+  }
+  /** Membership for a preflight whose check the relay repeats on the write:
+   * that the writer may write to the channel. A row the list confirmed in
+   * this connection answers it, and a background read rechecks the row later.
+   * A row this device saved, is starting, or has not confirmed needs the
+   * strict `refreshMembership`. A check of the audience, such as who else is
+   * in a chat, must use `refreshMembership`: the relay does not repeat it. */
+  function listedMembership(
+    id: string,
+    writeSignal?: AbortSignal,
+  ): Promise<ChannelSummary> {
+    const channel =
+      channels.list().channels.find((item) => item.id === id) ??
+      channels.get?.(id);
+    if (
+      !relayAuthor ||
+      starts.has(id) ||
+      !channel?.members?.length ||
+      channel.cached ||
+      channel.pending ||
+      channel.metadataCached ||
+      channel.metadataPending
+    )
+      return refreshMembership(id, writeSignal);
+    revalidate(id);
+    if (channel.archived)
+      return Promise.reject(
+        new Error("Could not refresh channel membership. Retry to continue."),
+      );
+    return Promise.resolve(channel);
   }
   /** Unarchived channel IDs among `candidates` and those whose relay-signed
    * roster lists `pubkey`, as far as this viewer may read. The relay refuses
@@ -795,6 +892,7 @@ export function createChannelWrites(
     available,
     addAgents,
     refreshMembership,
+    listedMembership,
     cancelPendingRosterReads,
     memberChannels,
     listsMember,

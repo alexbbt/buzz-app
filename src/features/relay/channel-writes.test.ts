@@ -2159,3 +2159,129 @@ describe("strong roster reads", () => {
     },
   );
 });
+
+describe("write preflight membership", () => {
+  const relayAuthor = "c".repeat(64);
+  const viewer = "b".repeat(64);
+  const rows = (count: number, extra: Partial<ChannelSummary> = {}) =>
+    Array.from({ length: count }, (_, n) => ({
+      id: `${String(n).padStart(8, "0")}-1111-4111-8111-111111111111`,
+      name: `Channel ${n}`,
+      members: [viewer],
+      ...extra,
+    }));
+  const rosterReads = (test: ReturnType<typeof setup>) =>
+    test.reader.read.mock.calls.filter(([filters]) =>
+      filters.some((filter) => filter.kinds?.includes(39002)),
+    );
+  const readAt = (test: ReturnType<typeof setup>, n: number) => {
+    const read = rosterReads(test)[n];
+    assert(read, `roster read ${n} has not started`);
+    return { filters: read[0], options: read[1] };
+  };
+  const only = (listed: ChannelSummary[]) => {
+    const [row] = listed;
+    assert(row);
+    return row;
+  };
+  // A relay that answers no roster read during the test, as with a slow relay.
+  const slow = (test: ReturnType<typeof setup>) =>
+    test.reader.read.mockImplementation(() => new Promise(() => {}));
+
+  it("answers a confirmed listed row without a relay read", async () => {
+    const row = only(rows(1));
+    const test = setup(
+      true,
+      { status: "ready", channels: [row] },
+      undefined,
+      relayAuthor,
+    );
+    slow(test);
+    await expect(test.service.listedMembership(row.id)).resolves.toBe(row);
+    expect(rosterReads(test)).toHaveLength(0);
+  });
+
+  it("fails a confirmed archived row at once with the refresh's message", async () => {
+    const row = only(rows(1, { archived: true }));
+    const test = setup(
+      true,
+      { status: "ready", channels: [row] },
+      undefined,
+      relayAuthor,
+    );
+    slow(test);
+    await expect(test.service.listedMembership(row.id)).rejects.toThrow(
+      "Could not refresh channel membership. Retry to continue.",
+    );
+    expect(rosterReads(test)).toHaveLength(0);
+  });
+
+  it("refreshes a row the list has not confirmed", async () => {
+    for (const extra of [
+      { cached: true as const },
+      { pending: true as const },
+      { metadataCached: true as const },
+      { metadataPending: true },
+      { members: [] },
+    ]) {
+      const row = only(rows(1, extra));
+      const test = setup(
+        true,
+        { status: "ready", channels: [row] },
+        undefined,
+        relayAuthor,
+      );
+      slow(test);
+      void test.service.listedMembership(row.id).catch(() => {});
+      await vi.waitFor(() => expect(rosterReads(test)).toHaveLength(1));
+      expect(readAt(test, 0).options).toMatchObject({ fresh: true });
+    }
+  });
+
+  it("rechecks listed rows in one debounced background read per batch and interval", async () => {
+    vi.useFakeTimers();
+    try {
+      const listed = rows(40);
+      const first = only(listed);
+      const test = setup(
+        true,
+        { status: "ready", channels: listed },
+        undefined,
+        relayAuthor,
+      );
+      test.reader.read.mockRejectedValue(new Error("Relay read timed out"));
+      for (const row of listed.slice(0, 20))
+        await test.service.listedMembership(row.id);
+      vi.advanceTimersByTime(1_999);
+      for (const row of listed.slice(20))
+        await test.service.listedMembership(row.id);
+      expect(rosterReads(test)).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(rosterReads(test)).toHaveLength(1);
+      const { filters, options } = readAt(test, 0);
+      expect(options).toMatchObject({ priority: "background" });
+      expect(filters.map((filter) => filter.kinds)).toEqual([[39000], [39002]]);
+      for (const filter of filters) {
+        expect(filter.authors).toEqual([relayAuthor]);
+        expect(filter["#d"]).toEqual(listed.slice(0, 32).map((row) => row.id));
+      }
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(rosterReads(test)).toHaveLength(2);
+      expect(readAt(test, 1).filters[0]?.["#d"]).toEqual(
+        listed.slice(32).map((row) => row.id),
+      );
+      // A failed recheck fails no preflight, and the interval bounds rereads.
+      for (const row of listed)
+        await expect(test.service.listedMembership(row.id)).resolves.toBe(row);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(rosterReads(test)).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      await test.service.listedMembership(first.id);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(rosterReads(test)).toHaveLength(3);
+      expect(readAt(test, 2).filters[0]?.["#d"]).toEqual([first.id]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -1769,14 +1769,7 @@ it("admits a live Canvas up to its own limits, persists it, and retries the same
   await second.open();
   second.outbox.retry(id);
   await flush();
-  // Canvas publication first refreshes channel membership.
-  second
-    .next()
-    .respond([
-      roster(relay, "c", [viewer.pubkey]),
-      metadata(relay, "c", "General"),
-    ]);
-  await flush();
+  // The confirmed channel list answers the Canvas preflight without a read.
   expect(second.sign).not.toHaveBeenCalled();
   expect(second.publications[0]?.event).toEqual(event);
 });
