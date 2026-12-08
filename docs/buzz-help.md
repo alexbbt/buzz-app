@@ -99,8 +99,8 @@ if that desktop app is up and running.
   the text.
 - **Left Sidebar**: a stack of cards. The **Plugins** card includes your pinned
   plugin pages. Choose **See all** at the bottom of **Plugins** to open or pin
-  other plugins. Drag pinned rows to reorder them, or use their ⋯ menus to move
-  or unpin them. Then come **Solo**,
+  other plugins. Drag pinned rows to reorder them. Right-click a plugin row or
+  open its ⋯ menu for pin and move actions. Then come **Solo**,
   **Favorites**, your workspaces (which organize groups of channels/chats/dms),
   **Team** and **Direct messages**, with "new" buttons for creating more of the
   same. Cards that plugins add, including extra Solo sections, start at the

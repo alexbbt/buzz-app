@@ -17,6 +17,8 @@ import {
 import { DropLine } from "../../shared/design-system/ui/DropLine";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import {
+  ContextMenuRoot,
+  ContextMenuTrigger,
   MenuIcon,
   MenuItem,
   MenuPopup,
@@ -269,87 +271,95 @@ function PluginPageRow({
       if (active.id === id) dragged.current = true;
     },
   });
-  return (
-    <div
-      ref={rowRef}
-      className="shell-pinned-page"
-      data-dragging={drag.isDragging || undefined}
-      onPointerDownCapture={(event) => {
-        if (
-          event.target instanceof Node &&
-          event.currentTarget.contains(event.target)
-        ) {
-          dragged.current = false;
-        }
-      }}
-      onClickCapture={(event) => {
-        // Escape can cancel the drag before the pointer is released.
-        if (
-          dragged.current &&
-          event.detail !== 0 &&
-          event.target instanceof Node &&
-          event.currentTarget.contains(event.target)
-        ) {
-          event.preventDefault();
-          event.stopPropagation();
-        }
-      }}
-    >
-      {edge && <DropLine edge={edge} />}
-      {children(pinned ? drag.listeners : undefined)}
-      <MenuRoot>
-        <MenuTrigger
-          ref={menuTrigger}
-          render={(props) => (
-            <IconButton
-              {...props}
-              data-pin-actions=""
-              variant="bare"
-              size="compact"
-              aria-label={`More actions for ${label}`}
-              icon={<DotsThreeIcon size={15} strokeWidth={2.5} />}
-            />
-          )}
-        />
-        <MenuPopup align="end" aria-label={`Actions for ${label}`}>
-          <MenuItem
-            onClick={() => {
-              const trigger = menuTrigger.current;
-              const heading = trigger
-                ?.closest("[data-sidebar-section]")
-                ?.querySelector<HTMLElement>("summary");
-              togglePin();
-              if (pinned && trigger)
-                requestAnimationFrame(() => {
-                  if (!trigger.isConnected) heading?.focus();
-                });
-            }}
-          >
+  const actions = (
+    <>
+      <MenuItem
+        onClick={() => {
+          const trigger = menuTrigger.current;
+          const heading = trigger
+            ?.closest("[data-sidebar-section]")
+            ?.querySelector<HTMLElement>("summary");
+          togglePin();
+          if (pinned && trigger)
+            requestAnimationFrame(() => {
+              if (!trigger.isConnected) heading?.focus();
+            });
+        }}
+      >
+        <MenuIcon>
+          <PinIcon size={14} />
+        </MenuIcon>
+        {pinned ? "Unpin" : "Pin"}
+      </MenuItem>
+      {pinned && (
+        <>
+          <MenuSeparator />
+          <MenuItem disabled={!moveUp} onClick={moveUp}>
             <MenuIcon>
-              <PinIcon size={14} />
+              <ArrowUpIcon size={14} />
             </MenuIcon>
-            {pinned ? "Unpin" : "Pin"}
+            Move up
           </MenuItem>
-          {pinned && (
-            <>
-              <MenuSeparator />
-              <MenuItem disabled={!moveUp} onClick={moveUp}>
-                <MenuIcon>
-                  <ArrowUpIcon size={14} />
-                </MenuIcon>
-                Move up
-              </MenuItem>
-              <MenuItem disabled={!moveDown} onClick={moveDown}>
-                <MenuIcon>
-                  <ArrowDownIcon size={14} />
-                </MenuIcon>
-                Move down
-              </MenuItem>
-            </>
-          )}
-        </MenuPopup>
-      </MenuRoot>
-    </div>
+          <MenuItem disabled={!moveDown} onClick={moveDown}>
+            <MenuIcon>
+              <ArrowDownIcon size={14} />
+            </MenuIcon>
+            Move down
+          </MenuItem>
+        </>
+      )}
+    </>
+  );
+  return (
+    <ContextMenuRoot>
+      <ContextMenuTrigger
+        ref={rowRef}
+        className="shell-pinned-page"
+        data-dragging={drag.isDragging || undefined}
+        onPointerDownCapture={(event) => {
+          if (
+            event.target instanceof Node &&
+            event.currentTarget.contains(event.target)
+          ) {
+            dragged.current = false;
+          }
+        }}
+        onClickCapture={(event) => {
+          // Escape can cancel the drag before the pointer is released.
+          if (
+            dragged.current &&
+            event.detail !== 0 &&
+            event.target instanceof Node &&
+            event.currentTarget.contains(event.target)
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
+      >
+        {edge && <DropLine edge={edge} />}
+        {children(pinned ? drag.listeners : undefined)}
+        <MenuRoot>
+          <MenuTrigger
+            ref={menuTrigger}
+            render={(props) => (
+              <IconButton
+                {...props}
+                data-pin-actions=""
+                variant="bare"
+                size="compact"
+                aria-label={`More actions for ${label}`}
+                icon={<DotsThreeIcon size={15} strokeWidth={2.5} />}
+              />
+            )}
+          />
+          <MenuPopup align="end" aria-label={`Actions for ${label}`}>
+            {actions}
+          </MenuPopup>
+        </MenuRoot>
+      </ContextMenuTrigger>
+      <MenuPopup aria-label={`Actions for ${label}`}>{actions}</MenuPopup>
+    </ContextMenuRoot>
   );
 }
 

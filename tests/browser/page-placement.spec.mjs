@@ -99,7 +99,18 @@ test("pinned pages reorder by dragging and offer Unpin with the move actions", a
   await expect(
     page.getByRole("menuitem", { name: "Move down", exact: true }),
   ).toBeEnabled();
-  await page.getByRole("menuitem", { name: "Unpin", exact: true }).click();
+  await page.keyboard.press("Escape");
+  const remindersMenu = page.getByRole("menu", {
+    name: "Actions for Reminders",
+  });
+  await expect(remindersMenu).toBeHidden();
+  await reminders.click({ button: "right" });
+  await expect(
+    remindersMenu.getByRole("menuitem", { name: "Move down" }),
+  ).toBeEnabled();
+  await remindersMenu
+    .getByRole("menuitem", { name: "Unpin", exact: true })
+    .click();
   await expect(reminders).toHaveCount(0);
   await expect(
     page.locator("summary").filter({
