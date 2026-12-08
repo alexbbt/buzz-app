@@ -169,8 +169,12 @@ html[data-window-blur] {
   background: transparent;
 }
 html[data-window-blur][data-color-mode="dark"] {
-  --blur-spike-card: rgb(21 21 21 / 0.6);
-  --blur-spike-sidebar-card: rgb(255 255 255 / 0.05);
+  --blur-spike-card: color-mix(
+    in srgb,
+    var(--neutral-inset-subtle) 60%,
+    transparent
+  );
+  --blur-spike-sidebar-card: color-mix(in srgb, var(--text) 5%, transparent);
 }
 html[data-window-blur] body,
 html[data-window-blur] .buzz-launch,
