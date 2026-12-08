@@ -61,6 +61,8 @@ type MediaAttachmentProps = {
   onPlayback?(playback: MediaPlayback): void;
   onOpenReview?(attachment: Attachment, seconds: number): void;
   compact?: boolean;
+  /** A compact tile's width over its height; square unless set. */
+  tileRatio?: number;
   overlayCount?: number;
   label?: string;
   /** A details message's video: its brief's player is the one live player,
@@ -112,6 +114,7 @@ export function MediaAttachment({
   onPlayback,
   onOpenReview,
   compact = false,
+  tileRatio = 1,
   overlayCount = 0,
   label = "Open video fullscreen",
   handoff,
@@ -463,7 +466,7 @@ export function MediaAttachment({
           style={{
             width: "100%",
             height: 0,
-            paddingBottom: "100%",
+            paddingBottom: `${100 / tileRatio}%`,
             aspectRatio: "auto",
           }}
           href={source ?? attachment.url}

@@ -93,6 +93,8 @@ export type Example = {
   rows: TimelineRow[];
   day?: boolean;
   timecode?: boolean;
+  /** The host opens a media gallery, so images and videos share a group. */
+  review?: boolean;
 };
 export type Group = {
   id: string;
@@ -869,7 +871,7 @@ export const groups: Group[] = [
       single(
         "images",
         "Multiple images",
-        "Each image follows the current stacked attachment layout.",
+        "Two or three images tile in one row at a shared height.",
         "Comparing two options.",
         {
           attachments: [
@@ -886,6 +888,56 @@ export const groups: Group[] = [
           ],
         },
       ),
+      single(
+        "images-mixed-shapes",
+        "Images of different shapes",
+        "Landscape, portrait and square images keep one height, each tile as wide as its shape.",
+        "Three crops to compare.",
+        {
+          authorId: teammate,
+          attachments: [
+            {
+              url: "https://fixture.test/wide/landscape",
+              kind: "image",
+              dimensions: { width: 640, height: 360 },
+            },
+            {
+              url: "https://fixture.test/tall/poster",
+              kind: "image",
+              dimensions: { width: 360, height: 640 },
+            },
+            {
+              url: "https://fixture.test/square/landscape",
+              kind: "image",
+              dimensions: { width: 400, height: 400 },
+            },
+          ],
+        },
+      ),
+      {
+        ...single(
+          "video-and-image",
+          "Video beside an image",
+          "Where the host opens a gallery, a video and an image share the row; the video opens the gallery.",
+          "Here’s the walkthrough and a still.",
+          {
+            attachments: [
+              {
+                url: "https://fixture.test/video",
+                kind: "video",
+                previewUrl: "https://fixture.test/poster",
+                dimensions: { width: 1280, height: 800 },
+              },
+              {
+                url: "https://fixture.test/still/landscape",
+                kind: "image",
+                dimensions: { width: 1892, height: 1128 },
+              },
+            ],
+          },
+        ),
+        review: true,
+      },
       single(
         "image-unavailable",
         "Unavailable image",

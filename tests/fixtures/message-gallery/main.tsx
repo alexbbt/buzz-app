@@ -189,6 +189,14 @@ function Specimen({ example }: { example: Example }) {
                 )
               }
               onOpenThread={() => setThread((value) => !value)}
+              {...(example.review
+                ? {
+                    onOpenMediaReview: () =>
+                      setAction(
+                        "Sample media selected. In the app, this opens the gallery.",
+                      ),
+                  }
+                : {})}
               {...(example.timecode
                 ? {
                     onMediaTime: (seconds: number) =>

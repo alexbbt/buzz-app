@@ -770,6 +770,22 @@ html[data-keyboard-navigation] .authorLink:focus-visible {
   width: 22.5rem;
   max-width: 100%;
 }
+/* Two or three tiles side by side. Each grows from nothing in proportion to
+   its width over height, so all share one height; the row's width aims that
+   height near 15rem without passing the media measure. */
+.imageRow {
+  flex-direction: row;
+  align-items: flex-start;
+  width: min(40rem, calc(var(--row-ratio) * 15rem));
+  max-width: 100%;
+}
+.imageRowTile {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.imageRow .attachmentImage :is(img, video, canvas) {
+  object-fit: cover;
+}
 .imageOverflow {
   @apply text-heading;
   position: absolute;
@@ -3666,7 +3682,7 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
 .message[data-viewer-message]
   > .messageBody
   > .messageContent
-  :is(.messageAttachments, .imageList:not(.imageGrid)) {
+  :is(.messageAttachments, .imageList:not(.imageGrid, .imageRow)) {
   align-items: flex-end;
 }
 

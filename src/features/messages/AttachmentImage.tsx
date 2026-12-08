@@ -31,6 +31,7 @@ export function AttachmentImage({
   thumbnail,
   cached = false,
   compact = false,
+  tileRatio = 1,
   overlayCount = 0,
   onOpenReview,
   onOpenLink,
@@ -43,8 +44,11 @@ export function AttachmentImage({
   source: string | undefined;
   thumbnail?: string | undefined;
   cached?: boolean;
-  /** Square thumbnail geometry for a condensed image group. */
+  /** Thumbnail geometry for a condensed image group: the tile fills its
+   * cell's width, cropped to `tileRatio`. */
   compact?: boolean;
+  /** A compact tile's width over its height; square unless set. */
+  tileRatio?: number;
   /** Includes the covered image, matching the gallery's remaining count. */
   overlayCount?: number;
   onOpenReview?: (attachment: Attachment, seconds: number) => void;
@@ -100,7 +104,12 @@ export function AttachmentImage({
   const style = compact
     ? // Percentage padding reserves square tracks in WebKit too, including when
       // this grid is measured inside the virtualized, right-aligned message row.
-      { width: "100%", height: 0, paddingBottom: "100%", aspectRatio: "auto" }
+      {
+        width: "100%",
+        height: 0,
+        paddingBottom: `${100 / tileRatio}%`,
+        aspectRatio: "auto",
+      }
     : dimensions &&
         Number.isFinite(previewWidth) &&
         Number.isFinite(previewHeight) &&

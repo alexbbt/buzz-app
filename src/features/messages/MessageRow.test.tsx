@@ -2914,6 +2914,8 @@ it.each([true, false])(
 );
 
 it.each([
+  ["video", "image"],
+  ["image", "video", "image"],
   ["video", "video", "image", "image", "image"],
   ["image", "video", "image", "video"],
   ["video", "video", "video", "video", "video", "video"],
@@ -2945,7 +2947,7 @@ it.each([
   expect(group?.querySelectorAll("[data-video-preview]")).toHaveLength(
     kinds.slice(0, 4).filter((kind) => kind === "video").length,
   );
-  expect(links[3]?.textContent).toBe(
+  expect(links.at(-1)?.textContent).toBe(
     attachments.length > 4 ? `+${attachments.length - 3}` : "",
   );
 });

@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   type Ref,
   type SyntheticEvent,
   useLayoutEffect,
@@ -23,6 +24,20 @@ import { briefOf, quietBriefs } from "./live-media";
 type Attachment = ChannelMessage["attachments"][number];
 const none: readonly never[] = [];
 const noSubscribe = () => () => {};
+
+/** A row tile's width over its height: the sender's dimensions, held to a
+ * range where neither a panorama nor a tall phone capture crowds its
+ * neighbours out. Tiles crop to it. */
+function tileRatio(attachment: Attachment) {
+  const { width, height } = attachment.dimensions ?? {};
+  const ratio =
+    width && height && Number.isFinite(width / height)
+      ? width / height
+      : attachment.kind === "video"
+        ? 16 / 9
+        : 4 / 3;
+  return Math.min(2, Math.max(0.6, ratio));
+}
 
 /** A message's attachments as its row lists them: grouped, without those a
  * message renderer claims, and which of them a plugin draws itself. */
@@ -168,6 +183,18 @@ export function MessageAttachments({
         const files = group[0]?.kind === "file";
         // Only collapse when the host can open the complete gallery.
         const collapsed = images && group.length > 4 && !!onOpenMediaReview;
+        // Two or three side by side at one height, each as wide as its shape.
+        // A video tile opens the gallery rather than playing in place, so
+        // videos join a row only where the host opens one, and only beside
+        // an image: a few videos alone keep their inline players.
+        const tileRow =
+          images &&
+          (group.length === 2 || group.length === 3) &&
+          !(group[0] && drawn(group[0])) &&
+          (imageOnly ||
+            (!!onOpenMediaReview &&
+              group.some((item) => item.kind === "image")));
+        const tiled = group.length >= 4 || tileRow;
         const previews = collapsed ? group.slice(0, 4) : group;
         const items = previews.map((attachment, index) => {
           const url = safeMessageUrl(attachment.url);
@@ -260,7 +287,8 @@ export function MessageAttachments({
                 source={source}
                 thumbnail={thumbnail}
                 cached={cached}
-                compact={group.length >= 4}
+                compact={tiled}
+                {...(tileRow ? { tileRatio: tileRatio(attachment) } : {})}
                 overlayCount={collapsed && index === 3 ? group.length - 3 : 0}
                 keepMounted={keepMounted}
                 label={
@@ -304,7 +332,8 @@ export function MessageAttachments({
               key={url}
               attachment={{ ...attachment, url }}
               media={attachmentMedia}
-              compact={images && group.length >= 4 && !!onOpenMediaReview}
+              compact={images && tiled && !!onOpenMediaReview}
+              {...(tileRow ? { tileRatio: tileRatio(attachment) } : {})}
               overlayCount={collapsed && index === 3 ? group.length - 3 : 0}
               label={
                 collapsed && index === 3
@@ -336,6 +365,37 @@ export function MessageAttachments({
             />
           );
         });
+        if (tileRow) {
+          const ratios = group.map(tileRatio);
+          return (
+            <div className={styles.imageGroup} key={group[0]?.url}>
+              {/* biome-ignore lint/a11y/useSemanticElements: This labels related media links, not a fieldset of form controls. */}
+              <div
+                className={`${styles.imageList} ${styles.imageRow}`}
+                role="group"
+                aria-label={`${group.length} ${imageOnly ? "images" : "photos and videos"}`}
+                style={
+                  {
+                    "--row-ratio": ratios.reduce((sum, r) => sum + r, 0),
+                  } as CSSProperties
+                }
+              >
+                {items.map(
+                  (item, index) =>
+                    item && (
+                      <div
+                        key={item.key}
+                        className={styles.imageRowTile}
+                        style={{ flexGrow: ratios[index] }}
+                      >
+                        {item}
+                      </div>
+                    ),
+                )}
+              </div>
+            </div>
+          );
+        }
         return images &&
           !(group[0] && drawn(group[0])) &&
           (imageOnly || group.length >= 4) ? (
