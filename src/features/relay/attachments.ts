@@ -1,6 +1,8 @@
 import {
+  audioUploadDemuxer,
   isHeic,
   isVoiceNote,
+  preparedAudioName,
   videoDemuxer,
   VIDEO_PREPARATION_MS,
 } from "./video-preparation.ts";
@@ -163,9 +165,9 @@ async function prepareMedia(
 ): Promise<File> {
   const header = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
   signal.throwIfAborted();
-  const voice = isVoiceNote(file.name);
+  const voice =
+    isVoiceNote(file.name) || !!audioUploadDemuxer(file.name, header);
   const heic = !voice && isHeic(header, file.name);
-  if (voice && file.size > 128 * 1024 * 1024) throw new UploadError("size");
   if (!heic && !voice && !videoDemuxer(header)) {
     if (file.type.startsWith("video/")) throw new UploadError("video");
     return file;
@@ -214,10 +216,14 @@ async function prepareMedia(
   bounded.throwIfAborted();
   if (blob.size !== length) throw new UploadError("invalid");
   const name = file.name.replace(/\.[^.]+$/, "") || "Attachment";
-  return new File([blob], `${name}.${heic ? "jpg" : "mp4"}`, {
-    type,
-    lastModified: file.lastModified,
-  });
+  return new File(
+    [blob],
+    voice ? preparedAudioName(file.name) : `${name}.${heic ? "jpg" : "mp4"}`,
+    {
+      type,
+      lastModified: file.lastModified,
+    },
+  );
 }
 
 export function brokerUpload(

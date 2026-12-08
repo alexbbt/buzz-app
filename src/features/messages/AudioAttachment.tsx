@@ -46,12 +46,16 @@ export function AudioAttachment({
   attachment,
   source,
   allowDownload = true,
+  compact = false,
   handoff,
   onLent,
 }: {
   attachment: Attachment;
   source: string;
   allowDownload?: boolean;
+  /** A draft's player: no name row, and one time that reads as the clip's
+   * length until it plays. */
+  compact?: boolean;
   /** A details message's clip: its brief's player is the one live player,
    * and its reader plays it rather than load the clip again. */
   handoff?: PlaybackHandoff | undefined;
@@ -120,6 +124,10 @@ export function AudioAttachment({
   const seekValue =
     duration === undefined ? 0 : Math.min(currentTime, duration);
   const seekProgress = duration ? (seekValue / duration) * 100 : 0;
+  const hoverTime =
+    hover !== undefined && duration !== undefined
+      ? hover * duration
+      : undefined;
 
   const setAudio = useCallback((element: HTMLAudioElement | null) => {
     // Callback refs are required because React detaches refs before passive effect cleanup, so cleanup cannot release playback ownership.
@@ -214,79 +222,102 @@ export function AudioAttachment({
           }}
         />
       )}
-      <IconButton
-        size="sm"
-        variant="ghost"
-        type="button"
-        aria-label={isPlaying ? pauseLabel : playLabel}
-        onClick={() => {
-          const element = player();
-          if (!element) return;
-          if (element.paused) void element.play().catch(() => {});
-          else element.pause();
-        }}
-        icon={isPlaying ? <PauseFilledIcon /> : <PlayFilledIcon />}
-      />
-      <span className={mediaStyles.time}>
-        {formatMediaTime(currentTime).padStart(5, "0")}
-      </span>{" "}
-      <div
-        className={mediaStyles.timeline}
-        onPointerMove={(event) => {
-          if (event.pointerType !== "mouse" || duration === undefined) {
-            setHover(undefined);
-            return;
-          }
-          const bounds = event.currentTarget.getBoundingClientRect();
-          setHover(
-            Math.max(
-              0,
-              Math.min(
-                1,
-                (event.clientX - bounds.left - 1) /
-                  Math.max(1, bounds.width - 2),
-              ),
-            ),
-          );
-        }}
-        onPointerLeave={() => setHover(undefined)}
-      >
-        <input
-          className={styles.audioSeek}
-          style={{ "--progress": `${seekProgress}%` } as CSSProperties}
-          type="range"
-          aria-label={seekLabel}
-          min={0}
-          max={duration ?? 0}
-          step="any"
-          value={seekValue}
-          disabled={duration === undefined}
-          aria-valuetext={valueText}
-          onChange={(event) => {
-            const next = Number(event.currentTarget.value);
+      <span className={styles.audioPlay}>
+        <IconButton
+          size="compact"
+          variant="bare"
+          type="button"
+          style={{ width: "100%", height: "100%", borderRadius: "inherit" }}
+          aria-label={isPlaying ? pauseLabel : playLabel}
+          onClick={() => {
             const element = player();
-            if (element) element.currentTime = next;
-            setCurrentTime(next);
+            if (!element) return;
+            if (element.paused) void element.play().catch(() => {});
+            else element.pause();
           }}
+          icon={isPlaying ? <PauseFilledIcon /> : <PlayFilledIcon />}
         />
-        {hover !== undefined && duration !== undefined && (
-          <span
-            className={mediaStyles.seekPreview}
-            style={{ left: `calc(1px + (100% - 2px) * ${hover})` }}
-            aria-hidden="true"
-            data-seek-preview=""
-          >
-            <span className={mediaStyles.hoverTime}>
-              {formatMediaTime(hover * duration).padStart(5, "0")}
-            </span>
+      </span>
+      <div className={styles.audioBody}>
+        {!compact && attachment.name && !attachment.voiceNote && (
+          <span className={styles.audioName} title={attachment.name}>
+            {attachment.name}
           </span>
         )}
+        <div className={styles.audioTrack}>
+          <div
+            className={mediaStyles.timeline}
+            onPointerMove={(event) => {
+              if (event.pointerType !== "mouse" || duration === undefined) {
+                setHover(undefined);
+                return;
+              }
+              const bounds = event.currentTarget.getBoundingClientRect();
+              setHover(
+                Math.max(
+                  0,
+                  Math.min(
+                    1,
+                    (event.clientX - bounds.left - 1) /
+                      Math.max(1, bounds.width - 2),
+                  ),
+                ),
+              );
+            }}
+            onPointerLeave={() => setHover(undefined)}
+          >
+            <input
+              className={styles.audioSeek}
+              style={{ "--progress": `${seekProgress}%` } as CSSProperties}
+              type="range"
+              aria-label={seekLabel}
+              min={0}
+              max={duration ?? 0}
+              step="any"
+              value={seekValue}
+              disabled={duration === undefined}
+              aria-valuetext={valueText}
+              onChange={(event) => {
+                const next = Number(event.currentTarget.value);
+                const element = player();
+                if (element) element.currentTime = next;
+                setCurrentTime(next);
+              }}
+            />
+            {hover !== undefined && duration !== undefined && (
+              <span
+                className={mediaStyles.seekPreview}
+                style={{ left: `calc(1px + (100% - 2px) * ${hover})` }}
+                aria-hidden="true"
+                data-seek-preview=""
+              />
+            )}
+          </div>
+          {/* The hover time reads here rather than in a bubble above the bar,
+              which a card this short would push over its neighbours. */}
+          <span
+            className={`${mediaStyles.time} ${styles.audioTime}`}
+            data-hover-time={hoverTime !== undefined ? "" : undefined}
+          >
+            {compact ? (
+              formatMediaTime(
+                hoverTime ??
+                  (isPlaying || currentTime > 0 || duration === undefined
+                    ? currentTime
+                    : duration),
+              )
+            ) : (
+              <>
+                {formatMediaTime(hoverTime ?? currentTime)}
+                <span className={mediaStyles.duration}>
+                  {" / "}
+                  {duration !== undefined ? formatMediaTime(duration) : "—:—"}
+                </span>
+              </>
+            )}
+          </span>
+        </div>
       </div>
-      <span className={`${mediaStyles.time} ${mediaStyles.duration}`}>
-        {duration !== undefined
-          ? formatMediaTime(duration).padStart(5, "0")
-          : "—:—"}
-      </span>
       {allowDownload && (
         <MediaDownloadAction
           source={source}

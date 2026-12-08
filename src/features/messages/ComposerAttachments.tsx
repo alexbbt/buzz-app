@@ -6,6 +6,7 @@ import { AttachmentView } from "../conversation/AttachmentView";
 import { AttachmentDownloadContext } from "./AttachmentDownloadContext";
 import { useConversationPresentation } from "../conversation/ConversationPresentation";
 import { useRef, useState } from "react";
+import { AudioAttachment } from "./AudioAttachment";
 import { FfmpegInstall } from "./FfmpegInstall";
 import { FileTypeIcon } from "./FileTypeIcon";
 import fileIconStyles from "./FileTypeIcon.module.css";
@@ -257,7 +258,7 @@ function AttachmentItem({
   retry?: ((id: string) => void) | undefined;
 }) {
   const { instant, appearance } = useItemAppearance();
-  const { source, image, video } = useDraftAttachmentSource(item, media);
+  const { source, image, video, type } = useDraftAttachmentSource(item, media);
   const previewButton = useRef<HTMLButtonElement>(null);
   const [failedSource, setFailedSource] = useState<string>();
   const element = useMediaElementSource(video ? source : undefined);
@@ -353,15 +354,31 @@ function AttachmentItem({
           ))}
       </motion.li>
     );
+  // Audio files play in place, as they will once sent.
+  const player =
+    !uploadFailed && !failed && !!source && type.startsWith("audio/");
   return (
     <motion.li
       layout={!instant}
       {...appearance}
       className={styles.item}
       data-media={!uploadFailed && (image || video) ? "" : undefined}
+      data-audio={player ? "" : undefined}
       data-upload-error={uploadFailed || undefined}
     >
-      {source && !failed && (image || video) ? (
+      {player ? (
+        <AudioAttachment
+          attachment={{
+            url: source,
+            kind: "audio",
+            name: item.file.name,
+            mime: type,
+          }}
+          source={source}
+          allowDownload={false}
+          compact
+        />
+      ) : source && !failed && (image || video) ? (
         <button
           ref={previewButton}
           data-media-preview=""
@@ -433,7 +450,7 @@ function AttachmentItem({
           />
         </span>
       )}
-      <div className={styles.details}>
+      <div className={styles.details} hidden={player}>
         <span className={styles.name} tabIndex={source && !failed ? -1 : 0}>
           {item.file.name}
         </span>
