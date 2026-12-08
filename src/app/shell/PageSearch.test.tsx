@@ -1768,7 +1768,8 @@ it("opens a pasted buzz://message link for an unjoined channel and a buzz://sett
   const messageHref = `buzz://message?channel=unjoined-room&id=${messageId}`;
   try {
     await t.open();
-    await userEvent.type(t.field(), messageHref);
+    await userEvent.click(t.field());
+    await userEvent.paste(messageHref);
     await screen.findByRole("group", { name: "Link" });
     await userEvent.keyboard("{Enter}");
     await t.closed();
@@ -1786,7 +1787,7 @@ it("opens a pasted buzz://message link for an unjoined channel and a buzz://sett
 
     await t.open();
     await userEvent.clear(t.field());
-    await userEvent.type(t.field(), "buzz://settings?section=appearance");
+    await userEvent.paste("buzz://settings?section=appearance");
     await screen.findByRole("group", { name: "Link" });
     await userEvent.keyboard("{Enter}");
     await t.closed();

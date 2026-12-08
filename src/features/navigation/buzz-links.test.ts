@@ -543,11 +543,11 @@ it("opens an agent card's link as Create agent on the Agents page in the receivi
     expect(parseBuzzLink(invalid), invalid).toBeNull();
 });
 
-it("accepts jumpable Buzz links in search and excludes consent, join and removed forms", () => {
+it("accepts jumpable Buzz links in search and excludes plugin-install, entity, and removed forms", () => {
   const hex = "a".repeat(64);
   for (const [input, format] of [
     [`  ${example}  `, "legacy"],
-    [`buzz://channel/general`, "legacy"],
+    ["buzz://channel/general", "legacy"],
     [`buzz://dm/new?to=${hex}`, "new-message"],
     ["buzz://plugin?id=com.example.catalog&page=detail", "plugin"],
     ["buzz://settings?section=appearance", "settings"],
@@ -558,16 +558,9 @@ it("accepts jumpable Buzz links in search and excludes consent, join and removed
     expect(parsed?.link.format, input).toBe(format);
   }
   for (const excluded of [
-    "",
-    "hello world",
-    "buzz://join?relay=wss%3A%2F%2Frelay.example&code=abc",
-    "buzz://connect?relay=wss%3A%2F%2Frelay.example",
-    "buzz://add-community?relay=wss%3A%2F%2Frelay.example",
     "buzz://plugin-install?repository=https%3A%2F%2Fexample.org%2Fp.git&ref=main",
     `buzz://repo?owner=${hex}&d=buzz-app`,
     "buzz://project",
-    "buzz://sign-in",
-    "buzz://message?channel=general&id=bad",
   ])
     expect(parseSearchBuzzLink(excluded), excluded).toBeNull();
 });

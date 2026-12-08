@@ -4,15 +4,10 @@ import {
   useNamesRevision,
 } from "../../features/identity-names/react";
 import { npubEncode } from "nostr-tools/nip19";
-import {
-  formatPublicKey,
-  publicKeyLabels,
-} from "../../shared/identity/public-key";
+import { publicKeyLabels } from "../../shared/identity/public-key";
 import { parseSearchBuzzLink } from "../../features/navigation/buzz-links";
-import {
-  namedChannel,
-  useChannelReference,
-} from "../../features/conversation/channel-reference";
+import { useChannelReference } from "../../features/conversation/channel-reference";
+import { buildBuzzLinkGroup } from "./buzz-link-search";
 import {
   type ReactNode,
   useEffect,
@@ -57,8 +52,6 @@ import {
   GearIcon,
   HashIcon,
   InfoIcon,
-  LockIcon,
-  PuzzleIcon,
   RobotIcon,
   SlidersHorizontalIcon,
   SparklesIcon,
@@ -463,14 +456,37 @@ export function SearchResults({
     : "";
   // A pasted Buzz link jumps straight to its destination instead of searching
   // messages for the URL text. Only global search with no active filter chips
-  // takes over; quoting the URL or scoping to a conversation falls back to search.
+  // takes over; quoting the URL or scoping to a conversation falls back to
+  // search. Reject plugin links hitting the 256-char input cap so truncated
+  // route parameters are never opened.
+  const parsedBuzzLink = useMemo(() => parseSearchBuzzLink(query), [query]);
   const buzzLink =
-    openLink && !asking && !scopedChannelId && !chips.length
-      ? parseSearchBuzzLink(query)
+    openLink &&
+    !asking &&
+    !scopedChannelId &&
+    !chips.length &&
+    parsedBuzzLink &&
+    !(parsedBuzzLink.link.format === "plugin" && query.length >= 256)
+      ? parsedBuzzLink
       : null;
+  const linkChannelId =
+    buzzLink?.link.format === "legacy" ? buzzLink.link.channelId : undefined;
+  const knownLinkChannel = linkChannelId
+    ? (list.channels.find((item) => item.id === linkChannelId) ??
+      session.channels.get?.(linkChannelId))
+    : undefined;
+  const [debouncedLinkChannelId, setDebouncedLinkChannelId] =
+    useState<string>();
+  useEffect(() => {
+    if (!linkChannelId || knownLinkChannel) {
+      setDebouncedLinkChannelId(undefined);
+      return;
+    }
+    return searchDebounce(() => setDebouncedLinkChannelId(linkChannelId));
+  }, [linkChannelId, knownLinkChannel]);
   const buzzLinkChannelRef = useChannelReference(
     session.channels,
-    buzzLink?.link.format === "legacy" ? buzzLink.link.channelId : undefined,
+    knownLinkChannel ? undefined : debouncedLinkChannelId,
   );
   // The filter guide shows over the results until the query changes, so
   // choosing a filter, or typing, goes back to them for good.
@@ -478,9 +494,10 @@ export function SearchResults({
   if (guideQuery !== undefined && guideQuery !== query)
     setGuideQuery(undefined);
   const guideOpen = guideQuery === query && !asking && !buzzLink;
+  const suppressSearch = asking || !!buzzLink;
   const parsed = useMemo(
-    () => parseSearchOperators(asking || buzzLink ? "" : query.trim()),
-    [query, asking, buzzLink],
+    () => parseSearchOperators(suppressSearch ? "" : query.trim()),
+    [query, suppressSearch],
   );
   // `in:@` names a person too, so it shares the author picker. A question
   // for an agent is prose: its operators open no picker.
@@ -3017,166 +3034,27 @@ export function SearchResults({
   // no Ask until it does.
   const offerAsk =
     !!parsed.text && !pluginPending && (words >= 4 || settledEmpty);
-  const buzzLinkGroup: SearchGroup | undefined = (() => {
-    if (!buzzLink || !openLink) return undefined;
-    const { href, link } = buzzLink;
-    const run = () => {
-      cancelPersonOpen();
-      openLink(href);
-    };
-    const row = (
-      destination: Omit<SearchDestination, "key" | "run">,
-    ): SearchGroup => ({
-      label: "Link",
-      tone: destination.kind,
-      destinations: [{ key: `buzz-link:${href}`, ...destination, run }],
-    });
-    if (link.format === "legacy") {
-      const channel =
-        list.channels.find((item) => item.id === link.channelId) ??
-        session.channels.get?.(link.channelId);
-      const found = namedChannel(buzzLinkChannelRef);
-      const withheld = !channel && buzzLinkChannelRef.state === "withheld";
-      if (link.messageId) {
-        const channelTitle = channel
-          ? channel.channelType !== "dm" && channel.channelType !== "solo"
-            ? `#${channel.name}`
-            : conversationName(channel, profiles, resolveName)
-          : found
-            ? `#${found.name}`
-            : undefined;
-        const thread = !!link.threadRootId;
-        return row({
-          label: channelTitle
-            ? thread
-              ? `Thread in ${channelTitle}`
-              : `Message in ${channelTitle}`
-            : withheld
-              ? thread
-                ? "Thread in private channel"
-                : "Message in private channel"
-              : thread
-                ? "Open thread"
-                : "Open message",
-          detail: thread ? "Thread link" : "Message link",
-          icon: withheld ? LockIcon : thread ? ThreadIcon : ChatCircleIcon,
-          kind: "message",
-          action: thread ? "Open thread" : "Open message",
-          peek: {
-            kind: "buzz-message",
-            channelId: link.channelId,
-            messageId: link.messageId,
+  const buzzLinkGroup =
+    buzzLink && openLink
+      ? buildBuzzLinkGroup({
+          href: buzzLink.href,
+          link: buzzLink.link,
+          channels: list.channels,
+          channel: knownLinkChannel,
+          channelRef: buzzLinkChannelRef,
+          profiles,
+          pages,
+          agentIdentities: agents.identities,
+          media: session.media,
+          resolveName,
+          conversationName: (channel) =>
+            conversationName(channel, profiles, resolveName),
+          onOpen: (href) => {
+            cancelPersonOpen();
+            openLink(href);
           },
-        });
-      }
-      if (channel) {
-        const kind =
-          channel.channelType === "dm"
-            ? "person"
-            : channel.channelType === "solo"
-              ? "chat"
-              : "channel";
-        return row({
-          label: conversationName(channel, profiles, resolveName),
-          detail:
-            channel.description?.trim() ||
-            (channel.channelType === "dm"
-              ? "Direct message"
-              : channel.channelType === "solo"
-                ? "Chat"
-                : channel.private
-                  ? "Private channel"
-                  : "Channel"),
-          icon: channelIcon(channel),
-          kind,
-          action: "Open conversation",
-          peek: {
-            kind: "channel",
-            channelId: link.channelId,
-            about: channel.description,
-          },
-        });
-      }
-      return row({
-        label: found
-          ? found.name
-          : withheld
-            ? "Private channel"
-            : "Open channel",
-        detail: found
-          ? found.private
-            ? "Private channel"
-            : "Public channel"
-          : "Channel link",
-        icon: withheld
-          ? LockIcon
-          : channelIcon(found?.private ? { private: true } : undefined),
-        kind: "channel",
-        action: "Open channel",
-        peek: { kind: "buzz-channel", channelId: link.channelId },
-      });
-    }
-    if (link.format === "new-message") {
-      const profile = profiles.get(link.to);
-      const name =
-        profile && !profile.nameIsFallback
-          ? resolveName(link.to, profile.name)
-          : (formatPublicKey(link.to) ?? "New message");
-      const isAgent = knownAgentPubkeys(profiles, {
-        definitions: [],
-        identities: agents.identities,
-      }).has(link.to);
-      return row({
-        label: name,
-        detail: "Direct message",
-        icon: UserIcon,
-        kind: "person",
-        avatar: {
-          src: avatarMedia(profile?.picture, session.media),
-          shape: isAgent ? "squircle" : "circle",
-          name,
-        },
-        action: "Open direct message",
-        peek: { kind: "person", pubkey: link.to },
-      });
-    }
-    if (link.format === "plugin") {
-      const page = pages.find((item) =>
-        link.pageId
-          ? item.key === `${link.pluginId}/${link.pageId}`
-          : item.key.startsWith(`${link.pluginId}/`),
-      );
-      return row({
-        label:
-          page?.label ??
-          (link.pageId ? `${link.pluginId} / ${link.pageId}` : link.pluginId),
-        detail: "Plugin",
-        icon: page?.icon ?? PuzzleIcon,
-        image: page?.image,
-        kind: "plugin",
-        action: page ? `Open ${page.label}` : "Open plugin",
-      });
-    }
-    if (link.format === "settings")
-      return row({
-        label: "Settings",
-        detail: link.section
-          ? link.provider
-            ? `${link.section} · ${link.provider}`
-            : link.section
-          : "Buzz settings",
-        icon: GearIcon,
-        kind: "page",
-        action: "Open Settings",
-      });
-    return row({
-      label: "New agent",
-      detail: link.card,
-      icon: RobotIcon,
-      kind: "agent",
-      action: "Open agent card",
-    });
-  })();
+        })
+      : undefined;
   const resultGroups: readonly SearchGroup[] = buzzLinkGroup
     ? [buzzLinkGroup]
     : pickerPrompt || showAmbiguousPicker

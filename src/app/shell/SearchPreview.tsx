@@ -22,7 +22,10 @@ import {
   ChannelLinkPreview,
   previewFailures,
 } from "../../features/conversation/BuzzLinkPreview";
-import { useChannelReference } from "../../features/conversation/channel-reference";
+import {
+  namedChannel,
+  useChannelReference,
+} from "../../features/conversation/channel-reference";
 import { MessageRow } from "../../features/messages/MessageRow";
 import type { SearchDestination, SearchTone } from "./SearchChoices";
 import { SEARCH_KINDS, eventMentions, searchText } from "./useSearchMessages";
@@ -281,6 +284,8 @@ export function SearchPreview({
     session.channels,
     target?.kind === "buzz-channel" ? target.channelId : undefined,
   );
+  const foundChannelLink =
+    target?.kind === "buzz-channel" ? namedChannel(channelLinkRef) : undefined;
   const read = useLines(session, cache, lineTarget, follow);
   const lines = read.lines?.filter(readable);
   const { failed } = read;
@@ -419,9 +424,9 @@ export function SearchPreview({
         </div>
       )}
       {target?.kind === "buzz-channel" &&
-        (channelLinkRef.state === "found" ? (
+        (foundChannelLink ? (
           <div className="search-peek-link text-body">
-            <ChannelLinkPreview channel={channelLinkRef} />
+            <ChannelLinkPreview channel={foundChannelLink} />
           </div>
         ) : channelLinkRef.state === "withheld" ? (
           <p className="search-peek-empty" role="status">
@@ -432,18 +437,17 @@ export function SearchPreview({
             Loading channel…
           </p>
         ) : null)}
-      {((!target && row.action) ||
-        (target?.kind === "buzz-message" && row.action) ||
-        (target?.kind === "buzz-channel" &&
-          channelLinkRef.state !== "withheld" &&
-          row.action)) && (
-        <p className="search-peek-start m-0 text-body-sm text-subtle">
-          <span aria-hidden="true">
-            <kbd>↵</kbd>
-          </span>{" "}
-          {row.action}
-        </p>
-      )}
+      {(!target ||
+        target.kind === "buzz-message" ||
+        target.kind === "buzz-channel") &&
+        row.action && (
+          <p className="search-peek-start m-0 text-body-sm text-subtle">
+            <span aria-hidden="true">
+              <kbd>↵</kbd>
+            </span>{" "}
+            {row.action}
+          </p>
+        )}
       {shown.length > 0 && (
         <ol className="search-peek-lines">
           {/* Hidden lines of a neighbour's shape; each no-break space holds

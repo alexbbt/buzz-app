@@ -13958,10 +13958,16 @@ it("previews a pasted buzz://message link, skips message search, and opens it on
   }
 });
 
-it("offers direct jump rows for other buzz:// link types and falls back to search for excluded links", async () => {
+it("offers direct jump rows for other buzz:// link types, avoids channel previews for a new DM, and stays out of scoped search", async () => {
   const relay = keypair(),
     viewer = keypair(),
     sam = keypair();
+  const samChannelNote = message(
+    sam,
+    "design",
+    "Unrelated channel message from Sam",
+    1_700_000_050,
+  );
   const owner = createRelaySession({
     ...scriptedTransport(viewer.pubkey, relay.pubkey).transport,
     query: async (filters) =>
@@ -13969,9 +13975,11 @@ it("offers direct jump rows for other buzz:// link types and falls back to searc
         if (filter.kinds?.includes(39000))
           return [metadata(relay, "design", "design", 1_700_000_000)];
         if (filter.kinds?.includes(39002))
-          return [roster(relay, "design", [viewer.pubkey])];
+          return [roster(relay, "design", [viewer.pubkey, sam.pubkey])];
         if (filter.kinds?.includes(0) && filter.authors?.includes(sam.pubkey))
           return [profile(sam, { name: "Sam Rivera" })];
+        if (filter.kinds?.includes(9) && filter.authors?.includes(sam.pubkey))
+          return [samChannelNote];
         return [];
       }),
   });
@@ -14002,13 +14010,22 @@ it("offers direct jump rows for other buzz:// link types and falls back to searc
       "design",
     );
 
-    const cases: readonly [string, string][] = [
-      [`buzz://dm/new?to=${sam.pubkey}`, "Sam Rivera"],
+    const dmHref = `buzz://dm/new?to=${sam.pubkey}`;
+    view.rerender(<SearchResults {...baseProps} query={dmHref} />);
+    const dmOption = within(
+      await screen.findByRole("group", { name: "Link" }),
+    ).getByRole("option");
+    await waitFor(() => expect(dmOption).toHaveTextContent("Sam Rivera"));
+    expect(screen.getByText("Start direct message")).toBeVisible();
+    expect(screen.queryByText("Unrelated channel message from Sam")).toBeNull();
+    fireEvent.click(dmOption);
+    expect(openLink).toHaveBeenLastCalledWith(dmHref);
+
+    for (const [href, expected] of [
       ["buzz://plugin?id=com.example.catalog&page=detail", "Catalog"],
       ["buzz://settings?section=appearance", "Settings"],
       ["buzz://agent/new?card=tinker", "New agent"],
-    ];
-    for (const [href, expected] of cases) {
+    ] as const) {
       view.rerender(<SearchResults {...baseProps} query={href} />);
       const group = await screen.findByRole("group", { name: "Link" });
       const option = within(group).getByRole("option");
@@ -14017,14 +14034,52 @@ it("offers direct jump rows for other buzz:// link types and falls back to searc
       expect(openLink).toHaveBeenLastCalledWith(href);
     }
 
-    // Join and plugin-install links stay out of search and fall back instead.
-    for (const excluded of [
-      "buzz://join?relay=wss%3A%2F%2Frelay.example&code=abc",
-      "buzz://plugin-install?repository=https%3A%2F%2Fexample.org%2Fp.git&ref=main",
-    ]) {
-      view.rerender(<SearchResults {...baseProps} query={excluded} />);
-      expect(screen.queryByRole("group", { name: "Link" })).toBeNull();
-    }
+    // Conversation-scoped search (Cmd+F) keeps normal message search.
+    view.rerender(
+      <SearchResults
+        {...baseProps}
+        scopedChannelId="design"
+        query={`buzz://message?channel=design&id=${samChannelNote.id}`}
+      />,
+    );
+    expect(screen.queryByRole("group", { name: "Link" })).toBeNull();
+  } finally {
+    cleanup();
+    owner.dispose();
+  }
+});
+
+it("keeps a withheld buzz://message link inert and omits the open hint", async () => {
+  const relay = keypair(),
+    viewer = keypair();
+  const owner = createRelaySession({
+    ...scriptedTransport(viewer.pubkey, relay.pubkey).transport,
+    query: async () => [],
+  });
+  const openLink = vi.fn();
+  const href = `buzz://message?channel=secret-room&id=${"c".repeat(64)}`;
+  try {
+    render(
+      <SearchResults
+        session={owner.session}
+        query={href}
+        onQueryChange={() => {}}
+        input={createRef()}
+        pages={[]}
+        openNewMessage={() => {}}
+        openConversation={() => {}}
+        openLink={openLink}
+      />,
+    );
+    const group = await screen.findByRole("group", { name: "Link" });
+    await waitFor(() =>
+      expect(within(group).getByRole("option")).toHaveTextContent(
+        "Message in private channel",
+      ),
+    );
+    expect(screen.queryByText("Open message")).toBeNull();
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    expect(openLink).not.toHaveBeenCalled();
   } finally {
     cleanup();
     owner.dispose();
