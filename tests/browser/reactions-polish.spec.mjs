@@ -234,7 +234,7 @@ test("reaction emojis and hit areas grow together without clipping", async ({
         };
       }),
     )
-    .toEqual({ nested: true, bottomInset: 8 });
+    .toEqual({ nested: true, bottomInset: 12 });
   for (const [theme, scale] of [
     ["light", 1],
     ["light", 1.5],

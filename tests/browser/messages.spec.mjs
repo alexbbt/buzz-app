@@ -394,8 +394,11 @@ test("shared thread UI auto-loads, follows live replies, retries and isolates re
       exact: true,
     });
     const history = panel.getByRole("region", { name: "Thread messages" });
+    await feed.evaluate((el) => {
+      el.scrollTop = 0;
+    });
     const feedAuthorAvatar = feed.locator(
-      '[data-message-id="ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"] [data-avatar-shape]',
+      '[data-message-id="cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"] [data-avatar-shape]',
     );
     await expect(feedAuthorAvatar).toHaveAttribute(
       "data-avatar-shape",
@@ -483,12 +486,8 @@ test("shared thread UI auto-loads, follows live replies, retries and isolates re
     await expect(firstReply.locator("[data-layout]")).not.toHaveAttribute(
       "data-stack-previous",
     );
-    // Replies still group together, with the avatar on their final human row.
-    const threadHumanAvatar = history
-      .getByRole("heading", { name: "Markdown reply", level: 2 })
-      .locator("xpath=ancestor::*[@data-message-id][1]")
-      .locator("[data-avatar-shape]")
-      .first();
+    // Replies still group together, with the avatar on their first human row.
+    const threadHumanAvatar = firstReply.locator("[data-avatar-shape]").first();
     await expect(threadHumanAvatar).toHaveAttribute(
       "data-avatar-shape",
       "circle",

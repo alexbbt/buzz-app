@@ -2349,6 +2349,20 @@ html[data-keyboard-navigation] .replyBranchCollapse:focus-visible {
       .relayedRow *
     )
     > .messageHeader
+    > .byline
+) {
+  width: fit-content;
+  max-width: 100%;
+}
+:where(
+  .replyItem
+    .messageContent:not(
+      [data-message-activity] *,
+      .messageBubble *,
+      .audienceRow *,
+      .relayedRow *
+    )
+    > .messageHeader
     > .byline,
   .replyItem
     .messageContent:not(:has(> .messageHeader > .byline))
@@ -3589,8 +3603,6 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
 }
 .message .byline {
   min-height: var(--size-message-avatar);
-  width: fit-content;
-  max-width: 100%;
   align-items: center;
   padding-inline-start: 0;
   font-size: var(--text-caption);

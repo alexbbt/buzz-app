@@ -356,17 +356,20 @@ test.describe("Inline", () => {
     const [short, long] = roots(app);
     await clickRow(page, viewThread(page, short));
     await expect(sheet(page).getByText("Unread reply 0")).toBeVisible();
-    // The first row's name starts where the header's material ends: the
-    // row's own top padding lies under that fade, not below it.
-    const lead = (surface) =>
-      Math.abs(
-        surface
-          .querySelector("[data-message-scroller] [data-message-author]")
-          .getBoundingClientRect().top -
+    // The first row's avatar/byline starts where the header's material ends:
+    // the row's own top padding lies under that fade, not below it.
+    const lead = (surface) => {
+      const author = surface.querySelector(
+        "[data-message-scroller] [data-message-author]",
+      );
+      const header = author?.closest('[class*="byline"]') ?? author;
+      return Math.abs(
+        header.getBoundingClientRect().top -
           surface
             .querySelector("header .buzz-dialog-bar-material")
             .getBoundingClientRect().bottom,
       );
+    };
     await expect.poll(() => sheet(page).evaluate(lead)).toBeLessThan(4);
     const room = (element) =>
       Number.parseFloat(getComputedStyle(element).maxHeight) -

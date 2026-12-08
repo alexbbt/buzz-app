@@ -127,14 +127,23 @@
   .overlayContent {
     mask-image: none;
   }
+  [data-agent-response-preview]:hover .overlayControls .overlayContent {
+    mask-image: linear-gradient(
+      to right,
+      currentColor calc(100% - var(--space-16) - var(--space-4)),
+      transparent calc(100% - var(--space-16))
+    );
+  }
   .overlayControls:hover > .inlineStop,
   .overlayControls:focus-within > .inlineStop,
-  .overlayControls > .inlineStop[data-stopping] {
+  .overlayControls > .inlineStop[data-stopping],
+  [data-agent-response-preview]:hover .overlayControls > .inlineStop {
     opacity: 1;
   }
   .overlayControls:hover > .inlineStop > button,
   .overlayControls:focus-within > .inlineStop > button,
-  .overlayControls > .inlineStop[data-stopping] > button {
+  .overlayControls > .inlineStop[data-stopping] > button,
+  [data-agent-response-preview]:hover .overlayControls > .inlineStop > button {
     pointer-events: auto;
   }
 }

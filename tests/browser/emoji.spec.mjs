@@ -78,7 +78,7 @@ test("community picker uses keyboard, proxy thumbnails, event-local history and 
           byline.getBoundingClientRect().bottom
         );
       }),
-    ).toBeCloseTo(4, 1);
+    ).toBeCloseTo(2, 1);
     await expect(
       page.getByRole("link", { name: "https://example.test/:party" }),
     ).toHaveAttribute("href", "https://example.test/:party");

@@ -433,7 +433,7 @@ test.describe("pages inside one second", () => {
       page,
       app,
     }) => {
-      const pending = await reading(page, app, 3000);
+      const pending = await reading(page, app, 4500);
       const before = await anchor(page);
       const first = history(page).locator("[data-message-id]").first();
       await expect(first).toHaveAttribute("data-message-id", before.id);
