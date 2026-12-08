@@ -30,6 +30,15 @@ const confirmed: RelayEvent[] = [];
 const rejected = new Set<string>();
 let saved: readonly OutgoingEvent[] = [];
 const attachmentSources = new Map<string, string>();
+function imageDim(source: string) {
+  return new Promise<string | undefined>((resolve) => {
+    const image = new Image();
+    image.onload = () =>
+      resolve(`${image.naturalWidth}x${image.naturalHeight}`);
+    image.onerror = () => resolve(undefined);
+    image.src = source;
+  });
+}
 const uploadProgress = new Map<string, (sent: number, total: number) => void>();
 const attachmentOrigin = "https://attachments.invalid";
 const params = new URLSearchParams(location.search);
@@ -85,12 +94,18 @@ const owner = createRelaySession(
                 ? URL.createObjectURL(file)
                 : `/api/relay/media?url=${encodeURIComponent(url)}`,
             );
+            // Like the relay, `?dimensions` reports an image's size.
+            const dim =
+              params.has("dimensions") && file.type.startsWith("image/")
+                ? await imageDim(attachmentSources.get(url) ?? "")
+                : undefined;
             return {
               name: file.name,
               url,
               size: file.size,
               type: file.type || "application/octet-stream",
               sha256,
+              ...(dim ? { dim } : {}),
             };
           },
         }

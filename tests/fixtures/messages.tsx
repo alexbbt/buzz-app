@@ -116,7 +116,21 @@ const roots = [
             ],
           ]
         : []),
-      ...media.map((item) => ["imeta", `url ${item.url}`, "m image/png"]),
+      ...media.flatMap((item, index) => [
+        // Thread windows open below a root this tall: a file between its two
+        // images keeps them stacked rather than sharing one row.
+        ...(strictWindows && index > 0
+          ? [
+              [
+                "imeta",
+                "url https://fixture.test/media/notes.txt",
+                "m text/plain",
+                "filename notes.txt",
+              ],
+            ]
+          : []),
+        ["imeta", `url ${item.url}`, "m image/png"],
+      ]),
     ],
   }),
   message(viewer, channelOne, "Second root", 2),
@@ -279,7 +293,8 @@ const owner = createRelaySession({
       return "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
     return media.some((item) => item.url === url) ||
       url.endsWith("reply.png") ||
-      url.endsWith("forwarder.png")
+      url.endsWith("forwarder.png") ||
+      url.endsWith("notes.txt")
       ? `/api/relay/media?url=${encodeURIComponent(url)}`
       : undefined;
   },

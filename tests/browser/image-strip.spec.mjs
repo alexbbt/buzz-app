@@ -135,6 +135,146 @@ test("mixed videos and photos stay in four tiles and all remain reachable", asyn
   }
 });
 
+// Browser-only: real tile geometry for a row of two or three, which jsdom
+// cannot lay out, and the gallery handoff from a video tile in that row.
+test("two or three photos and videos share one row at one height", async ({
+  page,
+}, testInfo) => {
+  const server = await createServer({
+    configFile: false,
+    envFile: false,
+    plugins: [react()],
+    logLevel: "error",
+    server: { host: "127.0.0.1", port: 0 },
+  });
+  await server.listen();
+  try {
+    await page.goto(
+      `http://127.0.0.1:${server.httpServer.address().port}/tests/fixtures/relay-composer.html?attachments&dimensions`,
+    );
+    const form = page.getByRole("form", {
+      name: "Send a message to General",
+      exact: true,
+    });
+    const picture = (name, width, height) => ({
+      name,
+      mimeType: "image/svg+xml",
+      buffer: Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#d9e7e3"/><text x="20" y="80" font-size="40">${name}</text></svg>`,
+      ),
+    });
+    const send = async (files, text) => {
+      await form.getByLabel("Choose attachments").setInputFiles(files);
+      await expect(form.getByText(/Ready$/)).toHaveCount(files.length);
+      await form.getByRole("textbox").fill(text);
+      await form
+        .getByRole("button", { name: "Send message", exact: true })
+        .click();
+      await expect(form.getByText(/Ready$/)).toHaveCount(0);
+    };
+    const clip = await readFile(
+      new URL("../fixtures/message-gallery/assets/sample.mp4", import.meta.url),
+    );
+    await send(
+      [
+        { name: "clip.mp4", mimeType: "video/mp4", buffer: clip },
+        picture("still.svg", 900, 600),
+      ],
+      "Walkthrough and a still",
+    );
+    const shapes = [
+      ["wide.svg", 900, 600],
+      ["tall.svg", 400, 600],
+      ["square.svg", 600, 600],
+    ];
+    await send(
+      shapes.map(([name, width, height]) => picture(name, width, height)),
+      "Three shapes",
+    );
+    const history = page.getByRole("region", {
+      name: "Channel message history",
+      exact: true,
+    });
+    const mixed = history
+      .getByRole("group", { name: "2 photos and videos", exact: true })
+      .getByRole("link");
+    const images = history
+      .getByRole("group", { name: "3 images", exact: true })
+      .getByRole("link");
+    await expect(mixed).toHaveCount(2);
+    await expect(images).toHaveCount(3);
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          window.composerFixture
+            .pending()
+            .every((item) => ["accepted", "seen"].includes(item.delivery)),
+        ),
+      )
+      .toBe(true);
+    const boxes = (links) =>
+      links.evaluateAll((items) =>
+        items.map((item) => {
+          const r = item.getBoundingClientRect();
+          return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+        }),
+      );
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 950 });
+      for (const links of [mixed, images]) {
+        const row = await boxes(links);
+        for (let index = 1; index < row.length; index++) {
+          // One height, side by side in the sender's order.
+          expect(Math.abs(row[index].top - row[0].top)).toBeLessThan(1);
+          expect(Math.abs(row[index].bottom - row[0].bottom)).toBeLessThan(1);
+          expect(row[index].left).toBeGreaterThan(row[index - 1].right);
+        }
+      }
+      // Each image is as wide as its shape at the shared height.
+      const row = await boxes(images);
+      for (const [index, [, w, h]] of shapes.entries()) {
+        const tile = row[index];
+        const ratio = (tile.right - tile.left) / (tile.bottom - tile.top);
+        expect(Math.abs(ratio - w / h) / (w / h)).toBeLessThan(0.03);
+      }
+      for (const link of await images.all())
+        await expect(link.locator("img")).toHaveCSS("object-fit", "cover");
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+      await page
+        .getByRole("article", { name: "Conversation", exact: true })
+        .screenshot({
+          path: testInfo.outputPath(`row-${width}.png`),
+          style:
+            '[aria-label="App notifications"] { visibility: hidden !important; }',
+        });
+    }
+    // The video tile opens the gallery at the video rather than playing in place.
+    await expect(
+      history.getByRole("button", { name: "Play video", exact: true }),
+    ).toHaveCount(0);
+    await mixed.first().click();
+    const viewer = page.getByRole("dialog");
+    await expect(viewer).toHaveAttribute("aria-label", "Video review");
+    await expect(viewer.getByText("1 / 2", { exact: true })).toBeVisible();
+    await viewer
+      .getByRole("button", { name: "Next media", exact: true })
+      .click();
+    await expect(
+      viewer.getByRole("heading", { name: "still.svg", exact: true }),
+    ).toBeVisible();
+    await viewer
+      .getByRole("button", { name: "Close fullscreen viewer", exact: true })
+      .click();
+    await expect(mixed.first()).toBeFocused();
+  } finally {
+    await server.close();
+  }
+});
+
 // Browser-only: posted full-frame layout, focus scrolling and real viewer wiring.
 test("posted image previews keep every image reachable beside documents", async ({
   page,

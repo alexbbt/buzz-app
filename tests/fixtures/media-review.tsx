@@ -68,9 +68,13 @@ const thirdPhoto: Attachment = {
   url: "https://fixture.test/third-photo.png",
   name: "Third photo",
 };
+// `video-only` leaves the photo off, so the video plays in place rather than
+// sharing a row of tiles with it.
 const photos = new URLSearchParams(location.search).has("gallery")
   ? [photo, secondPhoto, thirdPhoto]
-  : [photo];
+  : new URLSearchParams(location.search).has("video-only")
+    ? []
+    : [photo];
 const rootMessage = message(viewer, "video-preview", "Media review", 1, [
   ["imeta", `url ${attachment.url}`, "m video/mp4"],
   ...(new URLSearchParams(location.search).has("multiple-videos")

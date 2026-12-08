@@ -401,7 +401,7 @@ export const groups: Group[] = [
       single(
         "gif-multiple",
         "Multiple GIFs and a photo",
-        "All images keep full previews in attachment order.",
+        "The images share one row in attachment order, each cropped to its shape.",
         "Both of these made me smile.",
         {
           attachments: [

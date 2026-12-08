@@ -1,7 +1,7 @@
 import { test, expect } from "./source-fixture.mjs";
 
 // Real layout proves full-frame paint and viewport containment; jsdom cannot.
-test("sent images and extensionless GIFs keep full frames with captions and multiple attachments", async ({
+test("sent images and extensionless GIFs keep full frames with captions, and several share a row", async ({
   page,
 }) => {
   await page.goto("/tests/fixtures/message-gallery.html?group=gifs");
@@ -10,6 +10,10 @@ test("sent images and extensionless GIFs keep full frames with captions and mult
   const multiple = page.locator('[data-message-id="gif-multiple"]');
   const previews = page.locator("[data-message-id] [data-media-preview]");
   await expect(previews).toHaveCount(6);
+  // A lone image keeps its full frame; several share a row of cropped tiles.
+  const frames = page.locator(
+    '[data-message-id]:not([data-message-id="gif-multiple"]) [data-media-preview]',
+  );
   await expect(
     caption.getByText("A little celebration!", { exact: true }),
   ).toBeVisible();
@@ -37,7 +41,7 @@ test("sent images and extensionless GIFs keep full frames with captions and mult
             `${16 * scale}px`,
           );
         }, scale);
-        for (const preview of await previews.all()) {
+        for (const preview of await frames.all()) {
           await preview.scrollIntoViewIfNeeded();
           const img = preview.locator("img");
           await expect(img).toHaveCSS("visibility", "visible");
@@ -65,16 +69,37 @@ test("sent images and extensionless GIFs keep full frames with captions and mult
         }
         const reserved = await unavailable.boundingBox();
         expect(reserved.width / reserved.height).toBeCloseTo(360 / 320, 2);
-        const positions = await links.evaluateAll((elements) =>
+        await links.first().scrollIntoViewIfNeeded();
+        const tiles = await links.evaluateAll((elements) =>
           elements.map((el) => {
             const bounds = el.getBoundingClientRect();
-            return { top: bounds.top, bottom: bounds.bottom };
+            return {
+              top: bounds.top,
+              bottom: bounds.bottom,
+              left: bounds.left,
+              right: bounds.right,
+            };
           }),
         );
-        for (let index = 1; index < positions.length; index++)
-          expect(positions[index].top).toBeGreaterThanOrEqual(
-            positions[index - 1].bottom,
+        // Sender dimensions, or 4:3 for the GIF that has none.
+        const shapes = [480 / 320, 640 / 360, 4 / 3];
+        for (const [index, tile] of tiles.entries()) {
+          if (index > 0) {
+            expect(Math.abs(tile.top - tiles[0].top)).toBeLessThan(1);
+            expect(Math.abs(tile.bottom - tiles[0].bottom)).toBeLessThan(1);
+            expect(tile.left).toBeGreaterThan(tiles[index - 1].right);
+          }
+          expect(tile.left).toBeGreaterThanOrEqual(0);
+          expect(tile.right).toBeLessThanOrEqual(width);
+          const ratio = (tile.right - tile.left) / (tile.bottom - tile.top);
+          expect(Math.abs(ratio - shapes[index]) / shapes[index]).toBeLessThan(
+            0.03,
           );
+        }
+        for (const link of await links.all()) {
+          await expect(link.locator("img")).toHaveCSS("visibility", "visible");
+          await expect(link.locator("img")).toHaveCSS("object-fit", "cover");
+        }
         const emoji = page.locator(
           '[data-message-id="emoji-wrapped"] [data-single-emoji]',
         );
