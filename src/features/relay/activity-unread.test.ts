@@ -1,0 +1,257 @@
+import { expect, test, vi } from "vitest";
+import type { ReadIntent } from "./activity-api";
+import { createActivityStore } from "./activity-store";
+import { createActivityUnread } from "./activity-unread";
+import {
+  CHANNEL,
+  conversationRow,
+  DM,
+  hex,
+  memoryStorage,
+  scriptedRelay,
+  threadRow,
+  totals,
+} from "./activity-relay-fixture";
+import type { RelayEvent } from "./events";
+import type { InboxItem, InboxSnapshot } from "./inbox";
+import { keypair, message } from "./testing";
+import {
+  rowUnread,
+  type UnreadCapability,
+  type UnreadSnapshot,
+} from "./unread";
+
+const me = keypair();
+const peer = keypair();
+const ROOT_A = hex("1");
+const ROOT_B = hex("2");
+
+const inboxItem = (channelId: string, rootId?: string) =>
+  ({
+    id: rootId ?? channelId,
+    channelId,
+    target: rootId
+      ? { kind: "thread", channelId, rootId }
+      : { kind: "channel", channelId },
+    unreadCount: 1,
+    manual: false,
+  }) as unknown as InboxItem;
+
+/** NIP-RS with one unread channel, two threads and an Inbox of three. */
+function nipRs() {
+  const inbox: InboxSnapshot = {
+    status: "ready",
+    freshness: "observed",
+    items: [inboxItem(CHANNEL), inboxItem(CHANNEL, ROOT_A), inboxItem(DM)],
+  };
+  const snapshots = new Map<string, UnreadSnapshot>();
+  const ok = async () => ({
+    operationId: "op",
+    durability: "saved",
+    sync: "pending",
+  });
+  return {
+    inbox: () => inbox,
+    subscribeInbox: () => () => {},
+    snapshot: (target: { channelId: string }) => {
+      let snapshot = snapshots.get(target.channelId);
+      if (!snapshot) {
+        snapshot = {
+          target: { kind: "channel", channelId: target.channelId },
+          observedCount: 3,
+          attentionCount: 1,
+          coverage: "observed",
+          freshness: "observed",
+          manual: "none",
+          latestMessage: { id: hex("f"), createdAt: 9 },
+        };
+        snapshots.set(target.channelId, snapshot);
+      }
+      return snapshot;
+    },
+    subscribe: () => () => {},
+    activity: (channelId: string) => ({
+      channelId,
+      coverage: "observed",
+      freshness: "observed",
+      items: [ROOT_A, ROOT_B].map((rootId) => ({
+        channelId,
+        rootId,
+        unreadCount: 1,
+      })),
+    }),
+    subscribeActivity: () => () => {},
+    reading: () => ({
+      view() {},
+      observe: async () => {},
+      catchUp: async () => {},
+      dispose() {},
+    }),
+    markChannelRead: vi.fn(ok),
+    markAllChannelsRead: vi.fn(async () => []),
+    markUnreadLocal: vi.fn(ok),
+    markThrough: vi.fn(ok),
+    enterChannel: vi.fn(async () => {}),
+  } as unknown as UnreadCapability;
+}
+
+const ROWS = [
+  conversationRow(CHANNEL, { unread: false, preview: hex("a") }),
+  conversationRow(DM, { kind: "dm", unread: true, preview: hex("c") }),
+  threadRow(ROOT_A, CHANNEL, { unread: false }),
+  threadRow(ROOT_B, CHANNEL, { unread: true, preview: hex("b") }),
+];
+
+async function setup(events: RelayEvent[] = [], rows: unknown[] = ROWS) {
+  const relay = scriptedRelay();
+  relay.read({
+    rows,
+    totals: totals({ dm: 1, thread: 1 }),
+    next: null,
+    marker: "1.0",
+  });
+  const store = createActivityStore({
+    host: relay.host,
+    storage: memoryStorage(),
+  });
+  const sent: ReadIntent[][] = [];
+  const send = store.send;
+  store.send = async (intents) => {
+    sent.push([...intents]);
+    return send(intents);
+  };
+  const base = nipRs();
+  const byId = new Map(events.map((event) => [event.id, event]));
+  const unread = createActivityUnread({
+    base,
+    store,
+    viewer: me.pubkey,
+    event: (id) => byId.get(id),
+  });
+  return { relay, store, base, unread, sent, loaded: () => store.sync() };
+}
+
+test("before the list loads, NIP-RS answers unchanged", async () => {
+  const h = await setup();
+  expect(h.unread.inbox()).toBe(h.base.inbox());
+  expect(h.unread.snapshot({ kind: "channel", channelId: CHANNEL })).toBe(
+    h.base.snapshot({ kind: "channel", channelId: CHANNEL }),
+  );
+});
+
+test("rows read on the relay leave the Inbox and thread list", async () => {
+  const h = await setup();
+  await h.loaded();
+  expect(h.unread.inbox().items.map((item) => item.id)).toEqual([DM]);
+  expect(h.unread.activity(CHANNEL).items?.map((item) => item.rootId)).toEqual([
+    ROOT_B,
+  ]);
+  // The same snapshot until something changes.
+  expect(h.unread.inbox()).toBe(h.unread.inbox());
+  const channel = { kind: "channel", channelId: CHANNEL } as const;
+  expect(h.unread.snapshot(channel)).toBe(h.unread.snapshot(channel));
+  expect(h.unread.snapshot(channel).row).toEqual({
+    observedCount: 0,
+    attentionCount: 0,
+    threadCount: 1,
+    markedCount: 0,
+  });
+});
+
+test("a muted channel with a mention for you stays bold", async () => {
+  const h = await setup(
+    [],
+    [conversationRow(CHANNEL, { unread: false, muted: true })],
+  );
+  await h.loaded();
+  const channel = { kind: "channel", channelId: CHANNEL } as const;
+  const snapshot = h.unread.snapshot(channel);
+  expect(snapshot.row).toMatchObject({ observedCount: 3, attentionCount: 1 });
+  expect(rowUnread(snapshot, false, true)).toBe(true);
+});
+
+test("a channel read marks its timeline and its unread threads", async () => {
+  const h = await setup();
+  await h.loaded();
+  await h.unread.markChannelRead(CHANNEL);
+  expect(h.sent).toEqual([
+    [
+      {
+        type: "mark_through",
+        target: { channelId: CHANNEL },
+        messageId: hex("a"),
+      },
+      {
+        type: "mark_through",
+        target: { channelId: CHANNEL, rootId: ROOT_B },
+        messageId: hex("b"),
+      },
+    ],
+  ]);
+});
+
+test("mark all read sends one mark per unread row", async () => {
+  const h = await setup();
+  await h.loaded();
+  await h.unread.markAllChannelsRead();
+  expect(h.sent[0]?.map((intent) => intent.target)).toEqual([
+    { channelId: DM },
+    { channelId: CHANNEL, rootId: ROOT_B },
+  ]);
+});
+
+test("mark unread from a reply flags its thread from that message", async () => {
+  const reply = message(peer, CHANNEL, "reply", 5, [
+    ["e", ROOT_A, "", "root"],
+    ["e", ROOT_A, "", "reply"],
+  ]);
+  const h = await setup([reply]);
+  await h.loaded();
+  await h.unread.markUnreadLocal({
+    kind: "message",
+    channelId: CHANNEL,
+    messageId: reply.id,
+  });
+  expect(h.sent).toEqual([
+    [
+      {
+        type: "mark_unread",
+        target: { channelId: CHANNEL, rootId: ROOT_A },
+        messageId: reply.id,
+      },
+    ],
+  ]);
+});
+
+test("dwell reads only messages that tag you; bottom dwell marks through", async () => {
+  const plain = message(peer, CHANNEL, "hello", 5);
+  const mention = message(peer, CHANNEL, "hi", 6, [["p", me.pubkey]]);
+  const h = await setup([plain, mention]);
+  await h.loaded();
+  const reading = h.unread.reading(CHANNEL);
+  await reading.observe([plain.id, mention.id]);
+  await reading.catchUp(mention.id);
+  expect(h.sent).toEqual([
+    [
+      {
+        type: "mark_read",
+        target: { channelId: CHANNEL },
+        messageId: mention.id,
+      },
+    ],
+    [
+      {
+        type: "mark_through",
+        target: { channelId: CHANNEL },
+        messageId: mention.id,
+      },
+    ],
+  ]);
+});
+
+test("entering a channel sends nothing", async () => {
+  const h = await setup();
+  await h.loaded();
+  await h.unread.enterChannel(CHANNEL, true);
+  expect(h.sent).toEqual([]);
+});

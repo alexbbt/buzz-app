@@ -131,6 +131,25 @@ export function parseActivityRow(raw: unknown): ActivityRow | undefined {
   return Object.freeze({ ...identity, at: raw.at, preview, ...status });
 }
 
+/** A row back in its wire shape, so a list kept across restarts is parsed
+ * again by `parseActivityPage`, exactly as the relay's own pages are. */
+export function activityRowWire(row: ActivityRow) {
+  return {
+    kind: row.kind,
+    id: row.id,
+    channel_id: row.channelId,
+    ...(row.rootId ? { root_id: row.rootId } : {}),
+    at: row.at,
+    preview: row.preview && {
+      id: row.preview.id,
+      pubkey: row.preview.pubkey,
+      created_at: row.preview.createdAt,
+    },
+    unread: row.unread,
+    state: row.muted ? "muted" : "default",
+  };
+}
+
 const malformed = () => new Error("Relay read state is malformed");
 
 /** Rows of the kinds this client knows. On a list read a malformed one

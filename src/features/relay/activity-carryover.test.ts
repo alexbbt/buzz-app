@@ -1,0 +1,278 @@
+import { afterEach, expect, test, vi } from "vitest";
+import {
+  carryIntents,
+  createCarryover,
+  followMutes,
+  muteIntents,
+  nipRsSettled,
+  type CarryoverSource,
+} from "./activity-carryover";
+import { createActivityStore } from "./activity-store";
+import {
+  applied,
+  CHANNEL,
+  conversationRow,
+  DM,
+  memoryStorage,
+  ROOT,
+  scriptedRelay,
+  threadRow,
+  totals,
+} from "./activity-relay-fixture";
+import { EMPTY_READ_STATE, type ReadState } from "./read-state-model";
+import type { UnreadCapability, UnreadSnapshot } from "./unread";
+
+afterEach(() => vi.useRealTimers());
+
+const QUIET = "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e";
+
+/** NIP-RS as the carryover reads it: which channels show unread, and which
+ * threads it lists with unread replies. */
+function nipRs(
+  unread: Record<string, boolean>,
+  threads: Record<string, string[]> = {},
+  status: "loading" | "reconciled" | "error" = "reconciled",
+) {
+  const snapshot = (channelId: string): UnreadSnapshot => ({
+    target: { kind: "channel", channelId },
+    observedCount: unread[channelId] ? 2 : 0,
+    attentionCount: 0,
+    coverage: "observed",
+    freshness: "observed",
+    manual: "none",
+  });
+  return {
+    snapshot: (target: { channelId: string }) => snapshot(target.channelId),
+    activity: (channelId: string) => ({
+      channelId,
+      coverage: "observed",
+      freshness: "observed",
+      items: (threads[channelId] ?? []).map((rootId) => ({
+        channelId,
+        rootId,
+        latestMessageId: rootId,
+        authorId: rootId,
+        createdAt: 1,
+        preview: "",
+        unreadCount: 1,
+      })),
+    }),
+    sync: () => ({
+      capability: "frontier-sync",
+      status,
+      completeness: "snapshot",
+    }),
+    ensure: async () => {},
+    subscribeSync: () => () => {},
+  } as unknown as UnreadCapability;
+}
+
+function source(
+  base: UnreadCapability,
+  state: ReadState,
+  muted: ReadonlySet<string> | undefined,
+): CarryoverSource {
+  return {
+    base,
+    readState: () => state,
+    channels: () => [
+      { id: CHANNEL, dm: false },
+      { id: DM, dm: true },
+      { id: QUIET, dm: false },
+    ],
+    muted: () => muted,
+  };
+}
+
+async function loadedStore(rows: unknown[]) {
+  const relay = scriptedRelay();
+  const storage = memoryStorage();
+  relay.read({ rows, totals: totals(), next: null, marker: "1.0" });
+  const store = createActivityStore({ host: relay.host, storage });
+  await store.sync();
+  return { relay, store, storage };
+}
+
+const rows = [
+  conversationRow(CHANNEL, { unread: false }),
+  conversationRow(DM, { kind: "dm", unread: false }),
+  conversationRow(QUIET, { unread: false }),
+  threadRow(ROOT, CHANNEL, { unread: false }),
+];
+// CHANNEL and DM have NIP-RS state; QUIET has none.
+const stored: ReadState = {
+  frontiers: { [CHANNEL]: 5, [DM]: 5 },
+  overrides: {},
+};
+
+test("only scopes NIP-RS shows unread and stores state for are carried", async () => {
+  const { store } = await loadedStore(rows);
+  const base = nipRs(
+    { [CHANNEL]: true, [DM]: false, [QUIET]: true },
+    {
+      [CHANNEL]: [ROOT],
+    },
+  );
+  expect(carryIntents(source(base, stored, new Set()), store)).toEqual([
+    { type: "carry_unread", target: { channelId: CHANNEL } },
+    { type: "carry_unread", target: { channelId: CHANNEL, rootId: ROOT } },
+  ]);
+  // No stored state anywhere: nothing is carried, however unread it looks.
+  expect(
+    carryIntents(source(base, EMPTY_READ_STATE, new Set()), store),
+  ).toEqual([]);
+});
+
+test("a scope the relay does not list is never carried", async () => {
+  const { store } = await loadedStore([conversationRow(DM, { kind: "dm" })]);
+  const base = nipRs({ [CHANNEL]: true }, { [CHANNEL]: [ROOT] });
+  expect(carryIntents(source(base, stored, new Set()), store)).toEqual([]);
+});
+
+test("mutes move first, then the carryover, each once", async () => {
+  const { relay, store } = await loadedStore(rows);
+  const base = nipRs({ [CHANNEL]: true });
+  const carryover = createCarryover(source(base, stored, new Set([DM])), store);
+  relay.write(applied(1));
+  relay.write(applied(1));
+  await carryover.run();
+  expect(relay.writes().map((request) => request.body)).toEqual([
+    {
+      intents: [
+        { type: "set_state", target: { channel_id: DM }, state: "muted" },
+      ],
+    },
+    { intents: [{ type: "carry_unread", target: { channel_id: CHANNEL } }] },
+  ]);
+  expect(store.snapshot()).toMatchObject({ carried: true, mutesMoved: true });
+  await carryover.run();
+  expect(relay.writes()).toHaveLength(2);
+});
+
+test("the carryover waits for NIP-RS and the sidebar mutes", async () => {
+  const { relay, store } = await loadedStore(rows);
+  for (const [base, muted] of [
+    [nipRs({ [CHANNEL]: true }, {}, "loading"), new Set<string>()],
+    [nipRs({ [CHANNEL]: true }, {}, "error"), new Set<string>()],
+    [nipRs({ [CHANNEL]: true }), undefined],
+  ] as const) {
+    await createCarryover(source(base, stored, muted), store).run();
+  }
+  expect(relay.writes()).toEqual([]);
+  expect(store.snapshot().carried).toBe(false);
+});
+
+test("an unknown outcome is sent again; still unknown, the carryover backs off", async () => {
+  vi.useFakeTimers();
+  const { relay, store, storage } = await loadedStore(rows);
+  const base = nipRs({ [CHANNEL]: true, [DM]: true });
+  const unknown = { status: "unknown", retryable: true };
+  relay.write({ outcomes: ["applied", unknown] });
+  for (let attempt = 0; attempt < 2; attempt++)
+    relay.write({ outcomes: [unknown] });
+  // Each carry reads `since` afterwards.
+  for (let read = 0; read < 8; read++)
+    relay.read({ rows: [], totals: null, marker: "1.0" });
+  const carryover = createCarryover(
+    source(base, stored, new Set()),
+    store,
+    () => 1,
+  );
+  await carryover.run();
+  const sent = () =>
+    relay
+      .writes()
+      .map(
+        (request) => (request.body as { intents: unknown[] }).intents.length,
+      );
+  expect(sent()).toEqual([2, 1, 1]);
+  expect(store.snapshot().carried).toBe(false);
+  // A restart part-way carries over again, from what NIP-RS shows then.
+  const restarted = createActivityStore({ host: relay.host, storage });
+  expect(restarted.snapshot().carried).toBe(false);
+  // The read that carry started asks again at once; the backoff holds it.
+  await carryover.run();
+  expect(sent()).toEqual([2, 1, 1]);
+  // After it, the move runs again from what NIP-RS and the relay show.
+  relay.write(applied(2));
+  await vi.advanceTimersByTimeAsync(2000);
+  await carryover.run();
+  expect(sent()).toEqual([2, 1, 1, 2]);
+  expect(store.snapshot().carried).toBe(true);
+});
+
+test("a mute or unmute after the move is sent as set_state", async () => {
+  const { relay, store } = await loadedStore(rows);
+  store.settleMutes();
+  let muted = new Set([CHANNEL]);
+  const changed = followMutes(store, () => muted);
+  relay.write(applied(2));
+  muted = new Set([DM]);
+  changed();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(relay.writes().map((request) => request.body)).toEqual([
+    {
+      intents: [
+        { type: "set_state", target: { channel_id: DM }, state: "muted" },
+        {
+          type: "set_state",
+          target: { channel_id: CHANNEL },
+          state: "default",
+        },
+      ],
+    },
+  ]);
+});
+
+test("a mute change made while the move runs is sent once it is done", async () => {
+  const { relay, store } = await loadedStore(rows);
+  let muted = new Set([CHANNEL]);
+  const changed = followMutes(store, () => muted);
+  // Unmuted before the move settles: nothing goes yet.
+  muted = new Set();
+  changed();
+  store.settleMutes();
+  relay.write(applied(1));
+  changed();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(relay.writes().map((request) => request.body)).toEqual([
+    {
+      intents: [
+        {
+          type: "set_state",
+          target: { channel_id: CHANNEL },
+          state: "default",
+        },
+      ],
+    },
+  ]);
+});
+
+test("mute intents skip threads and conversations already muted", async () => {
+  const { store } = await loadedStore([
+    conversationRow(CHANNEL, { muted: true }),
+    conversationRow(DM, { kind: "dm" }),
+    threadRow(ROOT, CHANNEL),
+  ]);
+  expect(muteIntents(new Set([CHANNEL, DM]), store)).toEqual([
+    { type: "set_state", target: { channelId: DM }, state: "muted" },
+  ]);
+});
+
+test("NIP-RS is settled once loaded, or when the relay has no NIP-RS", () => {
+  const sync = (status: string, capability = "frontier-sync") =>
+    ({ capability, status, completeness: "unknown" }) as never;
+  expect(nipRsSettled(sync("reconciled"))).toBe(true);
+  expect(nipRsSettled(sync("loading"))).toBe(false);
+  expect(nipRsSettled(sync("error"))).toBe(false);
+  expect(nipRsSettled(sync("loading", "unsupported"))).toBe(true);
+  // `local` is settled only once a fetch found no history.
+  expect(nipRsSettled(sync("local"))).toBe(false);
+  expect(
+    nipRsSettled({
+      capability: "frontier-sync",
+      status: "local",
+      completeness: "snapshot",
+    }),
+  ).toBe(true);
+});

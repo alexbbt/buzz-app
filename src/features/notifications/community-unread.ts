@@ -5,6 +5,8 @@ import type { RelaySession } from "../relay/session";
 import { viewerMember } from "../relay/membership";
 import { rowUnread } from "../relay/unread";
 import type { OpenTarget } from "../navigation/targets";
+import type { ActivityState } from "../relay/activity-store";
+import type { ActivityTotals } from "../relay/activity-api";
 
 /** Notification gates: only conversations they allow count as unread. */
 export type UnreadGates = Readonly<{
@@ -15,6 +17,95 @@ export type UnreadGates = Readonly<{
 /** One community's unread, as its sidebar rows show it. `attention` counts
  * the rows' mentions, DMs and followed-thread replies. */
 export type CommunityUnread = Readonly<{ unread: boolean; attention: number }>;
+
+/** Which conversations a community's count covers, for the relay's
+ * totals: those its sidebar shows and the gates allow. */
+export type RelayCountScope = Readonly<{
+  counts(channelId: string): boolean;
+  /** A left-out channel's mentions as local evidence shows them; the relay's
+   * mention total can't be split by conversation. */
+  mentions(channelId: string): number | null | undefined;
+}>;
+
+/** A community's unread from the relay's `/buzz/v1` totals, once its list has
+ * loaded: attention is DMs, solo chats, thread rows and mentions summed (an
+ * interim rule; a reply that tags you counts in both its thread and
+ * mentions), and channels alone only make it unread. With a scope, the
+ * listed rows it leaves out (hidden, gated, or muted only in preferences)
+ * come off the totals. */
+export function relayCommunityUnread(
+  state: ActivityState,
+  scope?: RelayCountScope,
+): CommunityUnread | undefined {
+  const { totals } = state;
+  const loaded = state.status === "ready" || state.status === "stale";
+  if (!totals || !loaded) return;
+  const counts = scope ? withoutLeftOut(state, totals, scope) : totals;
+  const attention = counts.dm + counts.solo + counts.thread + counts.mention;
+  return { unread: attention + counts.channel > 0, attention };
+}
+
+function withoutLeftOut(
+  state: ActivityState,
+  totals: ActivityTotals,
+  scope: RelayCountScope,
+) {
+  const counts = { ...totals };
+  const left = new Set<string>();
+  for (const row of state.rows.values()) {
+    if (scope.counts(row.channelId)) continue;
+    if (row.kind === "channel") left.add(row.channelId);
+    if (row.unread) counts[row.kind] = Math.max(0, counts[row.kind] - 1);
+  }
+  for (const channelId of left)
+    counts.mention = Math.max(
+      0,
+      counts.mention - (scope.mentions(channelId) ?? 0),
+    );
+  return counts;
+}
+
+type Preferences = ReturnType<RelaySession["sidebarPreferences"]["snapshot"]>;
+
+/** The session's unread from the relay, when it serves `/buzz/v1` and its
+ * list has loaded, counting only `channels` and, until mutes have moved,
+ * leaving out channels muted in preferences; `stale` when the last read
+ * failed. Computed once per relay snapshot, preferences and roster: one store
+ * change wakes every channel's subscription, and each would walk every row. */
+function relayCounter(session: RelaySession) {
+  let last:
+    | {
+        key: readonly unknown[];
+        value: { state: CommunityUnread; stale: boolean } | undefined;
+      }
+    | undefined;
+  return (
+    channels: ReadonlyMap<string, unknown>,
+    preferences: Preferences,
+    roster: number,
+  ) => {
+    const relay = session.relayActivity?.snapshot();
+    // No roster yet: nothing to count against, so the local path decides.
+    if (!relay || !channels.size) return;
+    const key = [relay, preferences, roster];
+    if (last?.key.every((value, index) => value === key[index]))
+      return last.value;
+    const muted = new Set(preferences.data?.muted ?? []);
+    const state = relayCommunityUnread(relay, {
+      counts: (channelId) =>
+        channels.has(channelId) && (relay.mutesMoved || !muted.has(channelId)),
+      // A mention gets through a mute, as on the NIP-RS path.
+      mentions: (channelId) =>
+        channels.has(channelId)
+          ? 0
+          : session.unread.snapshot({ kind: "channel", channelId })
+              .attentionCount,
+    });
+    const value = state && { state, stale: relay.status === "stale" };
+    last = { key, value };
+    return value;
+  };
+}
 
 /** Observes one community session's existing unread evidence, never a new read
  * owner. `publish` gets `undefined` until confirmed mutes are known, so an
@@ -37,6 +128,8 @@ export function observeCommunityUnread(
   const channels = new Map<string, () => void>();
   const dms = new Set<string>();
   const scope = { viewer, communityOrigin };
+  const relayCount = relayCounter(session);
+  let rosterVersion = 0;
   const changed = () => {
     if (closed) return;
     const preferences = session.sidebarPreferences.snapshot();
@@ -44,6 +137,9 @@ export function observeCommunityUnread(
       return publish(undefined);
     if (known && session.live.snapshot().status !== "connected")
       return publish(undefined);
+    const relay = relayCount(channels, preferences, rosterVersion);
+    if (relay)
+      return publish(known && relay.stale ? undefined : relay.state, known);
     const muted = new Set(preferences.data?.muted ?? []);
     let unread = false;
     let attention = 0;
@@ -67,6 +163,7 @@ export function observeCommunityUnread(
   };
   const roster = () => {
     if (closed) return;
+    rosterVersion++;
     const ids = new Set(
       session.channels
         .list()
@@ -108,6 +205,7 @@ export function observeCommunityUnread(
   const stopRoster = session.channels.subscribeList(roster);
   const stopGates = gates?.subscribe(roster) ?? (() => {});
   const stopLive = known ? session.live.subscribe(changed) : () => {};
+  const stopRelay = session.relayActivity?.subscribe(changed) ?? (() => {});
   roster();
   return () => {
     if (closed) return;
@@ -116,6 +214,7 @@ export function observeCommunityUnread(
     stopRoster();
     stopGates();
     stopLive();
+    stopRelay();
     for (const stop of channels.values()) stop();
     channels.clear();
   };
