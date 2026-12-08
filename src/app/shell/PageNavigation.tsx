@@ -216,7 +216,14 @@ export function PageNavigation({
   return (
     <DndContext
       sensors={sensors}
-      collisionDetection={pointerWithin}
+      collisionDetection={(args) =>
+        pointerWithin({
+          ...args,
+          droppableContainers: args.droppableContainers.filter(
+            ({ node }) => !node.current?.inert,
+          ),
+        })
+      }
       accessibility={{ container: document.body }}
       onDragStart={({ active }) => setDragging(String(active.id))}
       onDragOver={({ over }) => setOver(over ? String(over.id) : undefined)}
@@ -315,6 +322,7 @@ function PluginPageRow({
       <ContextMenuTrigger
         ref={rowRef}
         className="shell-pinned-page"
+        data-card-row=""
         data-dragging={drag.isDragging || undefined}
         onPointerDownCapture={(event) => {
           if (

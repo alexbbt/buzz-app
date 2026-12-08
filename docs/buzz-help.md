@@ -98,9 +98,10 @@ if that desktop app is up and running.
   **Small** (default), **Medium** and **Large**. Interface size scales them with
   the text.
 - **Left Sidebar**: a stack of cards. The **Plugins** card includes your pinned
-  plugin pages. Choose **See all** at the bottom of **Plugins** to open or pin
-  other plugins. Drag pinned rows to reorder them. Right-click a plugin row or
-  open its ⋯ menu for pin and move actions. Then come **Solo**,
+  plugin pages. Drag the bottom grip to change how many rows the card shows.
+  Choose **See all** to browse every plugin page in the sidebar. Drag pinned
+  rows to reorder them. Right-click a plugin row or open its ⋯ menu for pin and
+  move actions. Then come **Solo**,
   **Favorites**, your workspaces (which organize groups of channels/chats/dms),
   **Team** and **Direct messages**, with "new" buttons for creating more of the
   same. Cards that plugins add, including extra Solo sections, start at the

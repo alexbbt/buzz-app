@@ -612,7 +612,6 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
   const pluginNavigation = usePluginNavigation({
     plugins,
     pages: startup === "ready" ? route.pages : noPages,
-    selected: workspace.selected,
   });
   const presentation = workspace.page
     ? pagePresentation(workspace.page)
@@ -1065,7 +1064,6 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
           pages={startup === "ready" ? route.pages : []}
           pluginPins={pluginNavigation.pins}
           reorderPluginPins={pluginNavigation.reorder}
-          unpinnedPluginPages={pluginNavigation.unpinned}
           changePluginPin={pluginNavigation.pin}
           managePlugins={managePlugins}
           selected={workspace.selected}

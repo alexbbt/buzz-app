@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { RegisteredPage } from "../../features/pages/service";
 import type { PluginManager } from "../../plugins/manager";
-import type { UnpinnedPluginPage } from "../../features/sidebar/pages-menu";
-import { PageIcon } from "./PageIcon";
 import {
   pinPluginsTurnedOn,
   savePluginPins,
@@ -12,19 +10,16 @@ import {
   addPinsByLabel,
   orderPages,
   listsInSidebar,
-  pagePresentation,
   resolvePluginPins,
 } from "./presentation";
 
-/** The Plugins card's pins and unpinned page shortcuts. */
+/** The Plugins card's saved pins. */
 export function usePluginNavigation({
   plugins,
   pages,
-  selected,
 }: {
   plugins: PluginManager;
   pages: readonly RegisteredPage[];
-  selected: string;
 }) {
   const { configuration, activation } = useSyncExternalStore(
     plugins.subscribe,
@@ -71,27 +66,6 @@ export function usePluginNavigation({
     );
   }, [catalog, activation, pins, ready, sidebarPages]);
 
-  const unpinned = useMemo<readonly UnpinnedPluginPage[]>(
-    () =>
-      pins
-        ? sidebarPages
-            .filter(
-              ({ key, pluginId }) =>
-                key !== selected && !pins.includes(pluginId),
-            )
-            .map((page) => {
-              const { label, icon, image } = pagePresentation(page);
-              return {
-                key: page.key,
-                pluginId: page.pluginId,
-                label,
-                icon: <PageIcon icon={icon} image={image} size={14} />,
-              };
-            })
-        : [],
-    [pins, sidebarPages, selected],
-  );
-
   const pin = useCallback(
     (id: string, on: boolean) => {
       const current = pins ?? [];
@@ -112,5 +86,5 @@ export function usePluginNavigation({
     },
     [pins],
   );
-  return { pins, unpinned, pin, reorder };
+  return { pins, pin, reorder };
 }

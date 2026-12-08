@@ -84,7 +84,11 @@ export function answerShownCommunities() {
  */
 const tourStartKeys = [tourStartKey, sizesKey] as const;
 
-export function useSidebarCardSize(scope: string, card: string) {
+export function useSidebarCardSize(
+  scope: string,
+  card: string,
+  { defaultFull = false } = {},
+) {
   const seen = useSeen();
   const subscribeSizes = useCallback(
     (change: () => void) => subscribeView(scope, change, sizesKey),
@@ -138,9 +142,10 @@ export function useSidebarCardSize(scope: string, card: string) {
   // new account's cards full.
   const provisional =
     saved === undefined &&
+    !defaultFull &&
     card !== "solo" &&
     ((start === "earlier" && earlierPerson) || held);
-  const size = provisional ? ALL : saved;
+  const size = saved ?? (defaultFull || provisional ? ALL : undefined);
   const resize = useCallback(
     (next: number | undefined) => {
       const { [card]: _, ...rest } = savedSizes(scope);
@@ -178,6 +183,8 @@ export function SidebarCardResize({
   onToggle,
   tidy,
   onSeeMore,
+  hasOverflow = false,
+  itemLabel = "conversations",
   away = false,
   children,
 }: {
@@ -193,6 +200,9 @@ export function SidebarCardResize({
   tidy?: { key: string; keep(): void } | undefined;
   /** Show every conversation, from "See all" under the last one that shows. */
   onSeeMore?: ((opener: HTMLElement) => void) | undefined;
+  /** The full view also includes rows that don't appear in this card. */
+  hasOverflow?: boolean | undefined;
+  itemLabel?: string | undefined;
   /**
    * The rows show elsewhere (the open card), so they render only there: the
    * card holds its place, and what it shows, until they come back.
@@ -241,7 +251,7 @@ export function SidebarCardResize({
   const action =
     waiting.count > 0
       ? "unread"
-      : onSeeMore && shown < count
+      : onSeeMore && (hasOverflow || shown < count)
         ? "see-all"
         : undefined;
   // The last row had focus when its action changed or went away (its last
@@ -458,7 +468,11 @@ export function SidebarCardResize({
               <NavigationItem
                 key="see-all"
                 label="See all"
-                aria-label={`See all in ${label}, ${count} conversations`}
+                aria-label={
+                  hasOverflow
+                    ? `See all in ${label}`
+                    : `See all in ${label}, ${count} ${itemLabel}`
+                }
                 icon={
                   <span className="shell-page-icon" aria-hidden="true">
                     <DotsThreeIcon size={16} strokeWidth={2.5} />
@@ -497,7 +511,7 @@ export function SidebarCardResize({
             aria-valuemin={1}
             aria-valuemax={count}
             aria-valuenow={shown}
-            aria-valuetext={`${shown} of ${count} conversations`}
+            aria-valuetext={`${shown} of ${count} ${itemLabel}`}
             // Rows past the edge keep the handle showing, so the card reads
             // as having more.
             data-more={shown < count ? "" : undefined}

@@ -1,8 +1,5 @@
 import { SIDEBAR_PAGES_SECTION } from "../../features/relay/sidebar-preferences";
-import {
-  PluginsMenuActions,
-  type UnpinnedPluginPage,
-} from "../../features/sidebar/pages-menu";
+import { PluginsSidebarContext } from "../../features/sidebar/plugin-sidebar";
 import {
   SidebarViewMenuItems,
   type SidebarViewFilter,
@@ -36,7 +33,6 @@ import {
   CaretDownIcon,
   DotsThreeIcon,
   GearIcon,
-  PinIcon,
   PlusIcon,
   TrashIcon,
 } from "../../shared/design-system/icons";
@@ -45,7 +41,6 @@ import { Button } from "../../shared/design-system/ui/Button";
 import { Dialog } from "../../shared/design-system/ui/Dialog";
 import { Field } from "../../shared/design-system/ui/Field";
 import { Input } from "../../shared/design-system/ui/Input";
-import { NavigationItem } from "../../shared/design-system/ui/NavigationItem";
 import { NavigationSectionHeading } from "../../shared/design-system/ui/NavigationSection";
 import type { RelaySession } from "../../features/relay/session";
 import { SidebarGroupIcon } from "./SidebarGroupIcon";
@@ -188,14 +183,9 @@ export function SidebarSection({
     iconView && heightScope ? { value: display, set: setDisplay } : undefined;
   // View choices stay reachable when the card's own actions are hidden.
   const viewChoices = !!(sort || unreadsFirstChoice || filter || displayChoice);
-  const pluginActions = useContext(PluginsMenuActions);
+  const plugins = useContext(PluginsSidebarContext);
   const isPluginsSection = sectionKey === SIDEBAR_PAGES_SECTION;
-  const {
-    manage: managePlugins,
-    unpinned,
-    pin,
-    openPage,
-  } = isPluginsSection ? pluginActions : {};
+  const managePlugins = isPluginsSection ? plugins.manage : undefined;
   const showMenu = !hideMoreActions || viewChoices || !!managePlugins;
   if (!showMenu && menuOpen) setMenuOpen(false);
   const [removeOpen, setRemoveOpen] = useState(false);
@@ -529,14 +519,17 @@ export function SidebarSection({
             </SidebarCardDisplayContext.Provider>
           </div>
         ) : heightScope ? (
-          <ResizableRows scope={heightScope} card={sectionKey} label={title}>
+          <ResizableRows
+            scope={heightScope}
+            card={sectionKey}
+            label={title}
+            hasOverflow={isPluginsSection && plugins.hasOverflow}
+            itemLabel={isPluginsSection ? "plugin pages" : undefined}
+          >
             {children}
           </ResizableRows>
         ) : (
           <div>{children}</div>
-        )}
-        {unpinned && openPage && (
-          <PluginsOverflow pages={unpinned} openPage={openPage} pin={pin} />
         )}
       </div>
       {heightScope && open && (
@@ -547,7 +540,9 @@ export function SidebarSection({
           actions={inSubnav ? headingActions : undefined}
           editor={inSubnav ? nameEditor : undefined}
         >
-          {display === "icons" ? (
+          {isPluginsSection ? (
+            plugins.fullList
+          ) : display === "icons" ? (
             <div className={styles.cardTiles} data-card-display="icons">
               <SidebarCardDisplayContext.Provider value="icons">
                 {children}
@@ -562,103 +557,24 @@ export function SidebarSection({
   );
 }
 
-function PluginsOverflow({
-  pages,
-  openPage,
-  pin,
-}: {
-  pages: readonly UnpinnedPluginPage[];
-  openPage(key: string): void;
-  pin: ((id: string) => void) | undefined;
-}) {
-  const trigger = useRef<HTMLButtonElement>(null);
-  const openingPlugin = useRef(false);
-  const [open, setOpen] = useState(false);
-  const empty = pages.length === 0;
-  if (empty && open) setOpen(false);
-
-  return (
-    <div hidden={empty} className="mt-1">
-      <MenuRoot
-        open={open}
-        onOpenChange={(next) => {
-          if (next) openingPlugin.current = false;
-          setOpen(next);
-        }}
-      >
-        <MenuTrigger
-          ref={trigger}
-          render={
-            <NavigationItem
-              label="See all"
-              aria-label="See all in Plugins"
-              icon={
-                <span className="shell-page-icon">
-                  <DotsThreeIcon size={16} strokeWidth={2.5} />
-                </span>
-              }
-            />
-          }
-        />
-        <MenuPopup
-          side="right"
-          align="start"
-          aria-label="Other plugins"
-          finalFocus={() => {
-            if (openingPlugin.current)
-              return document.getElementById("main-content") ?? true;
-            if (empty)
-              return (
-                trigger.current
-                  ?.closest("[data-sidebar-section]")
-                  ?.querySelector<HTMLElement>("summary") ?? false
-              );
-            return true;
-          }}
-        >
-          {pages.map(({ key, pluginId, label, icon }) => (
-            <div key={key} className={styles.pluginMenuRow} role="presentation">
-              <MenuItem
-                data-open-plugin=""
-                onClick={() => {
-                  openingPlugin.current = true;
-                  openPage(key);
-                }}
-              >
-                <MenuIcon>{icon}</MenuIcon>
-                <span className="min-w-0 truncate">{label}</span>
-              </MenuItem>
-              {pin && (
-                <MenuItem
-                  data-pin-plugin=""
-                  aria-label={`Pin ${label}`}
-                  onClick={() => pin(pluginId)}
-                >
-                  <MenuIcon>
-                    <PinIcon size={14} />
-                  </MenuIcon>
-                </MenuItem>
-              )}
-            </div>
-          ))}
-        </MenuPopup>
-      </MenuRoot>
-    </div>
-  );
-}
-
 function ResizableRows({
   scope,
   card,
   label,
+  hasOverflow,
+  itemLabel,
   children,
 }: {
   scope: string;
   card: string;
   label: string;
+  hasOverflow?: boolean | undefined;
+  itemLabel?: string | undefined;
   children: ReactNode;
 }) {
-  const [size, resize, toggle, tidy] = useSidebarCardSize(scope, card);
+  const [size, resize, toggle, tidy] = useSidebarCardSize(scope, card, {
+    defaultFull: card === SIDEBAR_PAGES_SECTION,
+  });
   const subnav = useSidebarSubnav();
   return (
     <SidebarCardResize
@@ -667,6 +583,8 @@ function ResizableRows({
       onResize={resize}
       onToggle={toggle}
       tidy={tidy}
+      hasOverflow={hasOverflow}
+      itemLabel={itemLabel}
       onSeeMore={subnav && ((opener) => subnav.show(card, opener))}
       away={subnav?.card === card}
     >

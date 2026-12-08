@@ -136,78 +136,68 @@ test("pinned pages reorder by dragging and offer Unpin with the move actions", a
   await expect(agentsMenuTrigger).toBeFocused();
 });
 
-test("See all opens and pins plugins from the overflow", async ({
+test("See all fills the sidebar with pinned and unpinned plugin pages", async ({
   page,
   app,
 }) => {
   await page.addInitScript(() => {
-    localStorage.setItem('buzz-view.v1:["shell","plugin-pins"]', "[]");
+    localStorage.setItem(
+      'buzz-view.v1:["shell","plugin-pins"]',
+      '["buzz.drafts-and-sent","buzz.reminders"]',
+    );
+    localStorage.setItem(
+      "buzzodz.plugins.v1",
+      JSON.stringify({
+        version: 3,
+        enabled: { "buzz.reminders": true, "buzz.drafts-and-sent": true },
+      }),
+    );
   });
   await page.goto(app.origin);
   await openPage(page, "Messages");
   const pages = page.getByRole("navigation", { name: "Pages", exact: true });
-  await expect(
-    pages.getByRole("button", { name: "Agents", exact: true }),
-  ).toHaveCount(0);
+  const row = (name) => pages.getByRole("button", { name, exact: true });
+  const seeAll = page.getByRole("button", { name: /^See all in Plugins/ });
+  const grip = page.getByRole("separator", { name: /^Resize Plugins/ });
 
-  const seeAll = page.getByRole("button", { name: "See all in Plugins" });
+  await expect(row("Reminders")).toBeVisible();
+  await expect(row("Agents")).toHaveCount(0);
+  await grip.press("ArrowUp");
+  await expect(row("Drafts & sent")).toBeVisible();
+  await expect(row("Reminders")).not.toBeInViewport();
+
   await seeAll.press("Enter");
-  const overflowMenu = page.getByRole("menu", {
-    name: "Other plugins",
-  });
-  const agentsItem = overflowMenu.getByRole("menuitem", {
-    name: "Agents",
-    exact: true,
-  });
-  await agentsItem.press("Enter");
-  await expect(
-    pages.getByRole("button", { name: "Agents", exact: true }),
-  ).toHaveAttribute("aria-current", "page");
+  const back = page.getByRole("button", { name: "Back from Plugins" });
+  await expect(back).toBeFocused();
+  await expect(row("Drafts & sent")).toBeVisible();
+  await expect(row("Reminders")).toBeVisible();
+  await expect(row("Agents")).toBeVisible();
+
+  await row("Agents").press("Enter");
+  await expect(row("Agents")).toHaveAttribute("aria-current", "page");
+  await expect(back).toBeVisible();
   const main = page.locator("#main-content");
-  await expect
-    .poll(() =>
-      main.evaluate((element) => element.contains(document.activeElement)),
-    )
-    .toBe(true);
-  await openPage(page, "Messages");
-  await expect(
-    pages.getByRole("button", { name: "Agents", exact: true }),
-  ).toHaveCount(0);
-
-  await seeAll.press("Enter");
-  const pinAgents = overflowMenu.getByRole("menuitem", {
-    name: "Pin Agents",
-    exact: true,
+  await expect(main).toBeFocused();
+  await row("Agents").click({ button: "right" });
+  const actions = page.getByRole("menu", { name: "Actions for Agents" });
+  await page.getByRole("menuitem", { name: "Pin", exact: true }).click();
+  await expect(actions).toBeHidden();
+  const agentsActions = page.getByRole("button", {
+    name: "More actions for Agents",
   });
-  await agentsItem.hover();
-  await pinAgents.click();
-  await expect(overflowMenu).toBeHidden();
+  await agentsActions.press("Enter");
   await expect(
-    pages.getByRole("button", { name: "Agents", exact: true }),
-  ).not.toHaveAttribute("aria-current", "page");
-  await expect(
-    pages.getByRole("button", { name: "Agents", exact: true }),
+    page.getByRole("menuitem", { name: "Unpin", exact: true }),
   ).toBeVisible();
-  await seeAll.press("Enter");
-  await expect(overflowMenu).toBeVisible();
-  await expect(agentsItem).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(overflowMenu).toBeHidden();
-  const trigger = page.getByRole("button", {
-    name: "More actions for Plugins",
-    exact: true,
-  });
-  await trigger.press("Enter");
-  const menu = page.getByRole("menu", { name: "More actions for Plugins" });
-  await expect(
-    menu.getByRole("menuitem", { name: "Manage plugins", exact: true }),
-  ).toBeVisible();
-  await expect(
-    menu.getByRole("menuitem", { name: "Agents", exact: true }),
-  ).toHaveCount(0);
+  await expect(actions).toBeHidden();
+  await back.press("Enter");
+  await expect(seeAll).toBeFocused();
+  await expect(back).toHaveCount(0);
+  await expect(row("Reminders")).not.toBeInViewport();
 });
 
-test("the narrow overflow menu returns focus to See all", async ({
+test("the narrow full Plugins view returns focus to See all", async ({
   page,
   app,
 }) => {
@@ -220,15 +210,12 @@ test("the narrow overflow menu returns focus to See all", async ({
   await page
     .getByRole("button", { name: "Show navigation", exact: true })
     .click();
-  const trigger = page.getByRole("button", {
-    name: "See all in Plugins",
-    exact: true,
-  });
+  const trigger = page.getByRole("button", { name: /^See all in Plugins/ });
   await trigger.press("Enter");
-  const menu = page.getByRole("menu", { name: "Other plugins" });
-  await expect(menu).toBeVisible();
+  const back = page.getByRole("button", { name: "Back from Plugins" });
+  await expect(back).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(menu).toBeHidden();
+  await expect(back).toHaveCount(0);
   await expect(trigger).toBeFocused();
 });
 

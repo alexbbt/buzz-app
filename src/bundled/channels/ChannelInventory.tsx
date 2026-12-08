@@ -2455,6 +2455,7 @@ export function ChannelInventory({
                         move={sectionMove(section.key)}
                         sectionKey={section.key}
                         title={section.title}
+                        heightScope={scope}
                         hideMoreActions={!orderWritable}
                         open={!sidebar.collapsed.includes(section.key)}
                         onToggle={(open) => sidebar.toggle(section.key, open)}

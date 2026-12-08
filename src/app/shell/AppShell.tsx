@@ -1,7 +1,4 @@
-import {
-  PluginsMenuActions,
-  type UnpinnedPluginPage,
-} from "../../features/sidebar/pages-menu";
+import { PluginsSidebarContext } from "../../features/sidebar/plugin-sidebar";
 import { useToastClearance } from "../../shared/design-system/ui/Toast";
 import { ActivityNavigationProvider } from "./ActivityNavigation";
 import { PageNavigation } from "./PageNavigation";
@@ -9,6 +6,7 @@ import {
   navigationOwner,
   listsInSidebar,
   pinnedPages,
+  orderPages,
   legacySidebarAvailable,
 } from "./presentation";
 import {
@@ -105,7 +103,6 @@ function AppShellContent({
   creationInSidebar = true,
   pluginPins,
   reorderPluginPins,
-  unpinnedPluginPages,
   changePluginPin,
   managePlugins,
   children,
@@ -125,7 +122,6 @@ function AppShellContent({
   /** Plugin ids pinned to the Plugins card, in order; undefined lists every page. */
   pluginPins?: readonly string[] | undefined;
   reorderPluginPins?: ((ids: readonly string[]) => void) | undefined;
-  unpinnedPluginPages?: readonly UnpinnedPluginPage[] | undefined;
   changePluginPin?: ((id: string, pinned: boolean) => void) | undefined;
   managePlugins?: (() => void) | undefined;
   sidebarAvailable?: boolean;
@@ -283,48 +279,53 @@ function AppShellContent({
   // sidebar subtree instead of re-rendering every row on each click.
   const navigation = useMemo(() => {
     // Sidebars retain their documented app-link and creation slots.
-    const sidebarPages = pinnedPages(
-      pages.filter(listsInSidebar),
-      pluginPins,
-      selected,
+    const pluginPages = pages.filter(listsInSidebar);
+    const sidebarPages = pinnedPages(pluginPages, pluginPins, selected);
+    const pins = pinnedPages(pluginPages, pluginPins, "");
+    const pinnedKeys = new Set(pins.map(({ key }) => key));
+    const overflow = orderPages(pluginPages).filter(
+      ({ key }) => !pinnedKeys.has(key),
+    );
+    const pinControls =
+      pluginPins && changePluginPin && reorderPluginPins
+        ? {
+            order: pluginPins,
+            reorder: reorderPluginPins,
+            change: changePluginPin,
+          }
+        : undefined;
+    const pageList = (
+      entries: readonly RegisteredPage[],
+      previews: boolean,
+    ) => (
+      <nav aria-label="Pages" className="shell-pages">
+        <PageNavigation
+          pages={entries}
+          selected={selected}
+          onSelect={onSelect}
+          previews={previews}
+          pinControls={pinControls}
+        />
+      </nav>
     );
     const content = sidebar
       ? sidebar(
-          (sidebarPages.length > 0 ||
-            !!unpinnedPluginPages?.length ||
-            !!managePlugins) && (
-            <nav aria-label="Pages" className="shell-pages">
-              <PageNavigation
-                pages={sidebarPages}
-                selected={selected}
-                onSelect={onSelect}
-                previews
-                pinControls={
-                  pluginPins && changePluginPin && reorderPluginPins
-                    ? {
-                        order: pluginPins,
-                        reorder: reorderPluginPins,
-                        change: changePluginPin,
-                      }
-                    : undefined
-                }
-              />
-            </nav>
-          ),
+          (pluginPages.length > 0 || !!managePlugins) &&
+            pageList(sidebarPages, true),
           creationInNavigation ? <div ref={setCreationContainer} /> : null,
         )
       : null;
     return (
-      <PluginsMenuActions.Provider
+      <PluginsSidebarContext.Provider
         value={{
           manage: managePlugins,
-          unpinned: unpinnedPluginPages,
-          pin: changePluginPin ? (id) => changePluginPin(id, true) : undefined,
-          openPage: onSelect,
+          fullList:
+            pluginPages.length > 0 && pageList([...pins, ...overflow], false),
+          hasOverflow: pluginPages.length > sidebarPages.length,
         }}
       >
         {content}
-      </PluginsMenuActions.Provider>
+      </PluginsSidebarContext.Provider>
     );
   }, [
     pages,
@@ -334,7 +335,6 @@ function AppShellContent({
     creationInNavigation,
     pluginPins,
     reorderPluginPins,
-    unpinnedPluginPages,
     changePluginPin,
     managePlugins,
   ]);
