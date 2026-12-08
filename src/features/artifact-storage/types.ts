@@ -58,8 +58,23 @@ export type ArtifactImport = Readonly<{
   marker?: string;
 }>;
 export type ArtifactCollectionChange =
-  | Readonly<{ ids: readonly string[] }>
+  | Readonly<{
+      ids: readonly string[];
+      /**
+       * The entry revision after the commit, aligned with ids. A coalesced hint
+       * has each ID's highest revision. Absent when any merged commit lacked one.
+       */
+      revisions?: readonly number[];
+    }>
   | Readonly<{ reset: true }>;
+/**
+ * A committed entry. The revision counts commits to this entry and restarts
+ * after a purge. A reset hint covers that restart.
+ */
+export type ArtifactCommit = Readonly<{
+  revision: number;
+  entry: ArtifactEntry;
+}>;
 export type ArtifactCollection = {
   readonly scope: Readonly<{
     viewer: string;
@@ -92,10 +107,15 @@ export type ArtifactCollection = {
   ): () => void;
   preferences: {
     get(id: string): Promise<JsonValue | undefined>;
+    /**
+     * Resolves with the commit, or undefined when nothing changed. Its entry
+     * shares objects with the value that change returned. Older hosts resolve
+     * undefined.
+     */
     update(
       id: string,
       change: (current: JsonValue | undefined) => JsonValue,
-    ): Promise<void>;
+    ): Promise<ArtifactCommit | undefined>;
   };
   /** Inserts absent refreshs and preferences. Retries preserve later edits. */
   importBatch(batch: ArtifactImport): Promise<void>;

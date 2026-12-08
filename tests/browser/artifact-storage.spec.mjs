@@ -2267,9 +2267,11 @@ test("emits only changed IDs after commit and keeps metadata notifications", asy
       preferences: [{ id: "a", value: { pinned: true } }],
       marker: "done",
     });
-    await c.preferences.update("a", (current) => current);
-    await c.preferences.update("a", (current) => {
+    const unchanged = await c.preferences.update("a", (current) => current);
+    let returned;
+    const commit = await c.preferences.update("a", (current) => {
       current.pinned = true;
+      returned = current;
       return current;
     });
     const refresh = await c.beginRefresh("all");
@@ -2333,14 +2335,27 @@ test("emits only changed IDs after commit and keeps metadata notifications", asy
       rolledBack,
       current,
       rowsPresent: rows.every(Boolean),
+      unchanged,
+      commit,
+      sharesReturnedValue: commit.entry.preference === returned,
     };
   });
+  // Each entry commit advances its revision, also twice in one transaction.
   expect(result.changes).toEqual([
-    { ids: ["a", "b"] },
-    { ids: ["a"] },
-    { ids: ["a"] },
-    { ids: ["a"] },
+    { ids: ["a", "b"], revisions: [2, 1] },
+    { ids: ["a"], revisions: [3] },
+    { ids: ["a"], revisions: [5] },
+    { ids: ["a"], revisions: [6] },
   ]);
+  expect(result.unchanged).toBeUndefined();
+  expect(result.commit).toEqual({
+    revision: 3,
+    entry: {
+      record: { id: "a", availability: { state: "unknown" }, local: {} },
+      preference: { pinned: true },
+    },
+  });
+  expect(result.sharesReturnedValue).toBe(true);
   expect(result.legacy).toBe(11);
   expect(result.rollback).toBe("Artifact revision changed");
   expect(result.rolledBack).toBeUndefined();
@@ -2418,11 +2433,14 @@ test("delivers hints to same-collection handles and windows with isolated scopes
     saved: true,
   });
   expect(await other.evaluate(() => window.hints)).toEqual([
-    { ids: ["a"] },
-    { ids: ["barrier"] },
+    { ids: ["a"], revisions: [1] },
+    { ids: ["barrier"], revisions: [1] },
   ]);
   expect(local).toEqual({
-    hints: [{ ids: ["a"] }, { ids: ["barrier"] }],
+    hints: [
+      { ids: ["a"], revisions: [1] },
+      { ids: ["barrier"], revisions: [1] },
+    ],
     leaks: [],
   });
 });
@@ -2455,6 +2473,8 @@ test("resets for legacy delivery, lifecycle gaps, upgrades and removals", async 
       null,
       { version: 42 },
       { version: 1, change: { ids: [1] } },
+      // A sender with invalid revisions still names its changed IDs.
+      { version: 1, change: { ids: ["a"], revisions: [0] } },
     ]) {
       const received = notification();
       channel.postMessage(data);
@@ -2487,9 +2507,14 @@ test("resets for legacy delivery, lifecycle gaps, upgrades and removals", async 
     channel.close();
     return { hints, stale, removal, removed };
   });
-  expect(result.hints).toEqual(
-    Array.from({ length: 5 }, () => ({ reset: true })),
-  );
+  expect(result.hints).toEqual([
+    { reset: true },
+    { reset: true },
+    { reset: true },
+    { ids: ["a"] },
+    { reset: true },
+    { reset: true },
+  ]);
   expect(result.stale).toBe("Artifact collection version changed");
   expect(result.removal).toEqual({ reset: true });
   expect(result.removed).toBeUndefined();
@@ -2555,7 +2580,7 @@ test("bounds a 5000-record hint and updates one entry without rescanning", async
     }
   });
   expect(result.initial).toEqual([{ reset: true }]);
-  expect(result.hints).toEqual([{ ids: ["task-2500"] }]);
+  expect(result.hints).toEqual([{ ids: ["task-2500"], revisions: [2] }]);
   expect(result.rows).toBe(1);
   expect(result.preference).toEqual({ pinned: true });
   expect(result.gets).toBe(6);

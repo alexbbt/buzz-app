@@ -4,6 +4,7 @@ import type {
   ArtifactBatch,
   ArtifactCollectionChange,
   ArtifactCollectionDefinition,
+  ArtifactCommit,
   ArtifactEntry,
   ArtifactImport,
   ArtifactIndex,
@@ -22,6 +23,8 @@ type Row = {
   scope: string;
   collection: string;
   id: string;
+  /** Absent on rows from older hosts, which count as revision 0. */
+  revision?: number;
 };
 type StoredPreference = { value: JsonValue };
 type PageRow = { id: string; order: string };
@@ -42,6 +45,8 @@ const MAX_CHANGE_CHARACTERS = 16_384;
 const MAX_LOOKUP_IDS = 1000;
 function changeBuffer() {
   let ids = new Set<string>();
+  let revisions = new Map<string, number>();
+  let revised = true;
   let characters = 0;
   let reset = false;
   return {
@@ -49,7 +54,10 @@ function changeBuffer() {
       if (reset) return;
       if ("reset" in change) reset = true;
       else
-        for (const id of change.ids) {
+        for (const [index, id] of change.ids.entries()) {
+          const revision = change.revisions?.[index];
+          if (revision === undefined) revised = false;
+          else revisions.set(id, Math.max(revisions.get(id) ?? 0, revision));
           if (ids.has(id)) continue;
           characters += id.length;
           if (
@@ -64,12 +72,24 @@ function changeBuffer() {
       if (reset) ids.clear();
     },
     take(): ArtifactCollectionChange | undefined {
+      const list = [...ids];
       const change = reset
         ? Object.freeze({ reset: true as const })
-        : ids.size
-          ? Object.freeze({ ids: Object.freeze([...ids]) })
+        : list.length
+          ? Object.freeze({
+              ids: Object.freeze(list),
+              ...(revised
+                ? {
+                    revisions: Object.freeze(
+                      list.map((id) => revisions.get(id) ?? 0),
+                    ),
+                  }
+                : {}),
+            })
           : undefined;
       ids = new Set();
+      revisions = new Map();
+      revised = true;
       characters = 0;
       reset = false;
       return change;
@@ -96,8 +116,18 @@ function receivedChange(data: unknown): ArtifactCollectionChange | undefined {
       change.ids.length <= MAX_CHANGE_IDS &&
       change.ids.every((id) => typeof id === "string" && id.length > 0)
     ) {
+      const revisions =
+        "revisions" in change &&
+        Array.isArray(change.revisions) &&
+        change.revisions.length === change.ids.length &&
+        change.revisions.every(
+          (revision) => Number.isSafeInteger(revision) && revision > 0,
+        )
+          ? (change.revisions as number[])
+          : undefined;
       const buffer = changeBuffer();
-      buffer.add({ ids: change.ids });
+      // A sender without valid revisions still names its changed IDs.
+      buffer.add({ ids: change.ids, ...(revisions ? { revisions } : {}) });
       return buffer.take();
     }
   }
@@ -530,7 +560,7 @@ export function createArtifactStore(viewer: string, relay: string) {
         row: Row,
         preference: JsonValue | undefined,
       ) => { row: Row; preference?: JsonValue },
-      next: () => void,
+      next: (commit?: ArtifactCommit) => void,
       changes: ReturnType<typeof changeBuffer>,
     ) {
       if (!id) throw new Error("Artifact identity is empty");
@@ -559,8 +589,9 @@ export function createArtifactStore(viewer: string, relay: string) {
               next();
               return;
             }
-            tx.objectStore("records").put(result.row);
-            changes.add({ ids: [id] });
+            const revision = (saved?.revision ?? 0) + 1;
+            tx.objectStore("records").put({ ...result.row, revision });
+            changes.add({ ids: [id], revisions: [revision] });
             if (result.preference !== undefined)
               tx.objectStore("preferences").put({
                 scope,
@@ -568,7 +599,15 @@ export function createArtifactStore(viewer: string, relay: string) {
                 id,
                 value: result.preference,
               });
-            reindex(tx, then, result.row, preference, next);
+            reindex(tx, then, result.row, preference, () =>
+              next({
+                revision,
+                entry: {
+                  record: result.row.record,
+                  ...(preference !== undefined ? { preference } : {}),
+                },
+              }),
+            );
           },
         );
       });
@@ -800,17 +839,21 @@ export function createArtifactStore(viewer: string, relay: string) {
           ),
         async update(id, change) {
           const changes = changeBuffer();
-          await run<void>("readwrite", STORES, (tx, then, done) =>
-            mutate(
-              tx,
-              then,
-              id,
-              (row, current) => ({ row, preference: change(current) }),
-              () => done(),
-              changes,
-            ),
+          const commit = await run<ArtifactCommit | undefined>(
+            "readwrite",
+            STORES,
+            (tx, then, done) =>
+              mutate(
+                tx,
+                then,
+                id,
+                (row, current) => ({ row, preference: change(current) }),
+                done,
+                changes,
+              ),
           );
           publish(changes.take());
+          return commit;
         },
       },
       async importBatch(batch: ArtifactImport) {
