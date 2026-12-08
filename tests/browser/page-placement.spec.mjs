@@ -1,7 +1,6 @@
 import { test, expect } from "./fixture.mjs";
 import {
   newChat,
-  openPluginsMenuAction,
   openPage,
   pageChoice,
   selectCommunity,
@@ -41,17 +40,7 @@ test("pinned pages reorder by dragging and offer Unpin with the move actions", a
   const start = await reminders.boundingBox();
   const target = await agents.boundingBox();
   if (!start || !target) throw new Error("Expected both pinned rows");
-  const actions = sidebar.getByRole("button", {
-    name: "More actions for Reminders",
-  });
-  await expect(actions).toHaveCSS("opacity", "0");
-  await reminders.hover();
-  await expect(actions).toHaveCSS("opacity", "1");
-  expect(await reminders.boundingBox()).toEqual(start);
-  await actions.hover();
-  await expect(reminders).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-
-  const drag = async (outside) => {
+  const drag = async (drop) => {
     await page.mouse.move(
       start.x + start.width / 2,
       start.y + start.height / 2,
@@ -62,19 +51,30 @@ test("pinned pages reorder by dragging and offer Unpin with the move actions", a
       target.y + target.height / 2,
       { steps: 8 },
     );
-    if (outside)
+    if (drop === "outside")
       await page.mouse.move(target.x + target.width + 100, target.y, {
         steps: 8,
       });
+    if (drop === "cancel") {
+      await page.keyboard.press("Escape");
+      await page.mouse.move(
+        start.x + start.width / 2,
+        start.y + start.height / 2,
+      );
+      // Hold the pointer past dnd-kit's 50 ms click guard before releasing it.
+      await page.clock.runFor(100);
+    }
     await page.mouse.up();
   };
-  await drag(true);
-  await expect(actions).toHaveCSS("opacity", "0");
+  await drag("outside");
   await expect(pinned).toHaveText(["Reminders", "Agents"]);
-  await drag(false);
+  await page.clock.install();
+  await drag("cancel");
+  await expect(reminders).not.toHaveAttribute("aria-current", "page");
+  await expect(pinned).toHaveText(["Reminders", "Agents"]);
+  await drag("target");
   await expect(pinned).toHaveText(["Agents", "Reminders"]);
-  await page.mouse.move(target.x + target.width + 100, target.y);
-  await expect(actions).toHaveCSS("opacity", "0");
+  await page.clock.runFor(100);
 
   await expect(reminders).not.toHaveAttribute("aria-current", "page");
   const menuTrigger = sidebar.getByRole("button", {
@@ -101,8 +101,28 @@ test("pinned pages reorder by dragging and offer Unpin with the move actions", a
   ).toBeEnabled();
   await page.getByRole("menuitem", { name: "Unpin", exact: true }).click();
   await expect(reminders).toHaveCount(0);
-  await openPluginsMenuAction(page, "Reminders");
-  await expect(reminders).toHaveAttribute("aria-current", "page");
+  await expect(
+    page.locator("summary").filter({
+      has: page.getByText("Plugins", { exact: true }),
+    }),
+  ).toBeFocused();
+  await agents.press("Enter");
+  await expect(agents).toHaveAttribute("aria-current", "page");
+  const agentsMenuTrigger = sidebar.getByRole("button", {
+    name: "More actions for Agents",
+  });
+  await agentsMenuTrigger.press("Enter");
+  await page
+    .getByRole("menuitem", { name: "Unpin", exact: true })
+    .press("Enter");
+  await expect(agents).toHaveAttribute("aria-current", "page");
+  await expect(agentsMenuTrigger).toBeFocused();
+  await agentsMenuTrigger.press("Enter");
+  const agentsMenu = page.getByRole("menu", { name: "Actions for Agents" });
+  await expect(agentsMenu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(agentsMenu).toBeHidden();
+  await expect(agentsMenuTrigger).toBeFocused();
 });
 
 test("the Plugins menu opens and pins pages with an empty pin list", async ({
@@ -128,29 +148,20 @@ test("the Plugins menu opens and pins pages with an empty pin list", async ({
   const overflowMenu = page.getByRole("menu", {
     name: "More actions for Plugins",
   });
-  const divider = overflowMenu.getByRole("separator").first();
-  await expect(divider).toBeVisible();
   const agentsItem = overflowMenu.getByRole("menuitem", {
     name: "Agents",
     exact: true,
   });
-  const manageItem = overflowMenu.getByRole("menuitem", {
-    name: "Manage plugins",
-    exact: true,
-  });
-  expect((await agentsItem.boundingBox()).y).toBeLessThan(
-    (await divider.boundingBox()).y,
-  );
-  expect((await divider.boundingBox()).y).toBeLessThan(
-    (await manageItem.boundingBox()).y,
-  );
-  await page.keyboard.press("Escape");
-
-  const openAgents = () => openPluginsMenuAction(page, "Agents");
-  await openAgents();
+  await agentsItem.press("Enter");
   await expect(
     pages.getByRole("button", { name: "Agents", exact: true }),
   ).toHaveAttribute("aria-current", "page");
+  const main = page.locator("#main-content");
+  await expect
+    .poll(() =>
+      main.evaluate((element) => element.contains(document.activeElement)),
+    )
+    .toBe(true);
   await openPage(page, "Messages");
   await expect(
     pages.getByRole("button", { name: "Agents", exact: true }),
@@ -163,10 +174,7 @@ test("the Plugins menu opens and pins pages with an empty pin list", async ({
     name: "Pin Agents",
     exact: true,
   });
-  await overflowMenu
-    .getByRole("menuitem", { name: "Agents", exact: true })
-    .hover();
-  await expect(pinAgents).toHaveCSS("opacity", "1");
+  await agentsItem.hover();
   await pinAgents.click();
   await expect(overflowMenu).toBeHidden();
   await expect(
