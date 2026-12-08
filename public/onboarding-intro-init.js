@@ -2,6 +2,8 @@
 (() => {
   const native = window.__TAURI_INTERNALS__;
   if (!native || !/Mac/i.test(navigator.platform)) return;
+  // Blur spike: the native window draws vibrancy under a translucent shell.
+  document.documentElement.dataset.windowBlur = "";
   const show = () => {
     void native.invoke("plugin:window|show", { label: "main" }).catch(() => {});
   };

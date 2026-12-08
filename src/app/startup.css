@@ -154,3 +154,36 @@ html[data-welcome-intro] .buzz-launch picture {
   font-size: var(--text-body);
   line-height: var(--text-body--line-height);
 }
+
+/* Blur spike: macOS vibrancy (tauri.macos.conf.json windowEffects) is the
+   window itself; the shell paints no sheet or tint of its own. The
+   conversation card takes the Figma fill (#151515 at 60%) and sidebar cards a
+   lighter translucent fill, so the blurred desktop shows in every gap. */
+html[data-window-blur] {
+  --blur-spike-card: color-mix(in srgb, var(--surface-panel) 60%, transparent);
+  --blur-spike-sidebar-card: color-mix(
+    in srgb,
+    var(--sheet-card-fill) 45%,
+    transparent
+  );
+  background: transparent;
+}
+html[data-window-blur][data-color-mode="dark"] {
+  --blur-spike-card: rgb(21 21 21 / 0.6);
+  --blur-spike-sidebar-card: rgb(255 255 255 / 0.05);
+}
+html[data-window-blur] body,
+html[data-window-blur] .buzz-launch,
+html[data-window-blur] .shell-background,
+html[data-window-blur] .shell-workspace {
+  background: transparent;
+}
+html[data-window-blur] #main-content {
+  --surface-panel: var(--blur-spike-card);
+}
+html[data-window-blur]
+  .shell-workspace
+  [data-sidebar-cards]
+  [data-sidebar-card] {
+  --surface-panel: var(--blur-spike-sidebar-card);
+}

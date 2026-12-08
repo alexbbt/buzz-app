@@ -38,7 +38,7 @@ qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 
 # Not "unstable": it builds the main webview as a child, and Wry then sends
 # Cmd shortcuts straight to the menu, so the page never sees Cmd+Z (tauri#9426).
-tauri = { version = "=2.12.4", features = [] }
+tauri = { version = "=2.12.4", features = ["macos-private-api"] }
 wry = { version = "=0.57.4", default-features = false, features = ["os-webview"] }
 buzzodz-plugins = { path = "../crates/plugin-manager", features = ["app"] }
 buzz-credential-store = { path = "../crates/credential-store" }

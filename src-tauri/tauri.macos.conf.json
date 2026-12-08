@@ -16,6 +16,10 @@
         "minHeight": 400,
         "backgroundThrottling": "disabled",
         "transparent": true,
+        "windowEffects": {
+          "effects": ["hudWindow"],
+          "state": "active"
+        },
         "visible": false
       }
     ]
