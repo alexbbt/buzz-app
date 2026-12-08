@@ -669,19 +669,29 @@ it("saves a reset's recovery when handles close at once, so reopens send no refu
     });
     return entry;
   };
-  open().controller.abort();
+  // A plugin opens a collection for one operation and closes it while the
+  // recovery pass after the reset is still running.
+  const first = open();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sent).toEqual(["refused", "full"]);
+  first.controller.abort();
   await vi.advanceTimersByTimeAsync(0);
   finish();
   await vi.advanceTimersByTimeAsync(0);
   for (let i = 0; i < 5; i++) {
-    open().controller.abort();
+    const entry = open();
+    await vi.advanceTimersByTimeAsync(0);
+    entry.controller.abort();
     await vi.advanceTimersByTimeAsync(20_000);
   }
+  // Later reads, by repair or by a later open, send the recovered
+  // checkpoint, not the refused one.
   await vi.advanceTimersByTimeAsync(60_000);
   open();
   await vi.advanceTimersByTimeAsync(0);
   expect(sent.filter((checkpoint) => checkpoint === "refused")).toHaveLength(1);
   expect(sent.filter((checkpoint) => checkpoint === "full")).toHaveLength(1);
+  expect(sent.at(-1)).toBe("current");
   expect(saved).toBe(progress("current"));
 });
 
