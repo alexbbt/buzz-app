@@ -289,6 +289,16 @@ test("link previews draw web cards below messages and let a plugin claim its own
     expect([noteBox.height, reportBox.height]).toEqual([58, 58]);
     expect(reportBox.y).toBe(noteBox.y);
     expect(reportBox.x).toBeGreaterThan(noteBox.x);
+    // Found from the page: `report` is found through the link-preview rails.
+    const reportOffset = () =>
+      page
+        .getByRole("link", { name: "Open report.pdf" })
+        .evaluate(
+          (card) =>
+            card.getBoundingClientRect().top -
+            card.closest("[data-message-id]").getBoundingClientRect().top,
+        );
+    const offsetWithCards = await reportOffset();
 
     await launch.click();
     await expect(page.getByRole("status", { name: "Opened link" })).toHaveText(
@@ -319,6 +329,8 @@ test("link previews draw web cards below messages and let a plugin claim its own
         .getByRole("group", { name: "Attachments" })
         .getByRole("link", { name: "Open report.pdf" }),
     ).toBeVisible();
+    // Without its link cards, the rail keeps its place under the message.
+    expect(await reportOffset()).toBe(offsetWithCards);
     const launchReads = () =>
       page.evaluate(
         () =>
@@ -341,20 +353,22 @@ test("link previews draw web cards below messages and let a plugin claim its own
     await page.evaluate(() => {
       document.documentElement.style.fontSize = "200%";
     });
-    const clipped = await launch.evaluate((card) => {
-      const slot = card.closest("[data-rail-slot]").getBoundingClientRect();
-      const texts = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
-      const out = [];
-      for (let text = texts.nextNode(); text; text = texts.nextNode()) {
-        const range = document.createRange();
-        range.selectNodeContents(text);
-        const line = range.getBoundingClientRect();
-        if (line.height && (line.top < slot.top || line.bottom > slot.bottom))
-          out.push(text.textContent);
-      }
-      return out;
-    });
-    expect(clipped).toEqual([]);
+    const clipped = async (card) =>
+      card.evaluate((card) => {
+        const slot = card.closest("[data-rail-slot]").getBoundingClientRect();
+        const texts = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+        const out = [];
+        for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          const line = range.getBoundingClientRect();
+          if (line.height && (line.top < slot.top || line.bottom > slot.bottom))
+            out.push(text.textContent);
+        }
+        return out;
+      });
+    expect(await clipped(launch)).toEqual([]);
+    expect(await clipped(report)).toEqual([]);
   } finally {
     await server.close();
   }
