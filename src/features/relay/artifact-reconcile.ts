@@ -330,9 +330,13 @@ export async function reconcileArtifactDelta(
     startedAt: undefined,
     seen: new Set<string>(),
   };
-  // A pass that replaces a refused checkpoint continues without sending it
-  // again; any other saved checkpoint starts a new capture.
-  const resuming = expected !== null && pass.refused === expected;
+  // A pass continues while no checkpoint replaces the one it started from:
+  // none saved, or the refused one, which is not sent again. Any other
+  // saved checkpoint starts a new capture.
+  const resuming =
+    pass.refused !== undefined
+      ? pass.refused === expected
+      : savedCheckpoint(expected) === undefined;
   if (!resuming) {
     pass.refused = undefined;
     restart(pass);
