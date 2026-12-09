@@ -259,8 +259,8 @@ export const API_ACTIVE_LIMIT = 10;
 export function createApiAdmission() {
   const activeLimit = API_ACTIVE_LIMIT;
   const artifactActiveLimit = 4;
-  const queuedLimit = 128;
-  const artifactQueuedLimit = 120;
+  const queuedLimit = 1024;
+  const artifactQueuedLimit = 960;
   let pausedUntil = 0,
     active = 0,
     activeArtifacts = 0,

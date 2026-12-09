@@ -48,7 +48,7 @@ it("keeps room for foreground requests during artifact publication saturation", 
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const artifacts = Array.from({ length: 124 }, (_, i) =>
+  const artifacts = Array.from({ length: 964 }, (_, i) =>
     lane.run(
       async () => {
         calls.push(i);
@@ -72,7 +72,7 @@ it("keeps room for foreground requests during artifact publication saturation", 
     await Promise.all(artifacts);
   }
   expect(calls.filter((i) => i >= 0)).toEqual(
-    Array.from({ length: 124 }, (_, i) => i),
+    Array.from({ length: 964 }, (_, i) => i),
   );
 });
 

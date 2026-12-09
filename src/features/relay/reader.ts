@@ -76,13 +76,18 @@ export const RELAY_READ_BYTES = 8 * 1024 * 1024;
  * on every retry rather than finish it. */
 export const LARGE_READ_DEADLINE_MS = 30_000;
 
+/** Distinct reads one session holds, queued or sent, before it refuses
+ * another that is not urgent. It matches the request lane's queue limit in
+ * `http-admission.ts`, so the lane, not this count, bounds a burst. */
+export const MAX_PENDING_READS = 1024;
+
 /** Session-owned scheduling and cancellation. Equal concurrent reads share work;
  * cancelling one consumer never cancels another. Completion releases all request state. */
 export function createRelayReader(
   transport: ReadTransport | null,
   {
     timeoutMs = 10_000,
-    maxPending = 128,
+    maxPending = MAX_PENDING_READS,
     profiling = createRelayProfiler(),
   }: {
     timeoutMs?: number;

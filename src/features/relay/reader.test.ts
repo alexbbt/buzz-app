@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { ACTIVE_READS, createRelayReader } from "./reader";
+import { ACTIVE_READS, createRelayReader, MAX_PENDING_READS } from "./reader";
 import { flush, scriptedTransport } from "./testing";
 
 const owners: ReturnType<typeof createRelayReader>[] = [];
@@ -73,6 +73,21 @@ it("removes cancelled queued work and rejects late results after invalidation", 
   expect(pending).toHaveLength(1);
   next().respond([]);
   await fresh;
+});
+it("holds 1024 distinct reads by default before it refuses another", async () => {
+  expect(MAX_PENDING_READS).toBe(1024);
+  const { read } = setup();
+  const held = Array.from({ length: MAX_PENDING_READS }, (_, index) =>
+    read(filter(`held-${index}`), { priority: "background" }).catch(
+      (error: unknown) => error,
+    ),
+  );
+  await expect(
+    read(filter("one-more"), { priority: "background" }),
+  ).rejects.toThrow("Too many");
+  owners.at(-1)?.dispose();
+  for (const error of await Promise.all(held))
+    expect(error).toMatchObject({ name: "AbortError" });
 });
 it("bounds stalled and queued reads and permits explicit retry", async () => {
   vi.useFakeTimers();
