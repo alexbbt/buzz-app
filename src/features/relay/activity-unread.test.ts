@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import type { ReadIntent } from "./activity-api";
 import { createActivityStore } from "./activity-store";
-import { createActivityUnread } from "./activity-unread";
+import { createActivityUnread, liveMessage } from "./activity-unread";
 import {
   CHANNEL,
   conversationRow,
@@ -156,6 +156,50 @@ test("rows read on the relay leave the Inbox and thread list", async () => {
     threadCount: 1,
     markedCount: 0,
   });
+});
+
+test("a DM reply unread on its thread row stays in the Inbox", async () => {
+  const ROOT_C = hex("3");
+  const ROOT_D = hex("4");
+  const h = await setup(
+    [],
+    [
+      conversationRow(DM, { kind: "dm", unread: false }),
+      threadRow(ROOT_C, DM, { unread: true }),
+      threadRow(ROOT_D, DM, { unread: false }),
+    ],
+  );
+  const dmItem = (id: string, rootId: string, threadOnly: boolean) =>
+    ({
+      ...inboxItem(DM),
+      id,
+      rootId,
+      ...(threadOnly ? { threadOnly: true } : {}),
+    }) as InboxItem;
+  vi.spyOn(h.base, "inbox").mockReturnValue({
+    status: "ready",
+    freshness: "observed",
+    items: [
+      dmItem("unread-thread", ROOT_C, true),
+      dmItem("read-thread", ROOT_D, true),
+      dmItem("mixed", ROOT_C, false),
+    ],
+  });
+  await h.loaded();
+  // The DM timeline is read on the relay, but ROOT_C's reply is not.
+  expect(h.unread.inbox().items.map((item) => item.id)).toEqual([
+    "unread-thread",
+    "mixed",
+  ]);
+});
+
+test("live messages count only the relay's eligible kinds", () => {
+  const event = message(peer, CHANNEL, "hello", 5);
+  expect(liveMessage(event, me.pubkey)?.channelId).toBe(CHANNEL);
+  for (const kind of [40002, 45001, 45003])
+    expect(liveMessage({ ...event, kind }, me.pubkey)).toBeDefined();
+  // A diff message (40008) is not activity on the relay.
+  expect(liveMessage({ ...event, kind: 40008 }, me.pubkey)).toBeUndefined();
 });
 
 test("a muted channel with a mention for you stays bold", async () => {

@@ -242,6 +242,36 @@ test("after the carryover, a mark shows before its write is answered", async () 
   expect(store.snapshot().rows.get(`channel:${CHANNEL}`)?.unread).toBe(false);
 });
 
+test("a carry_unread the relay applies as a no-op leaves a read row read", async () => {
+  const { relay, store } = loaded([
+    conversationRow(CHANNEL, { unread: false }),
+    conversationRow(DM, { kind: "dm", unread: false }),
+  ]);
+  await store.sync();
+  const before = store.snapshot().totals;
+  // After the carryover closed, the relay applies it, writes nothing and
+  // returns the row as it is; a response without rows changes nothing either.
+  relay.write(applied(1, [conversationRow(CHANNEL, { unread: false })]));
+  await store.carry([{ type: "carry_unread", target: { channelId: CHANNEL } }]);
+  relay.write(applied(1));
+  await store.carry([{ type: "carry_unread", target: { channelId: DM } }]);
+  expect(store.snapshot().rows.get(`channel:${CHANNEL}`)?.unread).toBe(false);
+  expect(store.snapshot().rows.get(`dm:${DM}`)?.unread).toBe(false);
+  expect(store.snapshot().totals).toEqual(before);
+});
+
+test("an applied mark's returned row wins over replaying the mark", async () => {
+  const { relay, store } = loaded([
+    conversationRow(CHANNEL, { unread: false }),
+  ]);
+  await store.sync();
+  store.settleCarryover();
+  // The relay keeps the row read (a newer mark landed first); its row stands.
+  relay.write(applied(1, [conversationRow(CHANNEL, { unread: false })]));
+  await store.send([{ type: "mark_unread", target: { channelId: CHANNEL } }]);
+  expect(store.snapshot().rows.get(`channel:${CHANNEL}`)?.unread).toBe(false);
+});
+
 test("a read asked for while owed marks go out runs after them", async () => {
   const { relay, store } = loaded();
   await store.sync();

@@ -183,6 +183,7 @@ import {
   type RecoveryStatus,
 } from "./recovery";
 import { createReminders } from "./reminders";
+import { createScheduledSends, deviceScheduledSends } from "./scheduled-sends";
 import {
   ARTIFACT_REVISION_KIND,
   ARTIFACT_SYNC_MAX_VIEWS,
@@ -1311,6 +1312,9 @@ export function createRelaySession(
           relayAuthor: transport.relayAuthor,
           archiveAuthority: transport.archiveAuthority,
           channelIdentity: transport.channelIdentity,
+          ...(transport.liveLag !== undefined
+            ? { liveLag: transport.liveLag }
+            : {}),
           media: (url, size) => transport.media(url, size),
           statuses: {
             image: (author) => {
@@ -2198,6 +2202,36 @@ export function createRelaySession(
           host: transport.reminders,
           query: (filters, signal) => transport.query(filters, signal),
           publish: (event, signal) => writer.publish(event, signal),
+          signal: lifetime.signal,
+        })
+      : undefined;
+  // Read on demand (the Scheduled view, a schedule's own write); the live
+  // own-schedule REQ stays open while any send remains pending.
+  const scheduledSends =
+    transport?.scheduledSends && writer
+      ? createScheduledSends({
+          viewer: transport.viewer,
+          limits: transport.scheduledSends.limits,
+          ...(transport.scheduledSends.readLimits
+            ? { readLimits: transport.scheduledSends.readLimits }
+            : {}),
+          // A scheduled message gets the outbox's pre-sign checks; the relay
+          // checks again at release.
+          sign: async (template, signal) => {
+            if (template.kind === 9) {
+              validateChannelWrite(template);
+              validateNewRecipients(template);
+              await preflightMentions(
+                { ...template, id: "", pubkey: transport.viewer },
+                signal,
+              );
+            }
+            return writer.sign(template, signal);
+          },
+          query: (filters, signal) => transport.query(filters, signal),
+          follow: (filters, sink) => traffic?.followOwn?.(filters, sink),
+          publish: (event, signal) => writer.publish(event, signal),
+          saved: deviceScheduledSends(transportPartition(transport)),
           signal: lifetime.signal,
         })
       : undefined;
@@ -3318,6 +3352,7 @@ export function createRelaySession(
     /** The account's saved main agent, shared by every install. */
     mainAgent,
     reminders: reminders?.capability,
+    scheduledSends,
     live,
     /** Wake, network and focus hint that the live socket, which may still look
      * open, could have died unseen: it must answer a probe or be replaced. */
@@ -4382,6 +4417,7 @@ export function createRelaySession(
       }
       if (!continuous) invalidateLegacyWorkspaces();
       sidebarPreferences.reconnect(continuous);
+      scheduledSends?.reconnected();
       repairUnread(continuous);
       if (!continuous) relayBinding?.reconnect();
       // Only while this same connection is still up.
