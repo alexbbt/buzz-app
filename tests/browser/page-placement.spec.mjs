@@ -34,6 +34,18 @@ async function dragBetween(page, source, destination, onTarget) {
   await page.mouse.up();
 }
 
+async function dragGripBy(page, grip, distance) {
+  await grip.hover();
+  const bounds = await grip.boundingBox();
+  if (!bounds) throw new Error("Expected a Plugins grip");
+  const x = bounds.x + bounds.width / 2;
+  const y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + distance, { steps: 8 });
+  await page.mouse.up();
+}
+
 test("pinned pages reorder by dragging and offer Unpin with the move actions", async ({
   page,
   app,
@@ -98,28 +110,12 @@ test("pinned pages reorder by dragging and offer Unpin with the move actions", a
   await page.clock.runFor(100);
 
   const seeAll = page.getByRole("button", { name: /^See all in Plugins/ });
-  await dragBetween(page, reminders, seeAll, () =>
-    expect(seeAll.and(page.locator("[data-highlighted]"))).toBeVisible(),
-  );
+  await dragBetween(page, reminders, seeAll);
+  await expect(pinned).toHaveText(["Agents", "Reminders"]);
   await expect(
     page.getByText("Unpinned Reminders", { exact: true }),
-  ).toBeVisible();
-  await expect(pinned).toHaveText(["Agents"]);
+  ).toHaveCount(0);
   await page.clock.runFor(100);
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(pinned).toHaveText(["Agents", "Reminders"]);
-
-  const grip = page.getByRole("separator", { name: "Resize Plugins" });
-  await grip.hover();
-  await dragBetween(page, grip, agents);
-  const bulkNotice = page.locator("[data-sonner-toast]").filter({
-    has: page.getByText("Unpinned 2 plugins", { exact: true }),
-  });
-  await expect(bulkNotice).toBeVisible();
-  await expect(pinned).toHaveCount(0);
-  await page.clock.runFor(100);
-  await bulkNotice.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(pinned).toHaveText(["Agents", "Reminders"]);
 
   await expect(reminders).not.toHaveAttribute("aria-current", "page");
   const menuTrigger = sidebar.getByRole("button", {
@@ -181,7 +177,7 @@ test("pinned pages reorder by dragging and offer Unpin with the move actions", a
   await expect(agentsMenuTrigger).toBeFocused();
 });
 
-test("See all becomes an unpin target when the entire list is pinned", async ({
+test("the divider appears when a pinned plugin is dragged in the full list", async ({
   page,
   app,
 }) => {
@@ -192,45 +188,16 @@ test("See all becomes an unpin target when the entire list is pinned", async ({
   const seeAll = page.getByRole("button", { name: /^See all in Plugins/ });
   await expect(agents).toBeVisible();
   await expect(seeAll).toBeHidden();
-  await page.clock.install();
-  const start = await agents.boundingBox();
-  if (!start) throw new Error("Expected a pinned Agents row");
-  const x = start.x + start.width / 2;
-  const y = start.y + start.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x, y + 10);
-  await expect(seeAll).toBeVisible();
-  await seeAll.hover();
-  // Release once the newly mounted target has accepted the drag.
-  await expect(seeAll.and(page.locator("[data-highlighted]"))).toBeVisible();
-  await page.mouse.up();
-  await expect(
-    page.getByText("Unpinned Agents", { exact: true }),
-  ).toBeVisible();
-  await expect(agents).toHaveCount(0);
-  // Let dnd-kit finish suppressing the click that follows pointer release.
-  await page.clock.runFor(100);
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(agents).toBeVisible();
-  await expect(seeAll).toBeHidden();
   const grip = page.getByRole("separator", { name: /^Resize Plugins/ });
   await grip.press("ArrowUp");
-  // Wait for the resize glide before measuring the grip.
-  await grip.hover();
-  const opener = await grip.boundingBox();
-  const row = await seeAll.boundingBox();
-  if (!opener || !row) throw new Error("Expected the grip and See all row");
-  const openerX = opener.x + opener.width / 2;
-  const openerY = opener.y + opener.height / 2;
-  await page.mouse.move(openerX, openerY);
-  await page.mouse.down();
-  await page.mouse.move(openerX, openerY + row.height * 2, { steps: 8 });
-  await page.mouse.up();
+  await expect(pages.locator("[data-card-clipped]")).toHaveCount(1);
   await expect(
-    page.getByRole("button", { name: "Unpin Agents" }),
-  ).toBeAttached();
-  await page.clock.runFor(100);
+    page.getByRole("button", { name: "Back from Plugins" }),
+  ).toHaveCount(0);
+  await seeAll.click();
+  const back = page.getByRole("button", { name: "Back from Plugins" });
+  await expect(back).toBeFocused();
+  await pages.getByRole("button", { name: /^Pin / }).press("Enter");
   const divider = pages.getByRole("separator", {
     name: "Pinned and unpinned plugins",
   });
@@ -262,6 +229,10 @@ test("See all fills the sidebar with pinned and unpinned plugin pages", async ({
       '["buzz.drafts-and-sent","buzz.reminders"]',
     );
     localStorage.setItem(
+      'buzz-view.v1:["shell","plugin-overflow-order"]',
+      '["buzz.agents"]',
+    );
+    localStorage.setItem(
       "buzzodz.plugins.v1",
       JSON.stringify({
         version: 3,
@@ -278,9 +249,35 @@ test("See all fills the sidebar with pinned and unpinned plugin pages", async ({
 
   await expect(row("Reminders")).toBeVisible();
   await expect(row("Agents")).toHaveCount(0);
+  await grip.hover();
+  const gripBox = await grip.boundingBox();
+  if (!gripBox) throw new Error("Expected a Plugins grip");
+  const x = gripBox.x + gripBox.width / 2;
+  const y = gripBox.y + gripBox.height / 2;
+  const agentsPreview = pages.locator("button").filter({ hasText: /^Agents$/ });
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 32, { steps: 8 });
+  await expect(agentsPreview).toBeInViewport();
+  await expect(row("Agents")).toHaveCount(0);
+  await page.mouse.up();
+  await expect(row("Agents")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Back from Plugins" }),
+  ).toHaveCount(0);
+
+  await dragGripBy(page, grip, -32);
+  await expect(row("Agents")).toHaveCount(0);
+  await expect(row("Reminders")).toBeVisible();
+  await grip.press("ArrowDown");
+  await expect(row("Agents")).toBeVisible();
+  await grip.press("ArrowUp");
+  await expect(row("Agents")).toHaveCount(0);
   await grip.press("ArrowUp");
   await expect(row("Drafts & sent")).toBeVisible();
-  await expect(row("Reminders")).not.toBeInViewport();
+  await expect(row("Reminders")).toHaveCount(0);
+  await grip.press("ArrowDown");
+  await expect(row("Reminders")).toBeVisible();
 
   await seeAll.press("Enter");
   const back = page.getByRole("button", { name: "Back from Plugins" });
@@ -380,7 +377,7 @@ test("See all fills the sidebar with pinned and unpinned plugin pages", async ({
   await back.press("Enter");
   await expect(seeAll).toBeFocused();
   await expect(back).toHaveCount(0);
-  await expect(row("Reminders")).not.toBeInViewport();
+  await expect(row("Reminders")).toBeVisible();
 });
 
 test("See all saves the order of unpinned pages without pinning them", async ({

@@ -198,13 +198,15 @@ export function SidebarViewMenuItems({
                     {rowLimit.count === 1 ? "item" : "items"}
                   </MenuRadioItem>
                 )}
-                <MenuRadioItem
-                  value="unreads"
-                  selection="highlight"
-                  disabled={filter.disabled}
-                >
-                  Unreads
-                </MenuRadioItem>
+                {!rowLimit && (
+                  <MenuRadioItem
+                    value="unreads"
+                    selection="highlight"
+                    disabled={filter.disabled}
+                  >
+                    Unreads
+                  </MenuRadioItem>
+                )}
               </div>
               <div>
                 {SIDEBAR_FILTER_DAYS.map((days) => (

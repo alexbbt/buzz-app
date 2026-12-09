@@ -35,7 +35,6 @@ import {
   useCallback,
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -46,7 +45,6 @@ import type {
   PagePreviewProps,
   RegisteredPage,
 } from "../../features/pages/service";
-import type { PluginOverflowDrag } from "../../features/sidebar/plugin-sidebar";
 import type { NavigationOpenOptions } from "../../features/navigation/controller";
 import {
   ContributionBoundary,
@@ -71,7 +69,6 @@ export function PageNavigation({
   showPinButtons = false,
   reorderOverflow,
   pinControls,
-  overflowDrop,
   unpinWithUndo,
 }: {
   pages: readonly RegisteredPage[];
@@ -83,12 +80,6 @@ export function PageNavigation({
   reorderOverflow?: ((ids: readonly string[]) => void) | undefined;
   unpinWithUndo?:
     | ((ids: readonly string[]) => (() => void) | undefined)
-    | undefined;
-  overflowDrop?:
-    | {
-        target: HTMLButtonElement | null;
-        onDrag(state: PluginOverflowDrag): void;
-      }
     | undefined;
   pinControls?:
     | {
@@ -140,7 +131,6 @@ export function PageNavigation({
   const finishDrag = () => {
     setDragging(undefined);
     setOver(undefined);
-    overflowDrop?.onDrag("idle");
   };
   const draggedPlugin = pluginFor(dragging);
   const previewed = (page: RegisteredPage) =>
@@ -295,7 +285,6 @@ export function PageNavigation({
           droppableContainers: args.droppableContainers.filter(
             ({ id, node }) => {
               if (node.current?.inert) return false;
-              if (id === overflowDropId) return true;
               if (!insideViewport) return false;
               const canCross =
                 !!reorderOverflow && (group === overflowIds || !!unpinWithUndo);
@@ -309,11 +298,9 @@ export function PageNavigation({
       accessibility={{ container: document.body }}
       onDragStart={({ active }) => {
         setDragging(String(active.id));
-        overflowDrop?.onDrag("dragging");
       }}
       onDragOver={({ over }) => {
         setOver(over ? String(over.id) : undefined);
-        overflowDrop?.onDrag(over?.id === overflowDropId ? "over" : "dragging");
       }}
       onDragCancel={finishDrag}
       onDragEnd={({ active, over }) => {
@@ -326,14 +313,12 @@ export function PageNavigation({
           reorderOverflow &&
           pinnedIds.has(from.pluginId) &&
           (atBoundary || (target && !pinnedIds.has(target)));
-        if (over?.id === overflowDropId || intoOverflow) {
+        if (intoOverflow) {
           const undo = unpinWithUndo?.([from.pluginId]);
           if (!undo) return;
-          if (intoOverflow) {
-            const next = [...overflowIds];
-            next.splice(target ? next.indexOf(target) : 0, 0, from.pluginId);
-            reorderOverflow(next);
-          }
+          const next = [...overflowIds];
+          next.splice(target ? next.indexOf(target) : 0, 0, from.pluginId);
+          reorderOverflow(next);
           notify(`Unpinned ${presentation(from).label}`, "success", {
             label: "Undo",
             onClick: undo,
@@ -355,12 +340,10 @@ export function PageNavigation({
       }}
     >
       {rows}
-      {overflowDrop && <PluginOverflowTarget node={overflowDrop.target} />}
     </DndContext>
   );
 }
 
-const overflowDropId = "plugin-overflow";
 const pinBoundaryId = "plugin-pin-boundary";
 
 function PluginPinBoundary({ edge }: { edge: "before" | "after" | undefined }) {
@@ -371,12 +354,6 @@ function PluginPinBoundary({ edge }: { edge: "before" | "after" | undefined }) {
       {edge && <DropLine edge={edge} />}
     </div>
   );
-}
-
-function PluginOverflowTarget({ node }: { node: HTMLButtonElement | null }) {
-  const { setNodeRef } = useDroppable({ id: overflowDropId, disabled: !node });
-  useLayoutEffect(() => setNodeRef(node), [node, setNodeRef]);
-  return null;
 }
 
 function PluginPageRow({
@@ -442,7 +419,8 @@ function PluginPageRow({
           setMenuOpen(false);
           if (pinned && trigger)
             requestAnimationFrame(() => {
-              if (!trigger.isConnected) (pinButton.current ?? heading)?.focus();
+              if (!trigger.isConnected || trigger.closest("[inert]"))
+                (pinButton.current ?? heading)?.focus({ preventScroll: true });
             });
         }}
       >
@@ -476,8 +454,7 @@ function PluginPageRow({
         ref={rowRef}
         className="shell-pinned-page"
         data-card-row=""
-        data-pinned-plugin={pinned ? pluginId : undefined}
-        data-pin-label={pinned ? label : undefined}
+        data-plugin-id={pluginId}
         data-show-pin-button={showPinButton || undefined}
         data-two-pin-actions={(showPinButton && reorderable) || undefined}
         data-dragging={drag.isDragging || undefined}

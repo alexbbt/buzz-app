@@ -3,6 +3,7 @@ import type { RegisteredPage } from "../../features/pages/service";
 import type { PluginManager } from "../../plugins/manager";
 import {
   pinPluginsTurnedOn,
+  savePluginOverflowOrder,
   savePluginPins,
   savedPluginPins,
   useSavedPluginPins,
@@ -86,6 +87,24 @@ export function usePluginNavigation({
     },
     [pins],
   );
+  const resizePins = useCallback(
+    (order: readonly string[], shown: readonly string[]) => {
+      const current = savedPluginPins() ?? pins ?? [];
+      const available = new Set(order);
+      const next = [...shown, ...current.filter((id) => !available.has(id))];
+      if (
+        next.length === current.length &&
+        next.every((id, i) => id === current[i])
+      )
+        return;
+      if (savePluginPins(next)) {
+        // A row that crosses below the grip stays ahead of the existing
+        // overflow, so reversing the gesture brings back the same row.
+        savePluginOverflowOrder(order.slice(shown.length));
+      }
+    },
+    [pins],
+  );
   const unpinWithUndo = useCallback(
     (ids: readonly string[]) => {
       const current = savedPluginPins() ?? pins ?? [];
@@ -104,5 +123,5 @@ export function usePluginNavigation({
     },
     [pins],
   );
-  return { pins, pin, reorder, unpinWithUndo };
+  return { pins, pin, reorder, resizePins, unpinWithUndo };
 }

@@ -5172,7 +5172,7 @@ it("brings an expired row back under Active when a message leaves the order unch
   }
 });
 
-it("shows only conversations with unreads in an Unreads card, keeping a row you mark read", async () => {
+it("shows every workspace conversation when an old Unreads filter is saved", async () => {
   const saved = {
     sections: [{ id: "laptop", name: "Laptop", icon: "💻", order: 0 }],
     assignments: { alpha: "laptop", beta: "laptop" },
@@ -5234,12 +5234,12 @@ it("shows only conversations with unreads in an Unreads card, keeping a row you 
     render(h.view("gamma"));
     // Its row's name ends with its unread.
     const row = await screen.findByRole("button", { name: /^beta/ });
-    expect(screen.queryByRole("button", { name: "alpha" })).toBeNull();
+    expect(screen.getByRole("button", { name: "alpha" })).toBeInTheDocument();
     fireEvent.keyDown(row, { key: "ContextMenu" });
     await user.click(
       await screen.findByRole("menuitem", { name: "Mark as read" }),
     );
-    // Read now, it stays where you were until focus leaves it.
+    // Marking it read keeps the conversation and its focus in the workspace.
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "beta" })).toHaveFocus(),
     );

@@ -121,9 +121,10 @@ test.describe("workspace card", () => {
       name: "1 day",
       exact: true,
     });
-    await filter
-      .getByRole("menuitemradio", { name: "Unreads", exact: true })
-      .press("ArrowDown");
+    await expect(
+      filter.getByRole("menuitemradio", { name: "Unreads", exact: true }),
+    ).toHaveCount(0);
+    await first.press("ArrowDown");
     await expect(day).toBeFocused();
     await page.keyboard.press("Enter");
     await closeFilter();
@@ -141,6 +142,9 @@ test.describe("workspace card", () => {
     await expect(row("willow")).toHaveCount(0);
 
     filter = await filterMenu();
+    await expect(filter.getByRole("menuitem", { name: "willow" })).toHaveCount(
+      0,
+    );
     await filter.getByRole("menuitemradio", { name: "First 1 item" }).click();
     await closeFilter();
     await expect(resize).toBeVisible();
@@ -156,14 +160,15 @@ test.describe("workspace card", () => {
     await expect(row("willow")).toBeInViewport();
     await expect(showAll).toHaveCount(0);
 
-    filter = await filterMenu();
-    await filter
-      .getByRole("menuitemradio", { name: "Unreads", exact: true })
-      .click();
-    await closeFilter();
-    await expect(resize).toHaveCount(0);
-    await expect(row("willow")).toHaveCount(0);
-    await expect(showAll).toBeVisible();
+    await list
+      .getByRole("button", { name: "More actions for Work" })
+      .press("Enter");
+    await page
+      .getByRole("menuitem", { name: "Sort", exact: true })
+      .press("ArrowRight");
+    await expect(
+      page.getByRole("menuitemcheckbox", { name: "Unreads first" }),
+    ).toBeVisible();
   });
 
   test("removing a workspace from its page returns to a usable sidebar", async ({

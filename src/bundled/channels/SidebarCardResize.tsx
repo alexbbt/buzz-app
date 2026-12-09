@@ -8,7 +8,6 @@ import {
   useSyncExternalStore,
   type FocusEvent,
   type ReactNode,
-  type Ref,
 } from "react";
 import { readView, subscribeView, writeView } from "../../shared/view-state";
 import { EducationHint } from "../../shared/design-system/ui/EducationHint";
@@ -35,8 +34,6 @@ const DEFAULT_SIZE = 7;
 /** The saved size of a card opened full. */
 const ALL = Number.MAX_SAFE_INTEGER;
 export { ALL as FULL_CARD_SIZE, DEFAULT_SIZE as DEFAULT_CARD_SIZE };
-/** Pull past the last row to open the full list from the Plugins grip. */
-const openPullDistance = 16;
 /** Where a community stood on the tour, kept once known: "earlier" (from the
  * earlier sidebar, nothing sized yet), "sized" (already sized on the new one),
  * or "answered" (the tour was answered here). */
@@ -190,10 +187,8 @@ export function SidebarCardResize({
   filteredCount = 0,
   workspace = false,
   hideGrip = false,
-  onTrimRows,
+  resizePins = false,
   hasOverflow = false,
-  overflowDropActive,
-  overflowTargetRef,
   itemLabel = "conversations",
   away = false,
   children,
@@ -213,12 +208,10 @@ export function SidebarCardResize({
   filteredCount?: number;
   workspace?: boolean;
   hideGrip?: boolean;
-  /** A drag that crosses visible rows can remove them from the card. */
-  onTrimRows?: ((rows: readonly HTMLElement[]) => boolean) | undefined;
+  /** The grip can reach zero, and stops at whole plugins. */
+  resizePins?: boolean;
   /** The full view also includes rows that don't appear in this card. */
   hasOverflow?: boolean | undefined;
-  overflowDropActive?: boolean | undefined;
-  overflowTargetRef?: Ref<HTMLButtonElement> | undefined;
   itemLabel?: string | undefined;
   /**
    * The rows show elsewhere (the open card), so they render only there: the
@@ -271,8 +264,7 @@ export function SidebarCardResize({
     (filteredCount > 0 ||
       ((workspace || !showUnread) && (hasOverflow || shown < count)));
   const allLabel = workspace ? "Show all" : "See all";
-  const showGrip =
-    !hideGrip && (count > 1 || (onTrimRows && (count > 0 || hasOverflow)));
+  const showGrip = !hideGrip && (count > 1 || (resizePins && count > 0));
   const openAll = (opener: HTMLElement) => {
     setHeldHeight(list.current?.offsetHeight ?? 0);
     onSeeMore?.(opener);
@@ -485,8 +477,6 @@ export function SidebarCardResize({
             {showAll && (
               <NavigationItem
                 key="see-all"
-                ref={overflowTargetRef}
-                highlighted={overflowDropActive ?? false}
                 label={allLabel}
                 aria-label={
                   hasOverflow
@@ -512,8 +502,8 @@ export function SidebarCardResize({
           // Double-click is offered only when it would show more or fewer
           // rows; a card that already shows everything just resizes.
           content={
-            onTrimRows
-              ? "Drag up to unpin · Drag down to see all"
+            resizePins
+              ? "Drag up to unpin · Drag down to pin"
               : shown < count
                 ? "Drag to resize · Double-click to expand"
                 : size === ALL && trims > 0
@@ -526,15 +516,13 @@ export function SidebarCardResize({
             className={styles.cardResize}
             aria-label={`Resize ${label}`}
             aria-orientation="horizontal"
-            aria-valuemin={count > 0 ? 1 : 0}
+            aria-valuemin={count > 0 && !resizePins ? 1 : 0}
             aria-valuemax={count}
             aria-valuenow={shown}
             aria-valuetext={`${shown} of ${count} ${itemLabel}`}
             // Rows past the edge keep the handle showing, so the card reads
             // as having more.
-            data-more={
-              shown < count || (onTrimRows && hasOverflow) ? "" : undefined
-            }
+            data-more={shown < count || hasOverflow ? "" : undefined}
             aria-keyshortcuts="Enter"
             tabIndex={0}
             onDoubleClick={toggle}
@@ -554,6 +542,18 @@ export function SidebarCardResize({
               // count.
               unpin(rows);
               const ends = stops(rows);
+              if (resizePins) {
+                const boundaries = pinStops(rows, ends);
+                const current = ends[(size ?? 0) - 1] ?? 0;
+                const edge =
+                  event.key === "ArrowUp"
+                    ? boundaries.filter((end) => end < current).at(-1)
+                    : boundaries.find((end) => end > current);
+                if (edge === undefined) return apply(rows, size);
+                learned();
+                onResize(ends.filter((end) => end <= edge).length);
+                return;
+              }
               const [first, last] = [ends[0], ends.at(-1)];
               if (first === undefined || last === undefined) return;
               const current =
@@ -577,17 +577,12 @@ export function SidebarCardResize({
               const { pointerId, clientY: startY } = event;
               // The drag moves the edge of the shown rows; a pinned row goes back
               // to its place until the card settles.
-              const visible = onTrimRows
-                ? [
-                    ...rows.querySelectorAll<HTMLElement>("[data-card-row]"),
-                  ].map((row) => (row.inert ? undefined : row))
-                : [];
               const pinned = unpin(rows);
               const ends = stops(rows);
               const start = pinned
                 ? (ends[shown - 1] ?? rows.offsetHeight)
                 : rows.offsetHeight;
-              const min = onTrimRows ? 0 : (ends[0] ?? 0);
+              const min = resizePins ? 0 : (ends[0] ?? 0);
               const max = ends.at(-1) ?? start;
               // Rows sliding under the pointer must not take hover mid-drag. The
               // grip stays hit-testable, so a double-click still lands on it.
@@ -664,7 +659,7 @@ export function SidebarCardResize({
                 const settles = event.type === "pointerup" && next !== start;
                 const ends = stops(rows);
                 const end = settles
-                  ? nearest(onTrimRows ? [0, ...ends] : ends, next)
+                  ? nearest(resizePins ? pinStops(rows, ends) : ends, next)
                   : start;
                 // Hold room for the glide too, so settling upward doesn't slide
                 // the nav down either.
@@ -673,24 +668,12 @@ export function SidebarCardResize({
                   held + Math.max(0, start - Math.min(next, end)),
                 );
                 stop.current?.();
-                if (
-                  event.type === "pointerup" &&
-                  onTrimRows &&
-                  onSeeMore &&
-                  pointerY > startY &&
-                  pulledEdge() >= max + openPullDistance
-                ) {
-                  apply(rows, size);
-                  openAll(grip);
-                  return;
-                }
                 if (!settles) return apply(rows, size);
-                if (onTrimRows && pointerY < startY && end < start) {
-                  const crossed = visible.filter(
-                    (row, index): row is HTMLElement =>
-                      !!row && (ends[index] ?? 0) > end,
-                  );
-                  if (!onTrimRows(crossed)) apply(rows, size);
+                if (resizePins) {
+                  const target = ends.filter((stop) => stop <= end).length;
+                  if (target === size) return apply(rows, size);
+                  learned();
+                  onResize(target);
                   return;
                 }
                 const target = through(ends, end);
@@ -919,6 +902,10 @@ function clip(
     if (hidden !== row.hasAttribute("data-card-clipped")) {
       if (hidden || !row.hasAttribute("data-card-leaving")) row.inert = hidden;
       row.toggleAttribute("data-card-clipped", hidden);
+      if (row.dataset.pluginId) {
+        if (hidden) row.setAttribute("aria-hidden", "true");
+        else row.removeAttribute("aria-hidden");
+      }
     } else if (hidden && !row.inert) row.inert = true;
   });
   return shown;
@@ -1110,6 +1097,18 @@ function slideOffset(row: HTMLElement) {
 function through(ends: readonly number[], end: number) {
   const shown = ends.filter((each) => each <= end).length;
   return shown >= ends.length ? ALL : Math.max(1, shown);
+}
+
+/** A plugin may contribute several adjacent pages, all sharing one pin. */
+function pinStops(list: HTMLElement, ends: readonly number[]) {
+  const rows = [...list.querySelectorAll<HTMLElement>("[data-card-row]")];
+  return [
+    0,
+    ...ends.filter((_, index) => {
+      const next = rows[index + 1];
+      return !next || rows[index]?.dataset.pluginId !== next.dataset.pluginId;
+    }),
+  ];
 }
 
 /** The whole-row end closest to a dragged height. */

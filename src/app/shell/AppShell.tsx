@@ -1,7 +1,4 @@
-import {
-  PluginsSidebarContext,
-  type PluginOverflowDrag,
-} from "../../features/sidebar/plugin-sidebar";
+import { PluginsSidebarContext } from "../../features/sidebar/plugin-sidebar";
 import { useToastClearance } from "../../shared/design-system/ui/Toast";
 import { ActivityNavigationProvider } from "./ActivityNavigation";
 import { PageNavigation } from "./PageNavigation";
@@ -108,6 +105,7 @@ function AppShellContent({
   pluginPins,
   reorderPluginPins,
   changePluginPin,
+  resizePluginPins,
   unpinPluginWithUndo,
   managePlugins,
   children,
@@ -128,6 +126,9 @@ function AppShellContent({
   pluginPins?: readonly string[] | undefined;
   reorderPluginPins?: ((ids: readonly string[]) => void) | undefined;
   changePluginPin?: ((id: string, pinned: boolean) => void) | undefined;
+  resizePluginPins?:
+    | ((order: readonly string[], shown: readonly string[]) => void)
+    | undefined;
   unpinPluginWithUndo?:
     | ((ids: readonly string[]) => (() => void) | undefined)
     | undefined;
@@ -282,9 +283,6 @@ function AppShellContent({
     }
     setNavigationOpen(false);
   }, [navigationAttempt]);
-  const [overflowTarget, setOverflowTarget] =
-    useState<HTMLButtonElement | null>(null);
-  const [overflowDrag, setOverflowDrag] = useState<PluginOverflowDrag>("idle");
   const overflowOrder = usePluginOverflowOrder();
   // Toggling the sidebar changes only this shell's own state. Keep the
   // navigation element stable across those renders so React skips the whole
@@ -297,9 +295,16 @@ function AppShellContent({
     const pinnedKeys = new Set(pins.map(({ key }) => key));
     const overflowRank = new Map(overflowOrder.map((id, index) => [id, index]));
     const rank = (id: string) => overflowRank.get(id) ?? overflowOrder.length;
-    const overflow = orderPages(pluginPages)
+    const ordered = orderPages(pluginPages);
+    for (const { pluginId } of ordered) {
+      if (!overflowRank.has(pluginId))
+        overflowRank.set(pluginId, overflowRank.size);
+    }
+    const overflow = ordered
       .filter(({ key }) => !pinnedKeys.has(key))
       .sort((a, b) => rank(a.pluginId) - rank(b.pluginId));
+    const allPages = [...pins, ...overflow];
+    const canResizePins = !!resizePluginPins && !!pluginPins;
     const pinControls =
       pluginPins && changePluginPin && reorderPluginPins
         ? {
@@ -319,20 +324,13 @@ function AppShellContent({
           reorderOverflow={full ? savePluginOverflowOrder : undefined}
           pinControls={pinControls}
           unpinWithUndo={unpinPluginWithUndo}
-          overflowDrop={
-            !full && unpinPluginWithUndo
-              ? {
-                  target: overflowTarget,
-                  onDrag: setOverflowDrag,
-                }
-              : undefined
-          }
         />
       </nav>
     );
     const content = sidebar
       ? sidebar(
-          (pluginPages.length > 0 || !!managePlugins) && pageList(sidebarPages),
+          (pluginPages.length > 0 || !!managePlugins) &&
+            pageList(canResizePins ? allPages : sidebarPages),
           creationInNavigation ? <div ref={setCreationContainer} /> : null,
         )
       : null;
@@ -340,12 +338,23 @@ function AppShellContent({
       <PluginsSidebarContext.Provider
         value={{
           manage: managePlugins,
-          fullList:
-            pluginPages.length > 0 && pageList([...pins, ...overflow], true),
-          hasOverflow: pluginPages.length > sidebarPages.length,
-          overflowDrag,
-          unpinPlugins: unpinPluginWithUndo,
-          setOverflowTarget,
+          fullList: pluginPages.length > 0 && pageList(allPages, true),
+          hasOverflow:
+            pluginPages.length > (canResizePins ? pins : sidebarPages).length,
+          pinRange: canResizePins
+            ? {
+                size: pins.length,
+                resize: (size) =>
+                  resizePluginPins(
+                    [...new Set(allPages.map(({ pluginId }) => pluginId))],
+                    [
+                      ...new Set(
+                        allPages.slice(0, size).map(({ pluginId }) => pluginId),
+                      ),
+                    ],
+                  ),
+              }
+            : undefined,
         }}
       >
         {content}
@@ -360,8 +369,7 @@ function AppShellContent({
     pluginPins,
     reorderPluginPins,
     changePluginPin,
-    overflowTarget,
-    overflowDrag,
+    resizePluginPins,
     overflowOrder,
     unpinPluginWithUndo,
     managePlugins,

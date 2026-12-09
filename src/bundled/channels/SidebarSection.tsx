@@ -1,5 +1,4 @@
 import { SIDEBAR_PAGES_SECTION } from "../../features/relay/sidebar-preferences";
-import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import { PluginsSidebarContext } from "../../features/sidebar/plugin-sidebar";
 import {
   SidebarViewMenuItems,
@@ -309,16 +308,18 @@ function SidebarSectionView({
               filter={filter}
               rowLimit={rowLimit}
               hidden={
-                hiddenChannels && {
-                  rows: hiddenChannels.rows,
-                  selected: hiddenChannels.selected,
-                  session,
-                  select: (channel) => {
-                    if (channel.channelType !== "solo") onToggle(true);
-                    hiddenChannels.select(channel.id);
-                    setMenuOpen(false);
-                  },
-                }
+                !workspace && hiddenChannels
+                  ? {
+                      rows: hiddenChannels.rows,
+                      selected: hiddenChannels.selected,
+                      session,
+                      select: (channel) => {
+                        if (channel.channelType !== "solo") onToggle(true);
+                        hiddenChannels.select(channel.id);
+                        setMenuOpen(false);
+                      },
+                    }
+                  : undefined
               }
               customFilter={() => {
                 setMenuOpen(false);
@@ -588,18 +589,7 @@ function SidebarSectionView({
             workspace={workspace}
             filterActive={filterActive}
             hasOverflow={isPluginsSection && plugins.hasOverflow}
-            overflowDragging={
-              isPluginsSection &&
-              (plugins.overflowDrag === "dragging" ||
-                plugins.overflowDrag === "over")
-            }
-            overflowDropActive={
-              isPluginsSection && plugins.overflowDrag === "over"
-            }
-            overflowTargetRef={
-              isPluginsSection ? plugins.setOverflowTarget : undefined
-            }
-            unpinPlugins={isPluginsSection ? plugins.unpinPlugins : undefined}
+            pinRange={isPluginsSection ? plugins.pinRange : undefined}
             itemLabel={isPluginsSection ? "plugin pages" : undefined}
           >
             {rows}
@@ -641,10 +631,7 @@ function ResizableRows({
   workspace,
   filterActive,
   hasOverflow,
-  overflowDragging,
-  overflowDropActive,
-  overflowTargetRef,
-  unpinPlugins,
+  pinRange,
   itemLabel,
   children,
 }: {
@@ -655,46 +642,31 @@ function ResizableRows({
   workspace: boolean;
   filterActive: boolean;
   hasOverflow?: boolean | undefined;
-  overflowDragging?: boolean | undefined;
-  overflowDropActive?: boolean | undefined;
-  overflowTargetRef?: Ref<HTMLButtonElement> | undefined;
-  unpinPlugins?:
-    | ((ids: readonly string[]) => (() => void) | undefined)
-    | undefined;
+  pinRange?: { size: number; resize: (size: number) => void } | undefined;
   itemLabel?: string | undefined;
   children: ReactNode;
 }) {
   const [size, resize, toggle, tidy] = sizing;
   const subnav = useSidebarSubnav();
-  const notify = useToastNotification();
-  const trim = (rows: readonly HTMLElement[]) => {
-    const pins = new Map<string, string>();
-    for (const { dataset } of rows) {
-      if (dataset.pinnedPlugin && dataset.pinLabel)
-        pins.set(dataset.pinnedPlugin, dataset.pinLabel);
-    }
-    if (pins.size === 0) return false;
-    const undo = unpinPlugins?.([...pins.keys()]);
-    if (!undo) return false;
-    const label =
-      pins.size === 1 ? pins.values().next().value : `${pins.size} plugins`;
-    notify(`Unpinned ${label}`, "success", { label: "Undo", onClick: undo });
-    return true;
-  };
   return (
     <SidebarCardResize
       label={label}
       filteredCount={filteredCount}
-      size={filterActive ? FULL_CARD_SIZE : size}
+      size={pinRange?.size ?? (filterActive ? FULL_CARD_SIZE : size)}
       workspace={workspace}
       hideGrip={filterActive}
-      onResize={resize}
-      onToggle={toggle}
-      tidy={filterActive ? undefined : tidy}
-      hasOverflow={hasOverflow || overflowDragging}
-      overflowDropActive={overflowDropActive}
-      overflowTargetRef={overflowTargetRef}
-      onTrimRows={unpinPlugins ? trim : undefined}
+      onResize={pinRange?.resize ?? resize}
+      onToggle={
+        pinRange
+          ? () =>
+              pinRange.resize(
+                pinRange.size > 0 && !hasOverflow ? 0 : FULL_CARD_SIZE,
+              )
+          : toggle
+      }
+      tidy={filterActive || pinRange ? undefined : tidy}
+      hasOverflow={hasOverflow}
+      resizePins={!!pinRange}
       itemLabel={itemLabel}
       onSeeMore={subnav && ((opener) => subnav.show(card, opener))}
       away={subnav?.card === card}

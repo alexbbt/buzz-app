@@ -1065,6 +1065,7 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
           pluginPins={pluginNavigation.pins}
           reorderPluginPins={pluginNavigation.reorder}
           changePluginPin={pluginNavigation.pin}
+          resizePluginPins={pluginNavigation.resizePins}
           unpinPluginWithUndo={pluginNavigation.unpinWithUndo}
           managePlugins={managePlugins}
           selected={workspace.selected}

@@ -1210,6 +1210,12 @@ export function ChannelInventory({
   // Filtering keeps the open conversation, any that need you and the row being
   // acted on, so Mark read in an Unreads card keeps your place; the card's size
   // then cuts off what the filter leaves.
+  // Older clients may still save an Unreads workspace filter. On this
+  // sidebar, workspace unreads are ordered by the existing sort preference.
+  const filters = sectionPreferences(preferences.data?.filters);
+  for (const [key, mode] of Object.entries(filters)) {
+    if (key.startsWith("group:") && mode === "unreads") delete filters[key];
+  }
   const shownSections = useSidebarFilters(
     orderedSections
       .filter(({ key }) => !workspaceFrames.has(key))
@@ -1218,7 +1224,7 @@ export function ChannelInventory({
           ? { ...section, rows: [] }
           : section,
       ),
-    sectionPreferences(preferences.data?.filters),
+    filters,
     current?.id,
     moved || actingOn
       ? new Set(
@@ -2655,7 +2661,9 @@ export function ChannelInventory({
                                 const group = preferenceGroup(section.key);
                                 const mode = preferences.data.filters?.[group];
                                 return {
-                                  unreads: mode === "unreads",
+                                  unreads:
+                                    mode === "unreads" &&
+                                    !section.key.startsWith("group:"),
                                   days:
                                     mode === "active"
                                       ? (preferences.data.activeWindowSeconds?.[
