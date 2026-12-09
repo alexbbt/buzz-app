@@ -372,12 +372,10 @@ test("See all saves the order of unpinned pages without pinning them", async ({
   await expect(order).toHaveText(["Drafts & sent", "Agents", "Reminders"]);
 
   await agents.hover();
-  await page.clock.runFor(300);
   await agentActions.click();
   await page.getByRole("menuitem", { name: "Move down", exact: true }).click();
   await expect(order).toHaveText(["Drafts & sent", "Reminders", "Agents"]);
   await agents.hover();
-  await page.clock.runFor(300);
   await agentActions.click({ trial: true });
   await dragBetween(page, agentActions, reminders);
   await expect(order).toHaveText(["Drafts & sent", "Agents", "Reminders"]);
