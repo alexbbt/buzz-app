@@ -625,6 +625,60 @@ it.each([
   },
 );
 
+it.each([
+  {
+    newer: "chosen",
+    branch: "the adopted agent appears",
+    agent: pollen,
+    change: (session: RelaySession) =>
+      chooseDefaultAgent(session, scope, "d".repeat(64)),
+  },
+  {
+    newer: "removed",
+    branch: "the provider names another",
+    agent: "e".repeat(64),
+    change: (session: RelaySession) => clearDefaultAgent(session, scope),
+  },
+])(
+  "keeps a Bestie $newer while Try again reads, once $branch",
+  async ({ agent, change }) => {
+    let named: typeof claim | undefined;
+    const f = fixture(async () => {}, [], "here", [
+      welcomeType(async () => named),
+    ]);
+    await chooseDefaultAgent(f.session, scope, gone);
+    f.mount();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Create an agent" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Adopt existing" }),
+    );
+    expect(await screen.findByRole("alert", {}, slow)).toHaveTextContent(
+      "isn’t available yet",
+    );
+    const reading = deferred();
+    const inventory = deferred();
+    named = { ...claim, agent };
+    const appears = [{ pubkey: agent, name: "Agent", managed: true }];
+    vi.mocked(f.session.agentChoices.refresh).mockImplementation(async () => {
+      reading.resolve();
+      await inventory.promise;
+      act(() => f.update({ selectable: appears, identities: appears }));
+    });
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await reading.promise;
+    await change(f.session);
+    const made = vi.mocked(f.session.mainAgent?.write)?.mock.calls.length ?? 0;
+    inventory.resolve();
+    await waitFor(() =>
+      expect(document.querySelector('[aria-busy="true"]')).toBeNull(),
+    );
+    expect(f.session.mainAgent?.write).not.toHaveBeenCalledWith(agent);
+    expect(f.session.mainAgent?.write).toHaveBeenCalledTimes(made);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  },
+);
+
 it("offers Try again, not a second agent, while a claimed agent is missing", async () => {
   const f = fixture(async () => {}, [], "hosted", [
     welcomeType(async () => claim),

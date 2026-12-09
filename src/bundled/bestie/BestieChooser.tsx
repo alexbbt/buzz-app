@@ -111,6 +111,7 @@ export function BestieChooser({
     if (refreshing) return;
     setRefreshing(true);
     setError("");
+    const unchanged = holdBestie(session, scope);
     try {
       await session.agentChoices.refresh(true, { fresh: true });
       const { agent, confirmed } = reservation.current;
@@ -119,10 +120,14 @@ export function BestieChooser({
         // creation to its registration again.
         const claimed = await claimedAgent();
         if (
-          !(await continueWith(claimed, claimed?.agent === agent && confirmed))
+          !(await continueWith(
+            claimed,
+            claimed?.agent === agent && confirmed,
+            unchanged,
+          ))
         )
           setCreated("");
-      } else if (created)
+      } else if (created && unchanged())
         await choose(created, true, created === agent && confirmed);
     } catch (reason) {
       setError(message(reason));
@@ -159,12 +164,14 @@ export function BestieChooser({
   const continueWith = async (
     claimed: Awaited<ReturnType<typeof claimedAgent>>,
     confirmed = false,
+    unchanged = () => true,
   ) => {
     if (!claimed) return false;
     followProviderName(scope, claimed.agent);
     reserve(claimed.agent, confirmed);
-    if (claimed.here) await choose(claimed.agent, true, confirmed);
-    else setError(anotherDevice);
+    if (!claimed.here) setError(anotherDevice);
+    // A Bestie chosen or removed meanwhile is newer, and stays.
+    else if (unchanged()) await choose(claimed.agent, true, confirmed);
     return true;
   };
   /** Continues with the agent another device won the first-agent
