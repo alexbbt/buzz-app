@@ -957,6 +957,7 @@ function MessageRowContent({
         .length,
       drawn,
       gallery: !!onOpenMediaReview,
+      text: !attachmentOnly,
     }) === "large";
   const railItems = large
     ? [

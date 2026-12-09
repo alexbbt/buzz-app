@@ -20,18 +20,26 @@ const size = (
     links = 0,
     drawn = () => false,
     gallery = true,
+    text = true,
   }: {
     links?: number;
     drawn?: (attachment: Attachment) => boolean;
     gallery?: boolean;
+    text?: boolean;
   } = {},
-) => railSize({ attachments, links, drawn, gallery });
+) => railSize({ attachments, links, drawn, gallery, text });
 
 describe("railSize", () => {
   it("is large when every item is a photo or video", () => {
     expect(size([image("a"), image("b")])).toBe("large");
     expect(size([image("a"), video, image("b")])).toBe("large");
     expect(size(["a", "b", "c", "d", "e"].map(image))).toBe("large");
+    expect(size([image("a")])).toBe("large");
+  });
+
+  it("leaves a lone photo without text in its own frame", () => {
+    expect(size([image("a")], { text: false })).toBe("small");
+    expect(size([image("a"), image("b")], { text: false })).toBe("large");
   });
 
   it("is small beside anything that isn't media", () => {

@@ -35,7 +35,10 @@ async function navigate(page, direction) {
           (row) => row.getBoundingClientRect().bottom > top,
         );
         if (!row) return { index: 0, offset: element.scrollTop };
-        const number = row.textContent.match(/Message (\d+)\./);
+        // Image messages have no text; their image is numbered instead.
+        const number =
+          row.textContent.match(/Message (\d+)\./) ??
+          row.querySelector("img")?.src.match(/\/(\d+)\.svg$/);
         if (!number) throw new Error("Missing numbered image fixture message");
         return {
           index: Number(number[1]),

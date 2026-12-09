@@ -27,6 +27,7 @@ export function railSize({
   links,
   drawn,
   gallery,
+  text,
 }: {
   /** The message's own attachments, without those a message renderer draws. */
   attachments: readonly Attachment[];
@@ -36,8 +37,11 @@ export function railSize({
   drawn(attachment: Attachment): boolean;
   /** The host opens a gallery, where a video tile goes when clicked. */
   gallery: boolean;
+  /** The message has text. A lone photo without any keeps its own frame. */
+  text: boolean;
 }): RailSize {
-  if (links > 0 || attachments.length < 2) return "small";
+  if (links > 0 || !attachments.length) return "small";
+  if (attachments.length === 1 && !text) return "small";
   const media = attachments.every(
     (attachment) =>
       (attachment.kind === "image" || attachment.kind === "video") &&

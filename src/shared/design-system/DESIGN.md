@@ -116,14 +116,14 @@ it, so its error and recovery fit.
   Clicking the card opens it.
 - Renderers without `rail` keep the size they draw.
 
-A sent message of two or more photos and videos and nothing else gets the
-large rail instead, with no grid: each one is a tile 15rem
-(`--rail-large-height`) tall, as wide as its shape held between 0.6 and 2
-and cropped to it. The rail never
+A sent message whose items are all photos and videos gets the large rail
+instead, with no grid: each one is a tile 15rem (`--rail-large-height`) tall,
+as wide as its shape held between 0.6 and 2 and cropped to it. The rail never
 shrinks to fit the column; it scrolls, and a tile wider than the column is
-cropped narrower. The size comes from what the message names, so it never
-changes once drawn. Videos join only beside a photo where the host opens a
-gallery, which a video tile opens; videos alone keep their players.
+cropped narrower. A lone photo with no text keeps its own frame. The size
+comes from what the message names, so it never changes once drawn. Videos
+join only beside a photo where the host opens a gallery, which a video tile
+opens; videos alone keep their players.
 
 ## Introductions
 

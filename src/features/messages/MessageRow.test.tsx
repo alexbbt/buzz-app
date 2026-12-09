@@ -1306,6 +1306,7 @@ it.each([
       <MessageRow
         row={{
           ...row,
+          content: "",
           attachments: [
             { url: "https://image.test/shot.png", kind: "image", dimensions },
           ],
@@ -1332,7 +1333,7 @@ it.each([
 it("uses loaded image proportions without metadata and resets them when the source changes", async () => {
   const show = (url: string) => (
     <MessageRow
-      row={{ ...row, attachments: [{ url, kind: "image" }] }}
+      row={{ ...row, content: "", attachments: [{ url, kind: "image" }] }}
       profile={undefined}
       media={(url) => url}
       onOpenLink={() => false}
@@ -1371,6 +1372,7 @@ it.each([undefined, { width: 640, height: 400 }])(
     const media = vi.fn(() => undefined);
     const imageRow: ChannelMessage = {
       ...row,
+      content: "",
       attachments: [
         {
           url: "https://image.test/unavailable.png",

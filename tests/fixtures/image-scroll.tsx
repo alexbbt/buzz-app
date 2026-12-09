@@ -13,7 +13,8 @@ const events = Array.from({ length: 60 }, (_, i) =>
   message(
     viewer,
     "images",
-    `Message ${i}. Reading should survive image loading.`,
+    // Captionless, so each image keeps the frame that resizes on decode.
+    i % 2 === 0 ? "" : `Message ${i}. Reading should survive image loading.`,
     1700000000 + i,
     i % 2 === 0
       ? [

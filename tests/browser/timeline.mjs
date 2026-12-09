@@ -126,14 +126,19 @@ export async function anchor(page, held, scrollBy = 0) {
         const row =
           rows.find((row) => row.dataset.messageId === held && inView(row)) ??
           rows.find((row) => {
-            const rect = row.querySelector("p").getBoundingClientRect();
-            return rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+            const rect = row.querySelector("p")?.getBoundingClientRect();
+            return (
+              !!rect && rect.top >= bounds.top && rect.bottom <= bounds.bottom
+            );
           }) ??
           rows.find(inView);
         if (!row) throw new Error("No visible message anchor");
         return {
           id: row.dataset.messageId,
-          y: row.querySelector("p").getBoundingClientRect().top - bounds.top,
+          // A captionless image message has no paragraph; its row stands in.
+          y:
+            (row.querySelector("p") ?? row).getBoundingClientRect().top -
+            bounds.top,
         };
       };
       if (!scrollBy) return read();
@@ -156,7 +161,7 @@ export async function expectAnchor(page, expected) {
           );
           return row
             ? Math.abs(
-                row.querySelector("p").getBoundingClientRect().top -
+                (row.querySelector("p") ?? row).getBoundingClientRect().top -
                   element.getBoundingClientRect().top -
                   expected.y,
               )
