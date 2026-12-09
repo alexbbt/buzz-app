@@ -1193,6 +1193,7 @@ async fn a_git_scope_signs_only_its_repo_and_service_and_renews_evidence() {
     assert_eq!(issuer::settled(served).await.len(), 3);
 
     for (method, url) in [
+        ("GET", repo.clone()),
         ("POST", format!("{repo}/git-receive-pack")),
         ("GET", format!("{repo}/info/refs?service=git-receive-pack")),
         ("POST", format!("{repo}-other/git-upload-pack")),
