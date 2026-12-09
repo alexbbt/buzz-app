@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
   type FocusEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 import { readView, subscribeView, writeView } from "../../shared/view-state";
 import { EducationHint } from "../../shared/design-system/ui/EducationHint";
@@ -184,6 +185,8 @@ export function SidebarCardResize({
   tidy,
   onSeeMore,
   hasOverflow = false,
+  overflowDropActive,
+  overflowTargetRef,
   itemLabel = "conversations",
   away = false,
   children,
@@ -202,6 +205,8 @@ export function SidebarCardResize({
   onSeeMore?: ((opener: HTMLElement) => void) | undefined;
   /** The full view also includes rows that don't appear in this card. */
   hasOverflow?: boolean | undefined;
+  overflowDropActive?: boolean | undefined;
+  overflowTargetRef?: Ref<HTMLButtonElement> | undefined;
   itemLabel?: string | undefined;
   /**
    * The rows show elsewhere (the open card), so they render only there: the
@@ -467,6 +472,8 @@ export function SidebarCardResize({
             ) : (
               <NavigationItem
                 key="see-all"
+                ref={overflowTargetRef}
+                highlighted={overflowDropActive ?? false}
                 label="See all"
                 aria-label={
                   hasOverflow

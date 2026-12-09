@@ -16,6 +16,7 @@ import {
   PinIcon,
 } from "../../shared/design-system/icons";
 import { DropLine } from "../../shared/design-system/ui/DropLine";
+import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import {
   ContextMenuRoot,
@@ -33,6 +34,8 @@ import {
   cloneElement,
   useCallback,
   useEffect,
+  useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -43,6 +46,7 @@ import type {
   PagePreviewProps,
   RegisteredPage,
 } from "../../features/pages/service";
+import type { PluginOverflowDrag } from "../../features/sidebar/plugin-sidebar";
 import type { NavigationOpenOptions } from "../../features/navigation/controller";
 import {
   ContributionBoundary,
@@ -66,6 +70,7 @@ export function PageNavigation({
   previews = false,
   showPinButtons = false,
   pinControls,
+  overflowDrop,
 }: {
   pages: readonly RegisteredPage[];
   selected: string;
@@ -73,6 +78,13 @@ export function PageNavigation({
   /** Show inactive page previews in this navigation surface on hover-capable devices. */
   previews?: boolean;
   showPinButtons?: boolean;
+  overflowDrop?:
+    | {
+        target: HTMLButtonElement | null;
+        onDrag(state: PluginOverflowDrag): void;
+        unpin(id: string): (() => void) | undefined;
+      }
+    | undefined;
   pinControls?:
     | {
         order: readonly string[];
@@ -82,6 +94,7 @@ export function PageNavigation({
     | undefined;
 }) {
   const presentation = usePagePresentation();
+  const notify = useToastNotification();
   const hover = useHoverPointer();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -113,6 +126,7 @@ export function PageNavigation({
   const finishDrag = () => {
     setDragging(undefined);
     setOver(undefined);
+    overflowDrop?.onDrag("idle");
   };
   const previewed = (page: RegisteredPage) =>
     previews && hover && !dragging && page.key !== selected;
@@ -229,19 +243,46 @@ export function PageNavigation({
         })
       }
       accessibility={{ container: document.body }}
-      onDragStart={({ active }) => setDragging(String(active.id))}
-      onDragOver={({ over }) => setOver(over ? String(over.id) : undefined)}
+      onDragStart={({ active }) => {
+        setDragging(String(active.id));
+        overflowDrop?.onDrag("dragging");
+      }}
+      onDragOver={({ over }) => {
+        setOver(over ? String(over.id) : undefined);
+        overflowDrop?.onDrag(over?.id === overflowDropId ? "over" : "dragging");
+      }}
       onDragCancel={finishDrag}
       onDragEnd={({ active, over }) => {
-        const from = pages.find(({ key }) => key === active.id)?.pluginId;
-        const to = pages.find(({ key }) => key === over?.id)?.pluginId;
-        if (from) movePin(from, to);
+        const from = pages.find(({ key }) => key === active.id);
         finishDrag();
+        if (!from) return;
+        if (over?.id === overflowDropId) {
+          const undo = overflowDrop?.unpin(from.pluginId);
+          if (undo)
+            notify(`Unpinned ${presentation(from).label}`, "success", {
+              label: "Undo",
+              onClick: undo,
+            });
+          return;
+        }
+        movePin(
+          from.pluginId,
+          pages.find(({ key }) => key === over?.id)?.pluginId,
+        );
       }}
     >
       {rows}
+      {overflowDrop && <PluginOverflowTarget node={overflowDrop.target} />}
     </DndContext>
   );
+}
+
+const overflowDropId = "plugin-overflow";
+
+function PluginOverflowTarget({ node }: { node: HTMLButtonElement | null }) {
+  const { setNodeRef } = useDroppable({ id: overflowDropId, disabled: !node });
+  useLayoutEffect(() => setNodeRef(node), [node, setNodeRef]);
+  return null;
 }
 
 function PluginPageRow({
@@ -278,6 +319,10 @@ function PluginPageRow({
     [setDragRef, setDropRef],
   );
   const menuTrigger = useRef<HTMLButtonElement>(null);
+  const pinButton = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const pressedMenuForDrag = useRef(false);
   const dragged = useRef(false);
   useDndMonitor({
     onDragStart: ({ active }) => {
@@ -293,9 +338,10 @@ function PluginPageRow({
             ?.closest("[data-sidebar-section]")
             ?.querySelector<HTMLElement>("summary");
           togglePin();
+          setMenuOpen(false);
           if (pinned && trigger)
             requestAnimationFrame(() => {
-              if (!trigger.isConnected) heading?.focus();
+              if (!trigger.isConnected) (pinButton.current ?? heading)?.focus();
             });
         }}
       >
@@ -330,6 +376,7 @@ function PluginPageRow({
         className="shell-pinned-page"
         data-card-row=""
         data-show-pin-button={showPinButton || undefined}
+        data-two-pin-actions={(showPinButton && pinned) || undefined}
         data-dragging={drag.isDragging || undefined}
         onPointerDownCapture={(event) => {
           if (
@@ -356,6 +403,7 @@ function PluginPageRow({
         {children(pinned ? drag.listeners : undefined)}
         {showPinButton && (
           <IconButton
+            ref={pinButton}
             data-pin-actions=""
             data-pin-toggle=""
             variant="bare"
@@ -364,6 +412,7 @@ function PluginPageRow({
             icon={pinned ? <PinFilledIcon size={15} /> : <PinIcon size={15} />}
             onClick={(event) => {
               const button = event.currentTarget;
+              setMenuOpen(false);
               togglePin();
               // Moving between the pinned and unpinned rows can blur the button.
               if (event.detail === 0)
@@ -377,25 +426,54 @@ function PluginPageRow({
             }}
           />
         )}
-        <MenuRoot>
-          <MenuTrigger
-            ref={menuTrigger}
-            render={(props) => (
-              <IconButton
-                {...props}
-                data-pin-actions=""
-                data-keyboard-pin-menu={showPinButton || undefined}
-                variant="bare"
-                size="compact"
-                aria-label={`More actions for ${label}`}
-                icon={<DotsThreeIcon size={15} strokeWidth={2.5} />}
-              />
-            )}
-          />
-          <MenuPopup align="end" aria-label={`Actions for ${label}`}>
-            {actions}
-          </MenuPopup>
-        </MenuRoot>
+        {(!showPinButton || pinned) && (
+          <MenuRoot
+            open={menuOpen}
+            triggerId={menuId}
+            onOpenChange={(open, details) => {
+              if (
+                pressedMenuForDrag.current &&
+                details.event.type === "mousedown"
+              ) {
+                // Let a pointer press become either a drag or a completed click.
+                details.cancel();
+                return;
+              }
+              setMenuOpen(open);
+            }}
+          >
+            <MenuTrigger
+              id={menuId}
+              ref={menuTrigger}
+              onPointerDown={(event) => {
+                pressedMenuForDrag.current =
+                  showPinButton &&
+                  event.pointerType === "mouse" &&
+                  event.button === 0;
+                if (pressedMenuForDrag.current)
+                  drag.listeners?.onPointerDown?.(event);
+              }}
+              onClick={(event) => {
+                if (!pressedMenuForDrag.current || event.detail === 0) return;
+                event.preventBaseUIHandler();
+                setMenuOpen((open) => !open);
+              }}
+              render={(props) => (
+                <IconButton
+                  {...props}
+                  data-pin-actions=""
+                  variant="bare"
+                  size="compact"
+                  aria-label={`More actions for ${label}`}
+                  icon={<DotsThreeIcon size={15} strokeWidth={2.5} />}
+                />
+              )}
+            />
+            <MenuPopup align="end" aria-label={`Actions for ${label}`}>
+              {actions}
+            </MenuPopup>
+          </MenuRoot>
+        )}
       </ContextMenuTrigger>
       <MenuPopup aria-label={`Actions for ${label}`}>{actions}</MenuPopup>
     </ContextMenuRoot>

@@ -4,6 +4,7 @@ import type { PluginManager } from "../../plugins/manager";
 import {
   pinPluginsTurnedOn,
   savePluginPins,
+  savedPluginPins,
   useSavedPluginPins,
 } from "./plugin-pins";
 import {
@@ -86,5 +87,20 @@ export function usePluginNavigation({
     },
     [pins],
   );
-  return { pins, pin, reorder };
+  const unpinFromOverflow = useCallback(
+    (id: string) => {
+      const current = savedPluginPins() ?? pins ?? [];
+      const index = current.indexOf(id);
+      if (index < 0 || !savePluginPins(current.filter((pin) => pin !== id)))
+        return;
+      return () => {
+        const latest = [...(savedPluginPins() ?? [])];
+        if (latest.includes(id)) return;
+        latest.splice(index, 0, id);
+        savePluginPins(latest);
+      };
+    },
+    [pins],
+  );
+  return { pins, pin, reorder, unpinFromOverflow };
 }

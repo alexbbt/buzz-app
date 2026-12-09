@@ -1,4 +1,7 @@
-import { PluginsSidebarContext } from "../../features/sidebar/plugin-sidebar";
+import {
+  PluginsSidebarContext,
+  type PluginOverflowDrag,
+} from "../../features/sidebar/plugin-sidebar";
 import { useToastClearance } from "../../shared/design-system/ui/Toast";
 import { ActivityNavigationProvider } from "./ActivityNavigation";
 import { PageNavigation } from "./PageNavigation";
@@ -104,6 +107,7 @@ function AppShellContent({
   pluginPins,
   reorderPluginPins,
   changePluginPin,
+  unpinPluginFromOverflow,
   managePlugins,
   children,
 }: {
@@ -123,6 +127,9 @@ function AppShellContent({
   pluginPins?: readonly string[] | undefined;
   reorderPluginPins?: ((ids: readonly string[]) => void) | undefined;
   changePluginPin?: ((id: string, pinned: boolean) => void) | undefined;
+  unpinPluginFromOverflow?:
+    | ((id: string) => (() => void) | undefined)
+    | undefined;
   managePlugins?: (() => void) | undefined;
   sidebarAvailable?: boolean;
   communities: Communities;
@@ -274,6 +281,9 @@ function AppShellContent({
     }
     setNavigationOpen(false);
   }, [navigationAttempt]);
+  const [overflowTarget, setOverflowTarget] =
+    useState<HTMLButtonElement | null>(null);
+  const [overflowDrag, setOverflowDrag] = useState<PluginOverflowDrag>("idle");
   // Toggling the sidebar changes only this shell's own state. Keep the
   // navigation element stable across those renders so React skips the whole
   // sidebar subtree instead of re-rendering every row on each click.
@@ -303,6 +313,15 @@ function AppShellContent({
           previews={!full}
           showPinButtons={full}
           pinControls={pinControls}
+          overflowDrop={
+            !full && unpinPluginFromOverflow
+              ? {
+                  target: overflowTarget,
+                  onDrag: setOverflowDrag,
+                  unpin: unpinPluginFromOverflow,
+                }
+              : undefined
+          }
         />
       </nav>
     );
@@ -319,6 +338,8 @@ function AppShellContent({
           fullList:
             pluginPages.length > 0 && pageList([...pins, ...overflow], true),
           hasOverflow: pluginPages.length > sidebarPages.length,
+          overflowDrag,
+          setOverflowTarget,
         }}
       >
         {content}
@@ -333,6 +354,9 @@ function AppShellContent({
     pluginPins,
     reorderPluginPins,
     changePluginPin,
+    overflowTarget,
+    overflowDrag,
+    unpinPluginFromOverflow,
     managePlugins,
   ]);
   return (

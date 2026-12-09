@@ -277,10 +277,15 @@
     --type-weight-semibold: 600;
   }
   .shell-pinned-page {
+    --plugin-row-action-size: var(--sidebar-row-action-size, var(--space-7));
+    --plugin-row-actions-width: var(--plugin-row-action-size);
     display: flex;
     align-items: center;
     min-width: 0;
     position: relative;
+  }
+  .shell-pinned-page[data-two-pin-actions] {
+    --plugin-row-actions-width: calc(2 * var(--plugin-row-action-size));
   }
   .shell-pinned-page > .navigation-item {
     flex: 1;
@@ -291,8 +296,8 @@
   }
   .shell-pinned-page [data-pin-actions] {
     flex: none;
-    width: var(--sidebar-row-action-size, var(--space-7));
-    height: var(--sidebar-row-action-size, var(--space-7));
+    width: var(--plugin-row-action-size);
+    height: var(--plugin-row-action-size);
     min-height: 0;
   }
   @media (hover: hover) and (pointer: fine) {
@@ -301,6 +306,12 @@
       inset-inline-end: var(--sidebar-row-action-end, var(--space-2));
       opacity: 0;
       pointer-events: none;
+    }
+    .shell-pinned-page[data-two-pin-actions] > [data-pin-toggle] {
+      inset-inline-end: calc(
+        var(--sidebar-row-action-end, var(--space-2)) +
+        var(--plugin-row-action-size)
+      );
     }
     .shell-pinned-page:has(> .navigation-item[data-selected])
       [data-pin-actions] {
@@ -321,63 +332,35 @@
       ),
     :where(html[data-keyboard-navigation])
       .shell-pinned-page:has(:focus-visible) {
-      & > [data-pin-actions]:not([data-keyboard-pin-menu]) {
+      & > [data-pin-actions] {
         opacity: 1;
         pointer-events: auto;
       }
       & .navigation-item-label {
         mask-image: linear-gradient(
           to left,
-          transparent var(--sidebar-row-action-size, var(--space-7)),
-          black
-            calc(
-              var(--sidebar-row-action-size, var(--space-7)) +
-              var(--space-2)
-            )
+          transparent var(--plugin-row-actions-width),
+          black calc(var(--plugin-row-actions-width) + var(--space-2))
         );
       }
       & .navigation-item-trailing {
-        transform: translateX(
-          calc(-1 * var(--sidebar-row-action-size, var(--space-7)))
-        );
+        transform: translateX(calc(-1 * var(--plugin-row-action-size)));
       }
       &:dir(rtl) .navigation-item-label {
         mask-image: linear-gradient(
           to right,
-          transparent var(--sidebar-row-action-size, var(--space-7)),
-          black
-            calc(
-              var(--sidebar-row-action-size, var(--space-7)) +
-              var(--space-2)
-            )
+          transparent var(--plugin-row-actions-width),
+          black calc(var(--plugin-row-actions-width) + var(--space-2))
         );
       }
       &:dir(rtl) .navigation-item-trailing {
-        transform: translateX(var(--sidebar-row-action-size, var(--space-7)));
+        transform: translateX(var(--plugin-row-action-size));
       }
       &[data-show-pin-button] .navigation-item-trailing {
         opacity: 0;
         transform: none;
       }
     }
-  }
-  .shell-pinned-page > [data-keyboard-pin-menu] {
-    position: absolute;
-    inset-inline-end: var(--sidebar-row-action-end, var(--space-2));
-    opacity: 0;
-    pointer-events: none;
-  }
-  .shell-pinned-page
-    > [data-keyboard-pin-menu]:is(:focus-visible, [aria-expanded="true"]) {
-    opacity: 1;
-    pointer-events: auto;
-  }
-  .shell-pinned-page[data-show-pin-button]:has(
-      > [data-keyboard-pin-menu]:is(:focus-visible, [aria-expanded="true"])
-    )
-    > [data-pin-toggle] {
-    opacity: 0;
-    pointer-events: none;
   }
   .shell-pages
     .navigation-item[data-variant="row"]:has(

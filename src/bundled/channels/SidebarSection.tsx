@@ -525,6 +525,17 @@ export function SidebarSection({
             card={sectionKey}
             label={title}
             hasOverflow={isPluginsSection && plugins.hasOverflow}
+            overflowDragging={
+              isPluginsSection &&
+              (plugins.overflowDrag === "dragging" ||
+                plugins.overflowDrag === "over")
+            }
+            overflowDropActive={
+              isPluginsSection && plugins.overflowDrag === "over"
+            }
+            overflowTargetRef={
+              isPluginsSection ? plugins.setOverflowTarget : undefined
+            }
             itemLabel={isPluginsSection ? "plugin pages" : undefined}
           >
             {children}
@@ -563,6 +574,9 @@ function ResizableRows({
   card,
   label,
   hasOverflow,
+  overflowDragging,
+  overflowDropActive,
+  overflowTargetRef,
   itemLabel,
   children,
 }: {
@@ -570,6 +584,9 @@ function ResizableRows({
   card: string;
   label: string;
   hasOverflow?: boolean | undefined;
+  overflowDragging?: boolean | undefined;
+  overflowDropActive?: boolean | undefined;
+  overflowTargetRef?: Ref<HTMLButtonElement> | undefined;
   itemLabel?: string | undefined;
   children: ReactNode;
 }) {
@@ -584,7 +601,9 @@ function ResizableRows({
       onResize={resize}
       onToggle={toggle}
       tidy={tidy}
-      hasOverflow={hasOverflow}
+      hasOverflow={hasOverflow || overflowDragging}
+      overflowDropActive={overflowDropActive}
+      overflowTargetRef={overflowTargetRef}
       itemLabel={itemLabel}
       onSeeMore={subnav && ((opener) => subnav.show(card, opener))}
       away={subnav?.card === card}

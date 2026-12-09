@@ -13,6 +13,26 @@ import {
 // sidebar. Contract matrices stay in RTL.
 test.use({ pluginFixtures: true, enabledPlugins: ["buzz.drafts-and-sent"] });
 
+async function dragBetween(page, source, destination) {
+  const start = await source.boundingBox();
+  const target = await destination.boundingBox();
+  if (!start || !target) throw new Error("Expected a drag source and target");
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    start.x + start.width / 2,
+    start.y + start.height / 2 + 8,
+  );
+  await page.mouse.move(
+    target.x + target.width / 2,
+    target.y + target.height / 2,
+    {
+      steps: 10,
+    },
+  );
+  await page.mouse.up();
+}
+
 test("pinned pages reorder by dragging and offer Unpin with the move actions", async ({
   page,
   app,
@@ -76,6 +96,16 @@ test("pinned pages reorder by dragging and offer Unpin with the move actions", a
   await expect(pinned).toHaveText(["Agents", "Reminders"]);
   await page.clock.runFor(100);
 
+  const seeAll = page.getByRole("button", { name: /^See all in Plugins/ });
+  await dragBetween(page, reminders, seeAll);
+  await expect(
+    page.getByText("Unpinned Reminders", { exact: true }),
+  ).toBeVisible();
+  await expect(pinned).toHaveText(["Agents"]);
+  await page.clock.runFor(100);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(pinned).toHaveText(["Agents", "Reminders"]);
+
   await expect(reminders).not.toHaveAttribute("aria-current", "page");
   const menuTrigger = sidebar.getByRole("button", {
     name: "More actions for Reminders",
@@ -136,6 +166,44 @@ test("pinned pages reorder by dragging and offer Unpin with the move actions", a
   await expect(agentsMenuTrigger).toBeFocused();
 });
 
+test("See all becomes an unpin target when the entire list is pinned", async ({
+  page,
+  app,
+}) => {
+  await page.goto(app.origin);
+  await openPage(page, "Messages");
+  const pages = page.getByRole("navigation", { name: "Pages", exact: true });
+  const agents = pages.getByRole("button", { name: "Agents", exact: true });
+  const seeAll = page.getByRole("button", { name: /^See all in Plugins/ });
+  await expect(agents).toBeVisible();
+  await expect(seeAll).toBeHidden();
+  const start = await agents.boundingBox();
+  if (!start) throw new Error("Expected a pinned Agents row");
+  const x = start.x + start.width / 2;
+  const y = start.y + start.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 10);
+  await expect(seeAll).toBeVisible();
+  const target = await seeAll.boundingBox();
+  if (!target) throw new Error("Expected See all during drag");
+  await page.mouse.move(
+    target.x + target.width / 2,
+    target.y + target.height / 2,
+    {
+      steps: 10,
+    },
+  );
+  await page.mouse.up();
+  await expect(
+    page.getByText("Unpinned Agents", { exact: true }),
+  ).toBeVisible();
+  await expect(agents).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(agents).toBeVisible();
+  await expect(seeAll).toBeHidden();
+});
+
 test("See all fills the sidebar with pinned and unpinned plugin pages", async ({
   page,
   app,
@@ -193,16 +261,30 @@ test("See all fills the sidebar with pinned and unpinned plugin pages", async ({
   const agentsActions = page.getByRole("button", {
     name: "More actions for Agents",
   });
-  await agentsActions.press("Enter");
+  await row("Agents").hover();
+  await agentsActions.click();
   await expect(
-    page.getByRole("menuitem", { name: "Unpin", exact: true }),
-  ).toBeVisible();
+    actions.getByRole("menuitem", { name: "Move down" }),
+  ).toBeEnabled();
   await page.keyboard.press("Escape");
   await expect(actions).toBeHidden();
+  const remindersActions = pages.getByRole("button", {
+    name: "More actions for Reminders",
+  });
+  await row("Reminders").hover();
+  await page.clock.install();
+  await dragBetween(page, remindersActions, row("Agents"));
+  await page.clock.runFor(100);
+  await expect(
+    pages.getByRole("button", { name: /^(Drafts & sent|Reminders|Agents)$/ }),
+  ).toHaveText(["Reminders", "Agents", "Drafts & sent"]);
+  await expect(
+    page.getByRole("menu", { name: "Actions for Reminders" }),
+  ).toBeHidden();
   await back.press("Enter");
   await expect(seeAll).toBeFocused();
   await expect(back).toHaveCount(0);
-  await expect(row("Reminders")).not.toBeInViewport();
+  await expect(row("Drafts & sent")).not.toBeInViewport();
 });
 
 test("the narrow full Plugins view returns focus to See all", async ({
