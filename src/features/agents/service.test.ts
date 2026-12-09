@@ -7360,7 +7360,7 @@ describe("an agent in several communities", () => {
       second.history.push(
         ownerMessage(channel, "lost there", nowSeconds(), [["p", bot]]),
       );
-      await vi.advanceTimersByTimeAsync(6 * 60_000);
+      await whileLimited(second.limited, 3 * 60_000);
       await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
       expect(run.mock.calls[0]?.[0].agent.key).toBe(away);
       expect(heard(run)).toEqual(["lost there"]);
@@ -11680,6 +11680,13 @@ const mentionReads = (session: RelaySession) =>
     .mock.calls.map(([filters]) => filters[0] as ReadFilter)
     .filter((filter) => filter["#p"]);
 const nowSeconds = () => Math.floor(Date.now() / 1000);
+/** Keeps a live route limited for `ms`, so the mention pass polls meanwhile:
+ * while live stays healthy, it reads again only on a reconnect. */
+const whileLimited = async (limited: Set<string>, ms: number) => {
+  limited.add(lobby);
+  await vi.advanceTimersByTimeAsync(ms);
+  limited.delete(lobby);
+};
 /** The saved checkpoints of watch streams, without the mention streams'. */
 const watchCheckpoints = (storage: Parameters<typeof readCheckpoints>[0]) =>
   Object.entries(readCheckpoints(storage))
@@ -14678,12 +14685,13 @@ it("finds mentions the live subscription lost while it stayed connected", async 
     history.push(heardLive, mention("lost mention", start + 20));
     emit({ events: [heardLive], channelId: "other" });
     await vi.waitFor(() => expect(heard(run)).toEqual(["heard live"]));
-    // Connected throughout: nothing but time says these were lost. While every
-    // route stays live, mentions are read again only as a backstop.
+    // While every route stays live, mentions are not read again.
     const reads = mentionReads(session).length;
-    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
     expect(mentionReads(session)).toHaveLength(reads);
-    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(heard(run)).toEqual(["heard live"]);
+    // A route that is not live brings the read back at the poll's pace.
+    await whileLimited(limited, 60_000);
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
     expect(heard(run)).toEqual(["heard live", "lost mention"]);
     expect(turns(run)).toEqual(["mention", "mention"]);
@@ -14695,28 +14703,21 @@ it("finds mentions the live subscription lost while it stayed connected", async 
     await service.save(bot, { attentionEnabled: false });
     await vi.advanceTimersByTimeAsync(0);
     history.push(mention("lost while off", nowSeconds()));
-    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    await whileLimited(limited, 3 * 60_000);
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3));
     expect(heard(run).at(-1)).toBe("lost while off");
     // One sent late, stamped before the last read, is still found.
     history.push(mention("sent late", nowSeconds() - 240));
-    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    await whileLimited(limited, 3 * 60_000);
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(4));
     expect(heard(run).at(-1)).toBe("sent late");
     // Later reads cover the same minutes again, and wake nothing.
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    await whileLimited(limited, 10 * 60_000);
     expect(run).toHaveBeenCalledTimes(4);
-    // A route that is not live brings the read back to the poll's pace.
-    limited.add(lobby);
-    history.push(mention("lost while limited", nowSeconds()));
-    await vi.advanceTimersByTimeAsync(60_000);
-    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(5));
-    expect(heard(run).at(-1)).toBe("lost while limited");
-    // Live again, the read after one that starts healthy waits for the backstop.
-    limited.delete(lobby);
+    // Live again, the read that starts healthy is the last one.
     await vi.advanceTimersByTimeAsync(60_000);
     const healthy = mentionReads(session).length;
-    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
     expect(mentionReads(session)).toHaveLength(healthy);
     // A read that starts while a route is limited stops short of now. The
     // next read keeps the poll's pace even when the route is live again
@@ -14725,19 +14726,17 @@ it("finds mentions the live subscription lost while it stayed connected", async 
     history.push(mention("lost at a read's start", nowSeconds()));
     await vi.advanceTimersByTimeAsync(5_000);
     expect(mentionReads(session).length).toBeGreaterThan(healthy);
-    expect(run).toHaveBeenCalledTimes(5);
+    expect(run).toHaveBeenCalledTimes(4);
     limited.delete(lobby);
     await vi.advanceTimersByTimeAsync(40_000);
-    expect(run).toHaveBeenCalledTimes(6);
+    expect(run).toHaveBeenCalledTimes(5);
     expect(heard(run).at(-1)).toBe("lost at a read's start");
     // A route limited for one check just after a read, and live again before
     // the poll is due, still brings the next read forward.
     history.push(mention("lost between reads", nowSeconds()));
-    limited.add(lobby);
-    await vi.advanceTimersByTimeAsync(5_000);
-    limited.delete(lobby);
+    await whileLimited(limited, 5_000);
     await vi.advanceTimersByTimeAsync(55_000);
-    expect(run).toHaveBeenCalledTimes(7);
+    expect(run).toHaveBeenCalledTimes(6);
     expect(heard(run).at(-1)).toBe("lost between reads");
   } finally {
     vi.useRealTimers();
@@ -14747,7 +14746,7 @@ it("finds mentions the live subscription lost while it stayed connected", async 
 it("keeps finding lost mentions while its watches are edited more often than it polls", async () => {
   vi.useFakeTimers({ now: 1_000_000_000 });
   try {
-    const { service, run, history, session } = await setup({
+    const { service, run, history, session, limited } = await setup({
       identities: [echo],
     });
     await service.save(bot, { attentionEnabled: true, attention: chat });
@@ -14756,7 +14755,8 @@ it("keeps finding lost mentions while its watches are edited more often than it 
       ownerMessage("other", "lost mention", nowSeconds(), [["p", bot]]),
     );
     // Each edit restarts the watches' catch-up, more often than it polls;
-    // the mention poll goes on.
+    // the mention poll, on while a route is limited, goes on.
+    limited.add(lobby);
     for (let edit = 0; edit < 30; edit++) {
       await service.save(bot, {
         attention: {
@@ -14769,6 +14769,9 @@ it("keeps finding lost mentions while its watches are edited more often than it 
       await vi.advanceTimersByTimeAsync(20_000);
     }
     expect(heard(run)).toEqual(["lost mention"]);
+    // Live again, the read that starts healthy is the last timed one.
+    limited.delete(lobby);
+    await vi.advanceTimersByTimeAsync(60_000);
     // An edit does not read mentions again: only the poll does.
     const reads = mentionReads(session).length;
     for (let edit = 0; edit < 10; edit++) {
@@ -14791,7 +14794,7 @@ it("keeps finding lost mentions while its watches are edited more often than it 
 it("does not answer a mention again after other traffic pushed it out of what it saw", async () => {
   vi.useFakeTimers({ now: 1_000_000_000 });
   try {
-    const { run, history, emit, session } = await setup({
+    const { run, history, emit, session, limited } = await setup({
       identities: [echo],
     });
     await vi.advanceTimersByTimeAsync(0);
@@ -14819,21 +14822,21 @@ it("does not answer a mention again after other traffic pushed it out of what it
     emit({ events: [mention], channelId: "other" });
     await vi.advanceTimersByTimeAsync(0);
     let reads = mentionReads(session).length;
-    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    await whileLimited(limited, 3 * 60_000);
     expect(mentionReads(session).length).toBeGreaterThan(reads);
     expect(heard(run)).toEqual(["answered once"]);
     // One that only catch-up found is remembered the same way.
     history.push(
       ownerMessage("other", "found once", nowSeconds(), [["p", bot]]),
     );
-    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    await whileLimited(limited, 3 * 60_000);
     await vi.waitFor(() =>
       expect(heard(run)).toEqual(["answered once", "found once"]),
     );
     noise(2);
     await vi.advanceTimersByTimeAsync(0);
     reads = mentionReads(session).length;
-    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    await whileLimited(limited, 3 * 60_000);
     expect(mentionReads(session).length).toBeGreaterThan(reads);
     expect(heard(run)).toEqual(["answered once", "found once"]);
   } finally {
@@ -14844,7 +14847,7 @@ it("does not answer a mention again after other traffic pushed it out of what it
 it("does not answer a mention again that a waiting catch-up read before live gave it", async () => {
   vi.useFakeTimers({ now: 1_000_000_000 });
   try {
-    const { run, history, emit, session } = await setup({
+    const { run, history, emit, session, limited } = await setup({
       identities: [echo],
       timeoutMs: 30 * 60_000,
     });
@@ -14872,7 +14875,7 @@ it("does not answer a mention again that a waiting catch-up read before live gav
     const late = mention("late");
     history.push(late);
     const reads = mentionReads(session).length;
-    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    await whileLimited(limited, 3 * 60_000);
     expect(mentionReads(session).length).toBeGreaterThan(reads);
     // Live gives it the room one finished turn frees, then other traffic
     // pushes it out of what the agent saw.
@@ -14905,7 +14908,7 @@ it("does not answer a mention again that a waiting catch-up read before live gav
 it("keeps reading mentions while a watch's catch-up is stuck", async () => {
   vi.useFakeTimers({ now: 1_000_000_000 });
   try {
-    const { service, run, history, session } = await setup({
+    const { service, run, history, session, limited } = await setup({
       identities: [echo],
     });
     await service.save(bot, { attentionEnabled: true, attention: chat });
@@ -14922,7 +14925,7 @@ it("keeps reading mentions while a watch's catch-up is stuck", async () => {
     history.push(
       ownerMessage("other", "still heard", nowSeconds(), [["p", bot]]),
     );
-    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    await whileLimited(limited, 3 * 60_000);
     await vi.waitFor(() => expect(heard(run)).toEqual(["still heard"]));
   } finally {
     vi.useRealTimers();
@@ -15404,7 +15407,7 @@ it("keeps reading mentions while a full Interest waits for a mention only its wa
       release = resolve;
     });
     const watched: string[] = [];
-    const { service, run, history, emit, learned } = await setup({
+    const { service, run, history, emit, learned, limited } = await setup({
       identities: [echo],
       runOnce: async ({ delivery }) => {
         const { trigger } = delivery;
@@ -15452,7 +15455,7 @@ it("keeps reading mentions while a full Interest waits for a mention only its wa
     history.push(
       ownerMessage("other", "lost mention", nowSeconds(), [["p", bot]]),
     );
-    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    await whileLimited(limited, 3 * 60_000);
     // The mention is answered while the Interest is still full.
     await vi.waitFor(() => expect(mentions()).toEqual(["lost mention"]));
     expect(watched).toEqual(["fills"]);
@@ -19451,7 +19454,7 @@ it("catches up a relay agent's lost mentions while its watches wait for its set"
     f.history.push(
       ownerMessage(lobby, "lost mention", start + 20, [["p", bot]]),
     );
-    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    await whileLimited(f.limited, 3 * 60_000);
     await vi.waitFor(() => expect(heard(f.run)).toEqual(["lost mention"]));
     expect(turns(f.run)).toEqual(["mention"]);
     expect(f.service.find(bot)?.attentionPending).toBe(true);
