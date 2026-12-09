@@ -131,7 +131,9 @@ const entry = (
   title: string,
   mime: string,
   Component: (props: AttachmentRendererProps) => React.ReactNode,
+  size?: "large",
 ) => ({
+  ...(size ? { size } : {}),
   id,
   key: `fixture/${id}`,
   pluginId: "fixture",
@@ -145,8 +147,8 @@ const entry = (
 export const pluginCards = [
   entry("room", "Room card", "application/vnd.example.room", RoomCard),
   entry("snippet", "Markdown excerpt", "text/markdown", Snippet),
-  entry("ticket", "Ticket", "application/vnd.example.ticket", Ticket),
-  entry("poll", "Poll", "application/vnd.example.poll", Poll),
+  entry("ticket", "Ticket", "application/vnd.example.ticket", Ticket, "large"),
+  entry("poll", "Poll", "application/vnd.example.poll", Poll, "large"),
 ] satisfies (AttachmentRenderer & Record<string, unknown>)[];
 
 function BuildCard({ report }: LinkPreviewProps) {
@@ -201,7 +203,9 @@ const link = (
   title: string,
   host: string,
   component: (props: LinkPreviewProps) => React.ReactNode,
+  size?: "large",
 ) => ({
+  ...(size ? { size } : {}),
   id,
   key: `fixture/${id}`,
   pluginId: "fixture",
@@ -215,7 +219,7 @@ const link = (
 export const pluginLinks = [
   link("build", "Build card", "ci.example.com", BuildCard),
   link("suppress", "Quiet links", "quiet.example.net", Suppressor),
-  link("approval", "Approval form", "approvals.example.com", Approval),
+  link("approval", "Approval form", "approvals.example.com", Approval, "large"),
 ] satisfies (LinkPreviewRenderer & Record<string, unknown>)[];
 
 /** Beside reactions and the thread summary, on the one message it suggests for. */

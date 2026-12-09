@@ -15,8 +15,14 @@ product's file card, voice note, audio player, link card and hiding rule.
 Plugin cards are fictional, one for each sizing behavior real attachment and
 link-preview plugins show: fixed, loads then grows, taller than the rail, wraps
 the file card and expands, wider than a link card, and claims a link but draws
-nothing. Use **Plugin slots** to compare fixed slots with slots that grow, and
-**Replay loading** to watch the growing card load again.
+nothing.
+
+**Plugin slots** compares ways to fit plugin cards. *declared*: a registration
+may set `size: "large"`, and a rail holding it is large from the first frame.
+*animate*: a card that overflows grows the rail to large once. *fixed*: cards
+clip and offer Show more. *grow*: no limit, as today. **Replay loading** loads
+the growing card again. Playing a video inline grows a small rail to large. The
+composer always uses the small rail.
 
 **Outside the rail** shows what stays out of it: message accessories, which sit
 with the reactions and the thread summary below the rail; plugins that draw the

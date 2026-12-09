@@ -51,7 +51,7 @@ import {
   statusUpdate,
   trackerChip,
 } from "./plugins";
-import { MessageRail, railSize } from "./rail";
+import { MessageRail, type Slots } from "./rail";
 import "./styles.css";
 
 // Fake page reader for the bundled web card: no network.
@@ -298,7 +298,7 @@ function Proposed({
 }: {
   scenario: Scenario;
   open(viewer: Viewer): void;
-  slots: "fixed" | "grow";
+  slots: Slots;
 }) {
   return (
     <Row
@@ -336,7 +336,7 @@ const drafts = [
   {
     id: "composer-photos",
     title: "Composer: photos only",
-    note: "Large in the composer too, so a draft looks like the sent message.",
+    note: "The composer always uses the small rail, so it keeps a steady height. The sent message is large.",
     attachments: [photos.landscape, photos.portrait, clip],
   },
   {
@@ -353,7 +353,7 @@ function Draft({
   open,
 }: {
   attachments: readonly Attachment[];
-  slots: "fixed" | "grow";
+  slots: Slots;
   open(viewer: Viewer): void;
 }) {
   const [today, setToday] = useState(() =>
@@ -380,9 +380,7 @@ function Draft({
         </div>
       </section>
       <section aria-label="Proposed">
-        <h4 className="text-caption text-subtle">
-          Proposed · {railSize(proposed, 0)}
-        </h4>
+        <h4 className="text-caption text-subtle proposed">Proposed</h4>
         <div className={messageStyles.composer}>
           <div className={messageStyles.composerContent}>
             <MessageRail
@@ -397,6 +395,7 @@ function Draft({
                 setProposed((xs) => xs.filter((x) => x.url !== url))
               }
               slots={slots}
+              size="small"
             />
             <p className="text-body text-subtle">Message #design</p>
           </div>
@@ -480,8 +479,10 @@ const params = new URLSearchParams(location.search);
 function Page() {
   const [theme, setTheme] = useState(params.get("theme") ?? "light");
   const [width, setWidth] = useState(params.get("column") ?? "wide");
-  const [slots, setSlots] = useState<"fixed" | "grow">(
-    params.get("slots") === "grow" ? "grow" : "fixed",
+  const [slots, setSlots] = useState<Slots>(
+    (["fixed", "declared", "animate", "grow"] as const).find(
+      (value) => value === params.get("slots"),
+    ) ?? "declared",
   );
   const [group, setGroup] = useState(params.get("show") ?? "All");
   const [viewer, setViewer] = useState<Viewer>();
@@ -520,8 +521,8 @@ function Page() {
           <Choice
             label="Plugin slots"
             value={slots}
-            values={["fixed", "grow"]}
-            change={(value) => setSlots(value as "fixed" | "grow")}
+            values={["declared", "animate", "fixed", "grow"]}
+            change={(value) => setSlots(value as Slots)}
           />
           <Button size="sm" onClick={replay.run}>
             Replay loading
@@ -541,13 +542,7 @@ function Page() {
               <Today scenario={scenario} open={setViewer} />
             </section>
             <section aria-label="Proposed">
-              <h3 className="text-caption text-subtle">
-                Proposed ·{" "}
-                {railSize(
-                  scenario.attachments,
-                  /https:\/\//.test(scenario.text) ? 1 : 0,
-                )}
-              </h3>
+              <h3 className="text-caption text-subtle proposed">Proposed</h3>
               <Proposed scenario={scenario} open={setViewer} slots={slots} />
             </section>
           </div>

@@ -224,3 +224,64 @@ body {
   border-radius: 999px;
   background: var(--surface-panel);
 }
+
+/* Names the size the rail chose, which can change once it grows. */
+section:has(.rail[data-size="small"]) > .proposed::after {
+  content: " · small";
+}
+section:has(.rail[data-size="large"]) > .proposed::after {
+  content: " · large";
+}
+.rail-item {
+  transition:
+    height var(--duration-glide, 250ms) ease-out,
+    width var(--duration-glide, 250ms) ease-out;
+}
+.rail[data-size="large"] :is(.rail-link, .rail-card):not([data-plugin]) {
+  height: auto;
+  align-self: flex-start;
+}
+.rail-card[data-open],
+.rail-link[data-open] {
+  height: auto;
+  align-self: flex-start;
+}
+.rail-tile {
+  all: unset;
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-container);
+  background: var(--surface-panel);
+  cursor: pointer;
+}
+.rail-tile:focus-visible {
+  outline: 2px solid var(--focus-ring, currentColor);
+  outline-offset: 2px;
+}
+.rail-tile > :is(img, video) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.rail-tile > video[controls] {
+  object-fit: contain;
+  background: black;
+}
+.rail-review {
+  position: absolute;
+  top: var(--space-half);
+  right: var(--space-half);
+}
+.rail-more {
+  position: absolute;
+  right: var(--space-1);
+  bottom: var(--space-1);
+}
+.rail-card:has(> .rail-more) > :first-child,
+.rail-link:has(> .rail-more) > :first-child {
+  mask-image: linear-gradient(to bottom, black 60%, transparent);
+}
