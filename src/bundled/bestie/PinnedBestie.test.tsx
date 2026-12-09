@@ -1044,6 +1044,7 @@ async function threadHistoryFixture({ resolves = false } = {}) {
     const { entry, attempt } = navigator.snapshot();
     const request: PageNavigation = {
       entryId: entry.id,
+      openingId: entry.id,
       target: entry.target,
       signal: attempt.signal,
       ...(attempt.focus ? { focus: attempt.focus } : {}),
