@@ -13,14 +13,14 @@ serialized writes, live sync and the startup cache.
 
 The workspace filing lives in the bookmark, not in `channel-workspaces`. A
 Stable build that predates bookmarks reads and rewrites `channel-workspaces`,
-and must not meet keys it doesn't understand there. For the same reason the
-Bookmarks card is not added to the synced home `sectionOrder`, whose allowlist
-an older build enforces; it is placed on this device like plugin cards until
-every supported build can read it.
+and must not meet keys it doesn't understand there. Unfiled bookmarks appear
+in the existing Team and Direct messages sections, so no new section key is
+added to the synced home `sectionOrder`, whose allowlist an older build
+enforces.
 
 ## Consequences
 
 - Deleting a workspace leaves its bookmarks pointing at a missing workspace.
-  They show in the Bookmarks card, as unfiled bookmarks do.
+  They show in Team or Direct messages, as unfiled bookmarks do.
 - One event holds every bookmark, so it needs a size cap like
   `channel-workspaces` has.

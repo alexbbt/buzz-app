@@ -24,11 +24,12 @@ are defined in [CONTEXT.md](../CONTEXT.md).
 
 ## In the sidebar
 
-- A bookmark is a sidebar row in the community its thread belongs to. It shows
-  the bookmark title.
+- A bookmark is a sidebar row in the community its thread belongs to, mixed
+  in with channel rows. It shows a bookmark icon and the bookmark title.
 - You file a bookmark into any workspace by dragging it or with **Move to…**,
-  as with channels. Bookmarks in no workspace are listed in a **Bookmarks**
-  card.
+  as with channels. A bookmark in no workspace sits beside its conversation:
+  in **Team** for a thread in a channel, in **Direct messages** for a thread
+  in a DM. There is no separate Bookmarks card.
 - Rows sort and filter by the rules of the channels around them, using the
   thread's activity, not the channel's.
 - A row shows unread and mention state for its thread only, and clears once
@@ -49,13 +50,6 @@ Bookmarks are your own data. They are stored on the community's relay,
 encrypted to you, so only you can read them and they follow you to your other
 devices. The format is readable by other Buzz clients, so mobile can show the
 same bookmarks later.
-
-## Rollout
-
-The first version lists every bookmark in the **Bookmarks** card. Filing
-bookmarks into workspaces comes next; when it does, we also decide whether
-unfiled bookmarks stay in the card or move into Team and Direct messages
-beside their conversations.
 
 ## Later
 
