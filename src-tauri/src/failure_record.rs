@@ -122,6 +122,16 @@ impl<'de> Deserialize<'de> for Code {
     }
 }
 
+/// Which token a refused artifact sync read sent: a saved checkpoint, or a
+/// cursor within one pass. A refused cursor means the relay's state moved
+/// while that pass ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum SyncToken {
+    Checkpoint,
+    Cursor,
+}
+
 /// Longest collection name kept.
 const LABEL_BYTES: usize = 64;
 
@@ -203,6 +213,13 @@ pub(crate) struct Entry {
         skip_serializing_if = "Option::is_none"
     )]
     checkpoint_age_s: Option<u64>,
+    /// For an `incremental_reset` refusal, the relay's short reason, such as
+    /// `policy_changed`; see [`Code`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reason: Option<Code>,
+    /// For a refused artifact sync read, the token it sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    token: Option<SyncToken>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -222,6 +239,8 @@ impl Entry {
             code: None,
             collection: None,
             checkpoint_age_s: None,
+            reason: None,
+            token: None,
             ms: None,
             active: None,
         }
@@ -237,6 +256,7 @@ impl Entry {
     pub(crate) fn request(mut self, request: Option<Request>, body: Option<&[u8]>) -> Self {
         self.request = request;
         self.code = body.and_then(code);
+        self.reason = body.and_then(|body| reset_reason(self.code, body));
         self
     }
 
@@ -248,6 +268,7 @@ impl Entry {
         (self.collection, self.checkpoint_age_s) = query.map_or((None, None), |body| {
             refused_sync(self.code, label, body, now_s)
         });
+        self.token = query.and_then(|body| refused_token(self.code, body));
         self
     }
 
@@ -259,6 +280,8 @@ impl Entry {
             self.request,
             self.code,
             self.collection,
+            self.reason,
+            self.token,
         ) == (
             other.kind,
             other.outcome,
@@ -266,6 +289,8 @@ impl Entry {
             other.request,
             other.code,
             other.collection,
+            other.reason,
+            other.token,
         ) && other.at.saturating_sub(self.at) < MERGE_WINDOW_MS
     }
 
@@ -386,6 +411,39 @@ fn refused_sync(
         u64::try_from(now_s.saturating_sub(at.timestamp()).max(0)).ok()
     };
     (label.and_then(Label::parse), age())
+}
+
+/// The JSON `reason` of an `incremental_reset` refusal body.
+fn reset_reason(code: Option<Code>, body: &[u8]) -> Option<Code> {
+    if body.len() > CODE_BODY_BYTES
+        || !code.is_some_and(|code| code.as_str() == "incremental_reset")
+    {
+        return None;
+    }
+    serde_json::from_slice::<serde_json::Value>(body)
+        .ok()?
+        .get("reason")?
+        .as_str()
+        .and_then(Code::parse)
+}
+
+/// The kind of token in a refused artifact sync read's `query` body.
+fn refused_token(code: Option<Code>, body: &str) -> Option<SyncToken> {
+    code.filter(|code| {
+        matches!(
+            code.as_str(),
+            "incremental_reset" | "incremental_unavailable"
+        )
+    })?;
+    let filters = serde_json::from_str::<Vec<serde_json::Value>>(body).ok()?;
+    let filter = filters.first()?;
+    if filter.get("cursor").is_some() {
+        Some(SyncToken::Cursor)
+    } else if filter.get("checkpoint").is_some() {
+        Some(SyncToken::Checkpoint)
+    } else {
+        None
+    }
 }
 
 #[derive(Debug)]
@@ -851,6 +909,80 @@ mod tests {
         let mut text = saved[0].clone();
         text["collection"] = "Private Name".into();
         assert!(serde_json::from_value::<Entry>(text).is_err());
+    }
+
+    #[test]
+    fn names_the_reason_and_token_of_a_refused_sync() {
+        let refused = |reply: &[u8], query: &str| {
+            Entry::new(Kind::WindowRead, Outcome::Http)
+                .status(409)
+                .request(Some(Request::ArtifactSync), Some(reply))
+                .sync(Some("tasks"), Some(query))
+        };
+        let reset = br#"{"error":"incremental_reset","code":"incremental_reset","reason":"policy_changed"}"#;
+        let entry = refused(reset, r#"[{"artifact":"incremental","checkpoint":"c"}]"#);
+        assert_eq!(entry.reason, Code::parse("policy_changed"));
+        assert_eq!(entry.token, Some(SyncToken::Checkpoint));
+        let row = serde_json::to_value(entry).unwrap();
+        assert_eq!(row["reason"], "policy_changed");
+        assert_eq!(row["token"], "checkpoint");
+        assert_eq!(serde_json::from_value::<Entry>(row).unwrap(), entry);
+        let entry = refused(reset, r#"[{"artifact":"incremental","cursor":"c"}]"#);
+        assert_eq!(entry.token, Some(SyncToken::Cursor));
+        // A reason outside the code form, or on another refusal, is not kept.
+        let entry = refused(
+            br#"{"code":"incremental_reset","reason":"Policy Changed"}"#,
+            r#"[{"artifact":"incremental"}]"#,
+        );
+        assert_eq!((entry.reason, entry.token), (None, None));
+        let entry = refused(
+            br#"{"code":"incremental_unavailable","reason":"policy_changed"}"#,
+            r#"[{"artifact":"incremental","cursor":"c"}]"#,
+        );
+        assert_eq!((entry.reason, entry.token), (None, Some(SyncToken::Cursor)));
+        // Refusals with different reasons or tokens stay apart.
+        let log = Log::default();
+        for (reply, query) in [
+            (&reset[..], r#"[{"checkpoint":"c"}]"#),
+            (&reset[..], r#"[{"checkpoint":"d"}]"#),
+            (&reset[..], r#"[{"cursor":"c"}]"#),
+            (
+                &br#"{"code":"incremental_reset","reason":"checkpoint_expired"}"#[..],
+                r#"[{"checkpoint":"c"}]"#,
+            ),
+        ] {
+            log.begin(Kind::WindowRead)
+                .finish(Some(refused(reply, query)));
+        }
+        let saved = log.snapshot();
+        let rows: Vec<_> = saved
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["reason"].clone(),
+                    row["token"].clone(),
+                    row["count"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("policy_changed".into(), "checkpoint".into(), 2.into()),
+                (
+                    "policy_changed".into(),
+                    "cursor".into(),
+                    serde_json::Value::Null
+                ),
+                (
+                    "checkpoint_expired".into(),
+                    "checkpoint".into(),
+                    serde_json::Value::Null
+                ),
+            ]
+        );
     }
 
     #[test]
