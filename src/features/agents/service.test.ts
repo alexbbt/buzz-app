@@ -2811,6 +2811,21 @@ describe("a plugin's wake", () => {
           reply?.id,
         ]);
         expect(f.activity.reader.work()[0]?.hasUserVisibleReply).toBe(true);
+        // The completion alert previews the reply for people, not coordination.
+        expect(f.activity.reader.work()[0]?.replyPreview).toBe(
+          "Please approve the preview",
+        );
+        const brief = await delivery?.agent.publish({
+          kind: 9,
+          content: "Preview is ready\n\n## Details\n\nLong write-up",
+          tags: [
+            ["h", channel],
+            ["audience", "details"],
+          ],
+        });
+        expect(f.activity.reader.work()[0]?.replyPreview).toBe(
+          "Preview is ready",
+        );
         const target = completionTarget(work, {
           viewer,
           communityOrigin: "https://buzz.example",
@@ -2855,6 +2870,7 @@ describe("a plugin's wake", () => {
         expect(f.activity.reader.work()[0]?.publishedMessageIds).toEqual([
           coordination?.id,
           reply?.id,
+          brief?.id,
         ]);
       } finally {
         finish({ ok: true });

@@ -47,7 +47,11 @@ import { mayDirect, type MentionRefusal } from "./owner-attestation";
 import type { MentionPlacement } from "./mention-placement";
 import { threadReference } from "../relay/thread-reference";
 import { verifiedSubthreadReplyAnchors } from "../relay/subthread";
-import { agentAudience } from "../relay/audience";
+import {
+  agentAudience,
+  detailsBrief,
+  messageAudience,
+} from "../relay/audience";
 import {
   hasEventProof,
   type ReadFilter,
@@ -4632,7 +4636,14 @@ export class AgentRunners {
                 !channel.metadataPending
               )
                 work.confirmSolo(channel.name ?? undefined);
-              work.reply(published.id, !agentAudience(published));
+              work.reply(
+                published.id,
+                !agentAudience(published),
+                // The completion alert shows what the chat row shows.
+                messageAudience(published) === "details"
+                  ? detailsBrief(published.content)
+                  : published.content,
+              );
             }
             return published;
           } catch (error) {

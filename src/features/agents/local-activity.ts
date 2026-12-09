@@ -98,6 +98,9 @@ export type LocalWork = Readonly<{
   publishedMessageIds?: readonly string[];
   /** This attempt published a confirmed reply for people, not agent-only coordination. */
   hasUserVisibleReply?: true;
+  /** Source text of this attempt's latest reply for people, as its chat row
+   * previews it; local display only, for the completion alert. */
+  replyPreview?: string;
   error?: string;
   /** The whole error, up to `DETAIL_LIMIT`, when `error` had to be cut. Kept
    * on this device for the owner; never published. */
@@ -125,6 +128,8 @@ export type LocalDecline = Readonly<{
 const ERROR_LIMIT = 500;
 export const DETAIL_LIMIT = 8_000;
 const EVIDENCE_MESSAGES = 64;
+/** Reply source kept for the completion alert, as relay previews bound it. */
+const REPLY_PREVIEW_LIMIT = 4_096;
 const EVIDENCE_CHARACTERS = 65_536;
 
 function trimEvidence(
@@ -294,6 +299,7 @@ export function createLocalAgentActivity() {
         | "replyMessages"
         | "publishedMessageIds"
         | "hasUserVisibleReply"
+        | "replyPreview"
         | "error"
         | "dismissed"
         | "stoppable"
@@ -700,14 +706,22 @@ export function createLocalAgentActivity() {
             publish();
           };
         },
-        reply: (messageId: string, userVisible = false) => {
+        reply: (messageId: string, userVisible = false, preview?: string) => {
           const current = entries.get(id);
           if (!current) return;
+          const shown =
+            userVisible && preview?.trim()
+              ? { replyPreview: preview.slice(0, REPLY_PREVIEW_LIMIT) }
+              : {};
           if (current.replyMessages?.some((item) => item.id === messageId)) {
             if (userVisible && !current.hasUserVisibleReply) {
               entries.set(
                 id,
-                Object.freeze({ ...current, hasUserVisibleReply: true }),
+                Object.freeze({
+                  ...current,
+                  hasUserVisibleReply: true,
+                  ...shown,
+                }),
               );
               publish();
             }
@@ -732,6 +746,7 @@ export function createLocalAgentActivity() {
               replyMessages,
               publishedMessageIds,
               ...(userVisible ? { hasUserVisibleReply: true as const } : {}),
+              ...shown,
             }),
           );
           clearTimeout(replyTimers.get(id));
