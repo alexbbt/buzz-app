@@ -251,6 +251,8 @@ update when a route settles.
   only what the policy allows. With a policy, custom model IDs can't be
   entered.
 - Automatic skips a candidate the policy doesn't allow.
+- Model routes choose only among the models the policy allows. A route's
+  pick or fallback that the policy doesn't allow is ignored.
 - An agent saved on a provider or model the policy doesn't allow keeps it.
   Its pickers show that choice as current but not selectable, with a notice.
   Its turns still run. Its other settings still save, and any new provider or
