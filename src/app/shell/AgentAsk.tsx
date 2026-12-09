@@ -76,6 +76,7 @@ import "../../shared/design-system/styles/palette.css";
 import { SurfaceButton } from "../../shared/design-system/ui/SurfaceButton";
 import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import { readView, writeView } from "../../shared/view-state";
+import { replayPinnedAgentsTour } from "./pinned-agents-tour";
 
 const lastAgentKey = "ask:last-agent";
 
@@ -477,6 +478,10 @@ export function AgentAsk({
                   />
                 ) : (
                   <AgentAskContent
+                    onTour={() => {
+                      setOpen(false);
+                      replayPinnedAgentsTour(scope);
+                    }}
                     choices={choices}
                     agents={agents}
                     saved={saved}
@@ -533,6 +538,7 @@ export function AgentAsk({
 }
 
 function AgentAskContent({
+  onTour,
   choices,
   agents,
   saved,
@@ -553,6 +559,7 @@ function AgentAskContent({
   showChat,
   droppedLink,
 }: {
+  onTour(): void;
   choices: ReturnType<typeof useAgentChoices>;
   agents: ReturnType<typeof useAgentChoices>["selectable"];
   saved: ReturnType<typeof useSavedAgentState>;
@@ -864,6 +871,9 @@ function AgentAskContent({
                           }}
                         >
                           Edit list
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={onTour}>
+                          Pinned agents tour
                         </Button>
                       </div>
                     </>
