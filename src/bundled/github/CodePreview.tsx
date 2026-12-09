@@ -243,8 +243,9 @@ function Excerpt({
           )}
           <OnGitHub href={url} label="GitHub" />
           {/* A pull request link opens the pull request, so its file opens
-              as a file link at the commit shown, when one can. */}
-          {(link.kind === "blob" || opener?.canOpen(full)) && (
+              as a file link at the commit shown. Shown only when a panel can
+              open it, as GitHub links may open in the browser instead. */}
+          {opener?.canOpen(full) && (
             <IconButton
               aria-label="Open file"
               title="Open file"
@@ -326,11 +327,11 @@ function Threads({ threads }: { threads: readonly Thread[] }) {
   if (!threads.length) return null;
   return (
     <ul className={styles.threads} aria-label="Review comments on these lines">
-      {threads.flatMap((thread) =>
+      {threads.flatMap((thread, at) =>
         thread.comments.map((item, index) => (
           <li
-            // biome-ignore lint/suspicious/noArrayIndexKey: A thread's comments keep their order.
-            key={`${thread.startLine}-${thread.line}-${index}`}
+            // biome-ignore lint/suspicious/noArrayIndexKey: Threads and their comments keep their order.
+            key={`${at}-${index}`}
             className={styles.comment}
           >
             {item.avatar && (

@@ -102,10 +102,16 @@ export function parseCodeLink(value: string): CodeLink | undefined {
     return;
   let parts: string[];
   try {
-    parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    parts = url.pathname
+      .split("/")
+      .flatMap((part) => decodeURIComponent(part).split("/"))
+      .filter(Boolean);
   } catch {
     return;
   }
+  // A dot segment, as an encoded one survives parsing, would read some other
+  // API path.
+  if (parts.some((part) => part === "." || part === "..")) return;
   const [owner, repo, surface, ...rest] = parts;
   if (!owner || !repo || !/^[\w.-]+$/.test(owner) || !/^[\w.-]+$/.test(repo))
     return;
@@ -213,7 +219,11 @@ async function readBlobPublic(
       },
     );
     if (response.status === 404) continue;
-    if (response.status === 403 || response.status === 429)
+    if (
+      response.status === 429 ||
+      (response.status === 403 &&
+        response.headers.get("x-ratelimit-remaining") === "0")
+    )
       throw new GitHubRateLimited(
         Number(response.headers.get("x-ratelimit-reset")) * 1000 ||
           Date.now() + 60 * 60_000,
@@ -407,7 +417,8 @@ async function readCode(
 const HELD = 32;
 /** How long a file is kept before it is read again, as a branch may move. */
 export const CODE_KEEP_MS = 5 * 60_000;
-/** How long a failure is kept, so a dead link is not read on every remount. */
+/** How long a failure is kept, so a dead link is not read on every remount;
+ * a public rate limit is kept until it resets. */
 export const CODE_FAILURE_KEEP_MS = 60_000;
 
 export type CodeReader = Readonly<{
@@ -438,8 +449,11 @@ export function createCodeReader(
         () => {
           entry.until = Date.now() + CODE_KEEP_MS;
         },
-        () => {
-          entry.until = Date.now() + CODE_FAILURE_KEEP_MS;
+        (failure: unknown) => {
+          entry.until = Math.max(
+            Date.now() + CODE_FAILURE_KEEP_MS,
+            failure instanceof GitHubRateLimited ? failure.resetAt : 0,
+          );
         },
       );
       if (held.size > HELD) held.delete(held.keys().next().value as string);

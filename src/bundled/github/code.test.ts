@@ -77,6 +77,7 @@ it.each([
   `${base}/pull/7/files#diff-${hash("a")}`,
   `${base}/pull/7/commits#diff-${hash("a")}R1`,
   `${base}/pull/0/files#diff-${hash("a")}R1`,
+  `${base}/blob/main/a%2F..%2F..%2Fusers#L1`,
   "not a url",
 ])("rejects %s", (url) => {
   expect(parseCodeLink(url)).toBeUndefined();
@@ -235,7 +236,7 @@ it("reads public files from the API without gh, and keeps what it read", async (
   fetch.mockResolvedValue(
     new Response(null, {
       status: 403,
-      headers: { "x-ratelimit-reset": "100" },
+      headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "100" },
     }),
   );
   await expect(createCodeReader(undefined).read(missing)).rejects.toThrow(
