@@ -196,6 +196,7 @@ function setup(
   create: (input: NewAgent) => Promise<Agent> = async () => made,
   community?: string,
   request?: AgentCreationRequest,
+  hostedInstructions?: string,
 ) {
   const agents = {
     ...noAvatarSources,
@@ -213,6 +214,7 @@ function setup(
       onCreated={onCreated}
       onClose={onClose}
       {...(request && { request })}
+      hostedInstructions={hostedInstructions}
     />,
   );
   const dialog = screen.getByRole("dialog", { name: "Create agent" });
@@ -2170,6 +2172,61 @@ it("keeps requested instructions the owner cleared when choosing a harness", asy
   expect(agents.create).toHaveBeenCalledWith(
     expect.objectContaining({
       type: "test/other",
+      config: { notes: "start", instructions: "" },
+    }),
+  );
+});
+
+it("starts only a hosted agent with hosted instructions, unless the owner clears them", async () => {
+  const carrying = (
+    key: string,
+    title: string,
+    remote: boolean,
+  ): RegisteredAgentType => ({
+    ...notes,
+    key,
+    title,
+    ...(remote && { remote: {} as NonNullable<RegisteredAgentType["remote"]> }),
+    defaults: () => ({ config: { notes: "start", instructions: "" } }),
+    carry: (config) => {
+      const { instructions } = config as Notes;
+      return instructions.trim() ? { instructions } : {};
+    },
+    adopt: (carry, config) => ({
+      ...(config as Notes),
+      instructions: carry.instructions ?? (config as Notes).instructions,
+    }),
+  });
+  const { agents, dialog, user } = setup(
+    [
+      carrying("test/hosted", "Hosted", true),
+      carrying("test/local", "Local", false),
+    ],
+    undefined,
+    undefined,
+    undefined,
+    "Greet once.",
+  );
+  const pick = async (name: string) => {
+    await user.click(within(dialog).getByRole("combobox", { name: "Harness" }));
+    await user.click(await screen.findByRole("option", { name }));
+  };
+  await user.type(within(dialog).getByLabelText("Name"), "Nova");
+  expect(within(dialog).getByLabelText("Instructions")).toHaveValue(
+    "Greet once.",
+  );
+  await pick("Local");
+  expect(within(dialog).getByLabelText("Instructions")).toHaveValue("");
+  await pick("Hosted");
+  const instructions = within(dialog).getByLabelText("Instructions");
+  expect(instructions).toHaveValue("Greet once.");
+  await user.clear(instructions);
+  await user.click(createButton());
+  await user.click(screen.getByRole("button", { name: "Let’s go" }));
+  expect(agents.create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      name: "Nova",
+      type: "test/hosted",
       config: { notes: "start", instructions: "" },
     }),
   );

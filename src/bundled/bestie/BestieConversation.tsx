@@ -84,7 +84,13 @@ import {
   bestieInlineRoute,
   bestieInlineTarget,
 } from "./routes";
-import { FirstAgentWelcome, useFirstAgentWelcome } from "./FirstAgentWelcome";
+import {
+  FirstAgentWelcome,
+  useFirstAgentWelcome,
+  useSayHi,
+} from "./FirstAgentWelcome";
+import { SAY_HI } from "./onboarding";
+import { useChannelWindow } from "../../features/relay/react";
 import styles from "./PinnedBestie.module.css";
 
 /** Bestie owns its pinned destination; Messages owns conversation tabs and readers. */
@@ -113,6 +119,18 @@ export function BestieConversation({
 }) {
   const bestie = agent.name;
   const welcome = useFirstAgentWelcome(scope, agent.pubkey, channel.id);
+  const history = useChannelWindow(session.channels, channel.id);
+  // Relay-verified emptiness, so a DM with any message on any device has no
+  // Say hi. Two devices reading it empty at once can still both send.
+  const empty =
+    history.status === "ready" &&
+    history.freshness !== "cached" &&
+    !history.hasMore &&
+    !history.historyLimited &&
+    history.rows.length === 0;
+  const sayHi = useSayHi(scope, channel.id, history.rows, empty, () =>
+    session.messages.send(channel.id, SAY_HI),
+  );
   const settingsTrigger = useRef<HTMLButtonElement>(null);
   const membersTrigger = useRef<HTMLElement | null>(null);
   const [membersOpen, setMembersOpen] = useState(false);
@@ -770,6 +788,9 @@ export function BestieConversation({
                                           name={bestie}
                                           picture={agent.picture}
                                           community={community}
+                                          sayHi={
+                                            channel.cached ? undefined : sayHi
+                                          }
                                         />
                                       ) : undefined
                                     }

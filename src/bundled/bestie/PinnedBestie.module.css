@@ -13,3 +13,11 @@
   color: var(--text-standard);
   text-align: start;
 }
+
+.welcomeActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}

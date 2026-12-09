@@ -15,14 +15,21 @@ import type { Agent, Agents } from "../../features/agents/service";
 import type { RelaySession } from "../../features/relay/session";
 import { useFirstAgentWelcome } from "./FirstAgentWelcome";
 import { BestieChooser } from "./BestieChooser";
+import { ONBOARDING_INSTRUCTIONS } from "./onboarding";
 
 vi.mock("../agents/AgentCreateDialog", () => ({
   AgentCreateDialog: ({
     onCreated,
+    hostedInstructions,
   }: {
     onCreated(agent: { pubkey: string }): void;
+    hostedInstructions?: string;
   }) => (
-    <button type="button" onClick={() => onCreated({ pubkey: pollen })}>
+    <button
+      type="button"
+      data-hosted-instructions={hostedInstructions}
+      onClick={() => onCreated({ pubkey: pollen })}
+    >
       Finish creation
     </button>
   ),
@@ -283,7 +290,10 @@ it("warns after creating a hosted agent without automatically saving it as Besti
   f.mount();
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Create agent" }));
-  await user.click(screen.getByRole("button", { name: "Finish creation" }));
+  const finish = screen.getByRole("button", { name: "Finish creation" });
+  // Only a first agent starts with onboarding instructions.
+  expect(finish).not.toHaveAttribute("data-hosted-instructions");
+  await user.click(finish);
   await screen.findByRole("alertdialog", {
     name: "Use Pollen as your bestie?",
   });
@@ -359,7 +369,12 @@ it("offers first-agent setup only after a complete successful inventory read", a
   ).not.toBeInTheDocument();
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Create an agent" }));
-  expect(screen.getByRole("button", { name: "Finish creation" })).toBeVisible();
+  const finish = screen.getByRole("button", { name: "Finish creation" });
+  expect(finish).toBeVisible();
+  expect(finish).toHaveAttribute(
+    "data-hosted-instructions",
+    ONBOARDING_INSTRUCTIONS,
+  );
   expect(f.session.mainAgent?.write).not.toHaveBeenCalled();
 });
 

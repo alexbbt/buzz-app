@@ -292,6 +292,7 @@ export function AgentCreateDialog({
   onCreate,
   update,
   openSettings,
+  hostedInstructions,
 }: {
   agents: Agents;
   types: readonly RegisteredAgentType[];
@@ -304,6 +305,9 @@ export function AgentCreateDialog({
   onCreate?(input: NewAgent): Promise<Agent>;
   /** Opens a Settings section, such as Agent setup. */
   openSettings?: ((section: string) => void) | undefined;
+  /** Instructions a new agent starts with on a remote (hosted) harness when
+   * nothing else supplies them. */
+  hostedInstructions?: string | undefined;
   /** Edits `agent` instead, starting from its settings with the request's
    * changes. */
   update?: Readonly<{
@@ -365,7 +369,9 @@ export function AgentCreateDialog({
     if (!update) {
       const config = startingConfig(item);
       const instructions =
-        (initial ? request?.instructions : undefined) ?? draft?.instructions;
+        (initial ? request?.instructions : undefined) ??
+        draft?.instructions ??
+        (item?.remote ? hostedInstructions : undefined);
       return instructions && item?.adopt
         ? item.adopt({ instructions }, config)
         : config;
@@ -524,8 +530,13 @@ export function AgentCreateDialog({
     const next = seed(item, false);
     const kept =
       update || !type?.carry ? undefined : type.carry(config).instructions;
+    // Unedited hosted instructions stay with hosted harnesses.
+    if (hostedInstructions && kept === hostedInstructions) return next;
     const instructions =
-      kept || ((draft || request) && type?.carry ? "" : undefined);
+      kept ||
+      ((draft || request || (hostedInstructions && type?.remote)) && type?.carry
+        ? ""
+        : undefined);
     return instructions !== undefined && item.adopt
       ? item.adopt({ instructions }, next)
       : next;

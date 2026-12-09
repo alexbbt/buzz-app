@@ -246,6 +246,25 @@ the first verified DM; a replacement DM does not inherit it. It remains at the
 known beginning of history on the pinned page after sending or reopening. It is
 hidden while older history remains. Ordinary DM entry points do not add it.
 Unavailable local storage omits this optional decoration without blocking creation.
+
+**Getting started.** A first agent created here on a hosted (remote) harness
+starts with a **Getting started** section in its instructions
+(`onboarding.ts`), visible and editable in the creation form; local harnesses
+don't get it, and clearing it there creates the agent without it. The section has the agent greet once in
+the owner's DM, offer one first step (invite a teammate, connect an app or a
+check-in), ask before acting, hand off to Buzz when it lacks a tool (such as
+a `buzz://settings` link to Membership for an invite), and record progress in
+its own `mem/onboarding`, a best-effort prompt rather than an atomic claim:
+concurrent turns can still greet twice. While the first
+verified DM is known to be empty, the welcome offers **Say hi**, which sends
+one fixed hello from the owner, as typing it would, so the agent's reply is
+the greeting. It sends once: this device keeps the hello's event id, so a
+reconnect, remount or restart whose outbox hasn't loaded doesn't offer it
+again. It comes back only once the relay showed that hello and the DM is then
+verified empty, as after deleting it. Two devices that both read the DM as
+empty can each send a hello; nothing here makes that atomic. An agent that
+speaks first, without the owner's message, needs its provider to publish the
+greeting.
 Otherwise **Choose your bestie agent** lets the owner search eligible existing
 agents with avatars, names and short public-key labels, or open the same form.
 Known hosted agents and agents on another device remain eligible, but require

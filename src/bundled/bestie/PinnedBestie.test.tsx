@@ -42,6 +42,7 @@ import { setThreadPlacementPreference } from "../../features/messages/thread-pre
 import { readView, writeView } from "../../shared/view-state";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { rememberFirstAgent } from "./FirstAgentWelcome";
+import { SAY_HI } from "./onboarding";
 import { PinnedBestie } from "./PinnedBestie";
 import { bestieInlineTarget, bestieRoute, bestieThreadTarget } from "./routes";
 import { BestieNavigationProvider } from "../../app/shell/BestieNavigation";
@@ -491,7 +492,7 @@ it("opens the actual verified DM and sends plain text without a seeded removable
   expect(
     within(welcome).queryByText(/Local welcome|not a sent message/),
   ).not.toBeInTheDocument();
-  expect(within(welcome).queryByRole("button")).not.toBeInTheDocument();
+  expect(within(welcome).getByRole("button", { name: "Say hi" })).toBeVisible();
   expect(screen.queryByText("No messages yet.")).not.toBeInTheDocument();
   expect(f.send).not.toHaveBeenCalled();
   expect(f.session.channels.window(pollenDM).rows).toHaveLength(0);
@@ -541,14 +542,44 @@ it("shows the local welcome only at known history start and keeps real history i
       screen.queryByRole("article", { name: "Welcome to Buzz" }),
     ).not.toBeInTheDocument();
     await act(async () => f.olderGate.resolve());
+    const welcome = await screen.findByRole("article", {
+      name: "Welcome to Buzz",
+    });
+    expect(welcome).toBeVisible();
     expect(
-      await screen.findByRole("article", { name: "Welcome to Buzz" }),
-    ).toBeVisible();
+      within(welcome).queryByRole("button", { name: "Say hi" }),
+    ).not.toBeInTheDocument();
     expect(screen.getByText("Are you there?")).toBeVisible();
     expect(f.send).not.toHaveBeenCalled();
   } finally {
     f.olderGate.resolve();
   }
+});
+
+it("sends one hello from an empty verified DM, through a reconnect before its echo", async () => {
+  const f = await fixture();
+  rememberFirstAgent(f.scope, pollen);
+  f.choose(pollen);
+  const user = userEvent.setup();
+  f.mount();
+  const welcome = await screen.findByRole("article", {
+    name: "Welcome to Buzz",
+  });
+  await user.dblClick(within(welcome).getByRole("button", { name: "Say hi" }));
+  expect(f.send).toHaveBeenCalledOnce();
+  expect(f.send).toHaveBeenCalledWith(pollenDM, SAY_HI);
+  expect(
+    within(welcome).queryByRole("button", { name: "Say hi" }),
+  ).not.toBeInTheDocument();
+  act(() => f.updateRelay({ status: "connecting" }));
+  act(() => f.updateRelay({ status: "ready" }));
+  expect(
+    await screen.findByRole("article", { name: "Welcome to Buzz" }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Say hi" }),
+  ).not.toBeInTheDocument();
+  expect(f.send).toHaveBeenCalledOnce();
 });
 
 it("reuses an existing DM and its ordinary draft after leaving and reopening Bestie", async () => {
