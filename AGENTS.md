@@ -104,6 +104,8 @@ Tests, fixtures, docs, and examples use example values (`example.org`, `example-
 
 The same goes for issues, PR text, commit messages and reviews: no quotes, links or attributions from internal discussions.
 
+This covers a commit's changes and message text, not its identity metadata: the author, committer, `Co-authored-by` and `Signed-off-by` trailers may carry an internal address, such as an agent's `<pubkey>@<relay host>`. See [Commits and PRs](#commits-and-prs).
+
 Reviewers treat a violation as a blocking finding.
 
 ## Where Buzz lives
