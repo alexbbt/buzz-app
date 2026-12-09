@@ -256,10 +256,12 @@ export const API_ACTIVE_LIMIT = 10;
 /** One host/principal API lane, bounded like the broker's ten-request ceiling.
  * Available capacity dispatches immediately; only server cooldowns pause starts.
  * Cooldowns reject queued work rather than spending a read's 10s deadline. */
+/** Requests one lane holds waiting, matching the reader's pending reads. */
+export const API_QUEUED_LIMIT = 1024;
 export function createApiAdmission() {
   const activeLimit = API_ACTIVE_LIMIT;
   const artifactActiveLimit = 4;
-  const queuedLimit = 1024;
+  const queuedLimit = API_QUEUED_LIMIT;
   const artifactQueuedLimit = 960;
   let pausedUntil = 0,
     active = 0,

@@ -2,7 +2,12 @@
 
 import { assert, afterEach, expect, it, vi } from "vitest";
 import { connectSignedTransport } from "./transport";
-import { API_ACTIVE_LIMIT, ApiCapacity, ApiPaused } from "./http-admission";
+import {
+  API_ACTIVE_LIMIT,
+  API_QUEUED_LIMIT,
+  ApiCapacity,
+  ApiPaused,
+} from "./http-admission";
 import { PublishRejected } from "./outbox";
 import { hostSigner, signed } from "./testing";
 const tick = async () => {
@@ -136,7 +141,7 @@ it("host request ownership is bounded across signed constructor recreation", asy
     "relay",
   );
   const controller = new AbortController();
-  const reads = Array.from({ length: 128 }, (_, i) =>
+  const reads = Array.from({ length: API_QUEUED_LIMIT }, (_, i) =>
     t
       .query([{ kinds: [0], limit: i + 1 }], controller.signal)
       .catch((error) => error),
@@ -149,7 +154,7 @@ it("host request ownership is bounded across signed constructor recreation", asy
     "relay",
   );
   await expect(
-    replacement.query([{ kinds: [0], limit: 129 }]),
+    replacement.query([{ kinds: [0], limit: API_QUEUED_LIMIT + 1 }]),
   ).rejects.toBeInstanceOf(ApiCapacity);
   controller.abort();
   await tick();
