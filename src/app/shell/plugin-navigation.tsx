@@ -69,14 +69,13 @@ export function usePluginNavigation({
 
   const pin = useCallback(
     (id: string, on: boolean) => {
-      const current = pins ?? [];
+      const current = savedPluginPins() ?? pins ?? [];
+      if (on === current.includes(id)) return;
       savePluginPins(
-        on
-          ? addPinsByLabel(current, [id], sidebarPages)
-          : current.filter((pinned) => pinned !== id),
+        on ? [...current, id] : current.filter((pin) => pin !== id),
       );
     },
-    [pins, sidebarPages],
+    [pins],
   );
   const reorder = useCallback(
     (ids: readonly string[]) => {

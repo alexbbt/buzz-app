@@ -292,6 +292,14 @@ test("See all fills the sidebar with pinned and unpinned plugin pages", async ({
   await expect(pin).toBeFocused();
   await pin.press("Enter");
   await expect(unpin).toBeFocused();
+  const pinnedOrder = pages.getByRole("button", {
+    name: /^(Drafts & sent|Reminders|Agents)$/,
+  });
+  await expect(pinnedOrder).toHaveText([
+    "Drafts & sent",
+    "Reminders",
+    "Agents",
+  ]);
   const actions = page.getByRole("menu", { name: "Actions for Agents" });
   const agentsActions = page.getByRole("button", {
     name: "More actions for Agents",
@@ -299,28 +307,25 @@ test("See all fills the sidebar with pinned and unpinned plugin pages", async ({
   await row("Agents").hover();
   await agentsActions.click();
   await expect(
-    actions.getByRole("menuitem", { name: "Move down" }),
+    actions.getByRole("menuitem", { name: "Move up" }),
   ).toBeEnabled();
   await page.keyboard.press("Escape");
   await expect(actions).toBeHidden();
-  const remindersActions = pages.getByRole("button", {
-    name: "More actions for Reminders",
-  });
-  await row("Reminders").hover();
-  await remindersActions.click({ trial: true });
+  await row("Agents").hover();
+  await agentsActions.click({ trial: true });
   await page.clock.install();
-  await dragBetween(page, remindersActions, row("Agents"));
+  await dragBetween(page, agentsActions, row("Reminders"));
   await page.clock.runFor(100);
-  await expect(
-    pages.getByRole("button", { name: /^(Drafts & sent|Reminders|Agents)$/ }),
-  ).toHaveText(["Reminders", "Agents", "Drafts & sent"]);
-  await expect(
-    page.getByRole("menu", { name: "Actions for Reminders" }),
-  ).toBeHidden();
+  await expect(pinnedOrder).toHaveText([
+    "Drafts & sent",
+    "Agents",
+    "Reminders",
+  ]);
+  await expect(actions).toBeHidden();
   await back.press("Enter");
   await expect(seeAll).toBeFocused();
   await expect(back).toHaveCount(0);
-  await expect(row("Drafts & sent")).not.toBeInViewport();
+  await expect(row("Reminders")).not.toBeInViewport();
 });
 
 test("See all saves the order of unpinned pages without pinning them", async ({
