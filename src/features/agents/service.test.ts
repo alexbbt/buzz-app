@@ -16610,9 +16610,11 @@ describe("first-agent adoption", () => {
       expect(entries(h.storage)).toEqual([]);
     });
 
-    it("keeps the setup to finish again until the winner is a choice here", async () => {
+    it("keeps the setup to finish again until the winner is a choice here, then hears it as the first agent", async () => {
       const h = await unfinished();
       h.choosable.length = 0;
+      const heard = vi.fn();
+      h.service.onFirstAgent(heard);
       h.remote.reregister.mockRejectedValue(new AdoptExistingAgent(winner));
       await expect(h.service.finish(hostedKey)).rejects.toThrow(
         "isn’t available yet",
@@ -16621,11 +16623,15 @@ describe("first-agent adoption", () => {
         expect.objectContaining({ pubkey: hostedKey }),
       ]);
       expect(h.service.find(hostedKey)?.unfinished).toBe(true);
+      expect(heard).not.toHaveBeenCalled();
       h.choosable.push(winner);
       await expect(h.service.finish(hostedKey)).rejects.toMatchObject({
         pubkey: winner,
       });
       expect(entries(h.storage)).toEqual([]);
+      expect(heard.mock.calls).toEqual([
+        [`https://relay.example.test:${viewer}`, winner],
+      ]);
       expect(h.remote.activate).not.toHaveBeenCalled();
     });
 
@@ -16703,11 +16709,17 @@ describe("first-agent adoption", () => {
       await vi.waitFor(() =>
         expect(again.service.find(fresh)?.unfinished).toBe(true),
       );
+      const heard = vi.fn();
+      again.service.onFirstAgent(heard);
       const agent = await again.service.create({
         type: "example/cloud",
         name: "My agent",
       });
       expect(agent.pubkey).toBe(fresh);
+      // Still its owner's first agent, so its Bestie DM asks for the greeting.
+      expect(heard.mock.calls).toEqual([
+        [`https://relay.example.test:${viewer}`, fresh],
+      ]);
       expect(cloudAgain.remote.reregister).toHaveBeenCalledWith(
         expect.objectContaining({ pubkey: fresh }),
       );

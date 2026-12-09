@@ -2357,6 +2357,10 @@ export type Agents = {
    * agent is its owner's first one, it ends in `AdoptExistingAgent` once that
    * agent is a choice here; until then its setup stays to try again. */
   finish(pubkey: string): Promise<Agent>;
+  /** Hears the owner's first agent in the community with view `scope`, once
+   * a setup made as their first ends on it: the agent it set up, or another
+   * device's it adopted. */
+  onFirstAgent(listener: (scope: string, pubkey: string) => void): () => void;
   /** Identities earlier agent systems saved on this machine that are not
    * Agents yet, old Buzz's teams with all their members, and which of those
    * members are already in Yours. */
@@ -3073,6 +3077,9 @@ export class AgentsService extends Service implements Agents {
   private readonly attentionSources;
   private readonly sourceTails = new Map<string, Promise<void>>();
   private readonly listeners = new Set<() => void>();
+  private readonly firstAgentListeners = new Set<
+    (scope: string, pubkey: string) => void
+  >();
   private requests: readonly AgentCreationRequest[] = [];
   private updates: readonly AgentUpdateRequest[] = [];
   private teamUpdates: readonly TeamUpdateRequest[] = [];
@@ -6658,6 +6665,7 @@ export class AgentsService extends Service implements Agents {
         owner: binding.viewer,
         ...(made ? { picture: made } : {}),
         ...(config !== undefined ? { config } : {}),
+        ...(firstAgent ? { firstAgent } : {}),
       },
     ]);
     return this.exclusive(pubkey, (hold) => this.setUp(pubkey, hold));
@@ -6676,6 +6684,13 @@ export class AgentsService extends Service implements Agents {
 
   finish(pubkey: string) {
     return this.exclusive(pubkey, (hold) => this.setUp(pubkey, hold, true));
+  }
+  onFirstAgent(listener: (scope: string, pubkey: string) => void) {
+    this.firstAgentListeners.add(listener);
+    return () => void this.firstAgentListeners.delete(listener);
+  }
+  private firstAgentIs(scope: string, pubkey: string) {
+    for (const listener of this.firstAgentListeners) listener(scope, pubkey);
   }
   /** Sets up the unfinished agent. A `resumed` one is first asked about
    * again at its provider, which may by now name another agent for it, or
@@ -6718,6 +6733,7 @@ export class AgentsService extends Service implements Agents {
       await this.writeUnfinished(
         this.unfinished.filter((entry) => entry.pubkey !== lost),
       );
+      if (setup?.firstAgent) this.firstAgentIs(binding.scope, winner.pubkey);
       throw winner;
     };
     const replay = async () => {
@@ -6786,6 +6802,7 @@ export class AgentsService extends Service implements Agents {
     await this.writeUnfinished(
       this.unfinished.filter((entry) => entry.pubkey !== live.pubkey),
     );
+    if (live.firstAgent) this.firstAgentIs(binding.scope, live.pubkey);
     // Only its record makes a hosted agent a choice, so Solo chats can tag it.
     await binding.session.agentChoices.refresh(true, { fresh: true });
     const agent = this.find(live.pubkey);

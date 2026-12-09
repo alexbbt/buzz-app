@@ -17,6 +17,7 @@ import {
   PanelHeaderLabel,
 } from "../../shared/design-system/ui/PanelHeader";
 import { BestieChooser } from "./BestieChooser";
+import { rememberFirstAgent } from "./FirstAgentWelcome";
 import { PinnedBestie } from "./PinnedBestie";
 import { bestieRoute, bestieDetailRoute, bestieInlineRoute } from "./routes";
 import { onBestieMade } from "../agents/BestieChoice";
@@ -56,6 +57,9 @@ export const apply: PluginModule["apply"] = (ctx) => {
       );
     }),
   );
+  // A first agent whose setup ends outside the chooser, as with Finish setup,
+  // still asks for its greeting once it is Bestie.
+  ctx.effect(() => ctx.agents.onFirstAgent(rememberFirstAgent));
   ctx.pages.register({
     id: "bestie",
     title: "Bestie",

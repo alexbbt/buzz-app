@@ -381,6 +381,7 @@ function setup(
       return created;
     }),
     finish: vi.fn(async (_: string) => created),
+    onFirstAgent: () => () => {},
     portable: vi.fn(discover),
     port: vi.fn(async () => ({ agent: created, notes: [] })),
     portTeam: vi.fn(
