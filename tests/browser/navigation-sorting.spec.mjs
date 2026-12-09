@@ -1,3 +1,4 @@
+import { heldAnimations, trackAnimations } from "./animations.mjs";
 import { test, expect } from "./fixture.mjs";
 import { open } from "./timeline.mjs";
 import {
@@ -455,6 +456,7 @@ test.describe("sorting with lifecycle visibility", () => {
     page,
     app,
   }) => {
+    await trackAnimations(page);
     await page.goto(app.origin);
     const sidebar = page.getByRole("navigation", {
       name: "Subscribed channels",
@@ -507,6 +509,8 @@ test.describe("sorting with lifecycle visibility", () => {
     await expect(hide).toHaveCount(0);
     await expect(dm).toHaveCount(0);
     await expect.poll(ids).toEqual(["willow", "maple", "cedar"]);
+    // A removed row's motion must not keep the row in memory.
+    await expect.poll(() => heldAnimations(page)).toBe(0);
     await page.reload();
     await expect.poll(ids).toEqual(["willow", "maple", "cedar"]);
     await expect(page).toHaveURL(conversationUrl);

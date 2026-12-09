@@ -1,3 +1,4 @@
+import { heldAnimations, trackAnimations } from "./animations.mjs";
 import { test, expect } from "./fixture.mjs";
 import { open } from "./timeline.mjs";
 import { fileURLToPath } from "node:url";
@@ -26,6 +27,7 @@ for (const kind of ["image", "video"]) {
       bytes: await readFile(path),
       contentType: kind === "image" ? "image/png" : "video/mp4",
     });
+    await trackAnimations(page);
     await page.addInitScript(() => {
       window.mediaClipboard = { urls: [], images: [], denyUrlCopy: false };
       Object.defineProperty(navigator, "clipboard", {
@@ -172,6 +174,8 @@ for (const kind of ["image", "video"]) {
       .getByRole("button", { name: "Close fullscreen viewer" })
       .click();
     await expect(viewer).toHaveCount(0);
+    // A closed viewer's motion must not keep the viewer in memory.
+    await expect.poll(() => heldAnimations(page)).toBe(0);
     // Representative rendering checks: both themes, narrow and enlarged text.
     for (const [mode, width, font] of [
       ["light", 1440, "100%"],
