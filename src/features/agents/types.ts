@@ -2004,8 +2004,10 @@ export type Agents = {
   ): Promise<void>;
   /** Continues an unfinished hosted agent's setup. When another device's
    * agent is its owner's first one, it ends in `AdoptExistingAgent` once that
-   * agent is a choice here; until then its setup stays to try again. */
-  finish(pubkey: string): Promise<Agent>;
+   * agent is a choice here; until then its setup stays to try again. When
+   * its provider names a replacement key, `replaced` hears it as soon as the
+   * setup is listed under it, while the setup goes on. */
+  finish(pubkey: string, replaced?: (pubkey: string) => void): Promise<Agent>;
   /** Hears the owner's first agent in the community with view `scope`, once
    * a setup made as their first ends on it: the agent it set up, or another
    * device's it adopted. */

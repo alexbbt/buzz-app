@@ -380,7 +380,9 @@ function setup(
       for (const listener of listeners) listener();
       return created;
     }),
-    finish: vi.fn(async (_: string) => created),
+    finish: vi.fn(
+      async (_: string, _replaced?: (pubkey: string) => void) => created,
+    ),
     onFirstAgent: () => () => {},
     portable: vi.fn(discover),
     port: vi.fn(async () => ({ agent: created, notes: [] })),
@@ -3652,7 +3654,7 @@ it("shows an agent on another device read-only, and offers only Finish setup and
     screen.getByRole("button", { name: "Delete agent" }),
   ).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Finish setup" }));
-  expect(agents.finish).toHaveBeenCalledWith(sky.pubkey);
+  expect(agents.finish).toHaveBeenCalledWith(sky.pubkey, expect.any(Function));
   await user.dblClick(within(grid).getByText("Sky"));
   expect(screen.getByRole("grid")).toBeInTheDocument();
 });
@@ -3665,7 +3667,12 @@ it.each(["itself", "its replacement", "another device's first agent"])(
     const finished: Agent =
       outcome === "itself" ? sky : { ...agent("Sea", 5), place: "hosted" };
     const { agents, show } = setup([{ ...sky, unfinished: true }]);
-    agents.finish.mockImplementationOnce(async () => {
+    agents.finish.mockImplementationOnce(async (_, replaced) => {
+      if (outcome === "its replacement") {
+        show([{ ...finished, unfinished: true }]);
+        replaced?.(finished.pubkey);
+        await Promise.resolve();
+      }
       show([finished]);
       if (outcome === "another device's first agent")
         throw new AdoptExistingAgent(finished.pubkey);
@@ -3678,6 +3685,29 @@ it.each(["itself", "its replacement", "another device's first agent"])(
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   },
 );
+
+it("keeps Finish setup on its replacement while it runs, showing a failure there to try again", async () => {
+  const user = userEvent.setup();
+  const sky: Agent = { ...agent("Sky", 4), place: "hosted", unfinished: true };
+  const sea: Agent = { ...agent("Sea", 5), place: "hosted", unfinished: true };
+  const { agents, show } = setup([sky]);
+  agents.finish.mockImplementationOnce(async (_, replaced) => {
+    show([sea]);
+    replaced?.(sea.pubkey);
+    await Promise.resolve();
+    throw new Error("Activation failed");
+  });
+  await user.click(screen.getByText("Sky"));
+  await user.click(screen.getByRole("button", { name: "Finish setup" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Activation failed",
+  );
+  await user.click(screen.getByRole("button", { name: "Finish setup" }));
+  expect(agents.finish).toHaveBeenLastCalledWith(
+    sea.pubkey,
+    expect.any(Function),
+  );
+});
 
 it("keeps a failed Delete's agent and its warning on screen", async () => {
   const user = userEvent.setup();

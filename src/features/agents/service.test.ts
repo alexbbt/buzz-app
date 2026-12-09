@@ -16636,7 +16636,18 @@ describe("first-agent adoption", () => {
       const h = await unfinished();
       h.remote.reregister.mockResolvedValueOnce({ pubkey: fresh });
       h.remote.activate.mockRejectedValueOnce(new Error("crashed"));
-      await expect(resume(h)).rejects.toThrow("crashed");
+      // Finish setup hears the replacement as soon as it is listed.
+      const listed: unknown[] = [];
+      await expect(
+        h.service.finish(hostedKey, (pubkey) =>
+          listed.push([
+            pubkey,
+            h.service.find(pubkey)?.unfinished,
+            h.service.find(hostedKey),
+          ]),
+        ),
+      ).rejects.toThrow("crashed");
+      expect(listed).toEqual([[fresh, true, undefined]]);
       expect(entries(h.storage)).toEqual([
         expect.objectContaining({ pubkey: fresh }),
       ]);

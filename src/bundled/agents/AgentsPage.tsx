@@ -230,6 +230,8 @@ export function AgentsPage({
     sharedTrigger.current?.focus();
   };
   const [selectedKey, setSelectedKey] = useState<string>();
+  // A setup moved to a replacement key while it runs keeps its panel.
+  const [replaced, setReplaced] = useState<{ from: string; to: string }>();
   const [creating, setCreating] = useState(false);
   // Which import the dialog shows follows the menu it was opened from.
   const [flow, setFlow] = useState<"import" | "import-team">();
@@ -345,6 +347,8 @@ export function AgentsPage({
   const find = (pubkey: string | undefined) =>
     snapshot.agents.find((agent) => agent.pubkey === pubkey);
   const selected = find(selectedKey);
+  const panelKey = (agent: Agent) =>
+    replaced?.to === agent.pubkey ? replaced.from : agent.pubkey;
   // The open panel's unsaved edits, asked about before it is replaced or closed.
   const [unsaved, reportUnsaved] = useAgentSaveReports();
   const [leaving, setLeaving] = useState<{
@@ -369,6 +373,8 @@ export function AgentsPage({
   // Removing an agent closes only its own panel, without asking.
   const removed = (pubkey: string) =>
     setSelectedKey((key) => (key === pubkey ? undefined : key));
+  const moved = (from: string, to: string) =>
+    setSelectedKey((key) => (key === from ? to : key));
   // Focus inside the panel goes with it, so the closed agent's card takes it
   // once the close goes ahead. Focus elsewhere stays.
   const profileSide = useRef<HTMLElement>(null);
@@ -744,16 +750,21 @@ export function AgentsPage({
   const panel = selected ? (
     selected.unfinished || selected.place === "elsewhere" ? (
       <AgentPeek
-        key={selected.pubkey}
+        key={panelKey(selected)}
         agents={agents}
         agent={selected}
         type={typeOf(selected)}
         channels={channels}
         onClose={closePanel}
         onRemoved={() => removed(selected.pubkey)}
-        onFinished={(pubkey) =>
-          setSelectedKey((key) => (key === selected.pubkey ? pubkey : key))
-        }
+        onReplaced={(from, to) => {
+          setReplaced((prior) => ({
+            from: prior?.to === from ? prior.from : from,
+            to,
+          }));
+          moved(from, to);
+        }}
+        onFinished={moved}
         openSettings={openSettings}
       />
     ) : (
@@ -964,12 +975,12 @@ export function AgentsPage({
             <Panel flat aria-label="Agent profile">
               <PanelWorkspace
                 focusOnMount={false}
-                adoptSelection={selected.pubkey}
-                value={selected.pubkey}
+                adoptSelection={panelKey(selected)}
+                value={panelKey(selected)}
                 select={() => {}}
                 items={[
                   {
-                    id: selected.pubkey,
+                    id: panelKey(selected),
                     label: selected.name,
                     content: (
                       <AgentSaveState value={reportUnsaved}>
@@ -1673,6 +1684,7 @@ function AgentPeek({
   channels,
   onClose,
   onRemoved,
+  onReplaced,
   onFinished,
   openSettings,
 }: {
@@ -1682,9 +1694,11 @@ function AgentPeek({
   channels: readonly ChannelChoice[];
   onClose(): void;
   onRemoved(): void;
+  /** Follows the setup, still running, from `from` to its replacement. */
+  onReplaced(from: string, to: string): void;
   /** Shows the agent setup ended on: this one, its replacement, or the
    * owner's first agent from another device. */
-  onFinished(pubkey: string): void;
+  onFinished(from: string, to: string): void;
   openSettings: ((section: string) => void) | undefined;
 }) {
   const [finishing, setFinishing] = useState(false);
@@ -1692,10 +1706,16 @@ function AgentPeek({
   const finish = async () => {
     setFinishing(true);
     setError("");
+    let current = agent.pubkey;
     try {
-      onFinished((await agents.finish(agent.pubkey)).pubkey);
+      const live = await agents.finish(agent.pubkey, (pubkey) => {
+        onReplaced(current, pubkey);
+        current = pubkey;
+      });
+      onFinished(current, live.pubkey);
     } catch (reason) {
-      if (reason instanceof AdoptExistingAgent) onFinished(reason.pubkey);
+      if (reason instanceof AdoptExistingAgent)
+        onFinished(current, reason.pubkey);
       else setError(message(reason));
     }
     setFinishing(false);

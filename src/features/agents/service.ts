@@ -3756,8 +3756,10 @@ export class AgentsService extends Service implements Agents {
       throw new Error("The provider returned a key that is already in use");
   }
 
-  finish(pubkey: string) {
-    return this.exclusive(pubkey, (hold) => this.setUp(pubkey, hold, true));
+  finish(pubkey: string, replaced?: (pubkey: string) => void) {
+    return this.exclusive(pubkey, (hold) =>
+      this.setUp(pubkey, hold, true, replaced),
+    );
   }
   onFirstAgent(listener: (scope: string, pubkey: string) => void) {
     this.firstAgentListeners.add(listener);
@@ -3768,11 +3770,13 @@ export class AgentsService extends Service implements Agents {
   }
   /** Sets up the unfinished agent. A `resumed` one is first asked about
    * again at its provider, which may by now name another agent for it, or
-   * another device's agent, in place of the one this device made. */
+   * another device's agent, in place of the one this device made.
+   * `replaced` hears a replacement key once the setup shows under it. */
   private async setUp(
     pubkey: string,
     hold: (pubkey: string) => void,
     resumed = false,
+    replaced?: (pubkey: string) => void,
   ) {
     let setup = this.unfinished.find((entry) => entry.pubkey === pubkey);
     if (!setup) throw new Error("That agent has no setup to finish");
@@ -3825,13 +3829,14 @@ export class AgentsService extends Service implements Agents {
       this.assertNewKey(found.pubkey, binding);
       hold(found.pubkey);
       setup = { ...setup, pubkey: found.pubkey };
-      const replaced = setup;
-      await this.writeUnfinished([
+      const saving = this.writeUnfinished([
         ...this.unfinished.filter(
           (entry) => entry.pubkey !== lost && entry.pubkey !== found.pubkey,
         ),
-        replaced,
+        setup,
       ]);
+      replaced?.(found.pubkey);
+      await saving;
     };
     const attest = async () => {
       if (!setup) return;
