@@ -616,6 +616,29 @@ it("refuses instructions the provider cannot take, and an agent it does not list
   );
 });
 
+it("adopts the owner's first agent from an enqueue answering use_existing, writing nothing for it", async () => {
+  const h = await fixture();
+  const winner = "ab".repeat(32);
+  h.request.mockResolvedValueOnce(
+    response({ use_existing: true, agent_pubkey: winner }),
+  );
+  await expect(
+    h.remote.welcome?.enqueue({
+      pubkey,
+      community: provision.community,
+      channel: "dm-1",
+      signal: new AbortController().signal,
+    }),
+  ).rejects.toMatchObject({ name: "AdoptExistingAgent", pubkey: winner });
+  expect(h.request).toHaveBeenCalledOnce();
+  expect(h.bodies()).toEqual([
+    {
+      agent_pubkey: pubkey,
+      community_url: provision.community,
+      channel_id: "dm-1",
+    },
+  ]);
+});
 it("claims and enqueues the owner's welcome through Beekeeper, never starting sign-in", async () => {
   const h = await fixture();
   const claim = {
