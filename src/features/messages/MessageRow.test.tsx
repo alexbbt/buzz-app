@@ -3085,6 +3085,49 @@ it.each([
   );
 });
 
+it("puts a link card that declares media in the large rail beside the photos", () => {
+  const frames = {
+    id: "frames",
+    title: "Frames",
+    key: "frames",
+    pluginId: "frames",
+    revision: "1",
+    matches: (url: string) => url.startsWith("https://frames.example/"),
+    rail: true,
+    media: () => ({ aspect: 16 / 9 }),
+    component: ({ size }: { size?: string }) => <span>Frame card {size}</span>,
+  };
+  const html = renderToStaticMarkup(
+    <MessageRow
+      row={{
+        ...row,
+        content: "Latest frame https://frames.example/1",
+        attachments: [{ kind: "image", url: "https://image.test/still.png" }],
+      }}
+      extensions={
+        {
+          linkPreviews: { snapshot: () => [frames], subscribe: () => () => {} },
+          inline: { snapshot: () => [], subscribe: () => () => {} },
+          links: { snapshot: () => [], subscribe: () => () => {} },
+        } as never
+      }
+      profile={undefined}
+      media={(url) => url}
+      onOpenLink={() => false}
+      onOpenMediaReview={() => {}}
+      day={false}
+      retry={undefined}
+    />,
+  );
+  const rail = new DOMParser()
+    .parseFromString(html, "text/html")
+    .querySelector('[aria-label="Link previews and attachments"]');
+  expect(rail?.textContent).toContain("Frame card large");
+  expect(
+    rail?.querySelector('a[href="https://image.test/still.png"]'),
+  ).not.toBeNull();
+});
+
 it("keeps the image runs a file splits, moves the file to the rail, and counts unavailable images but not unsafe URLs", () => {
   const html = renderToStaticMarkup(
     <MessageRow

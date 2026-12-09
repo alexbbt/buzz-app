@@ -92,7 +92,8 @@ External plugins use the [panel API in the authoring guide](../../../docs/plugin
 
 A message's link-preview cards sit in one `ScrollRow` under its body, in the
 order the message names them, followed by its files and audio clips in the
-order it attaches them. Images and videos stay in the attachment list below.
+order it attaches them. Photos and videos stay in the attachment list below
+unless the rail is large.
 The rail gives the host's file and audio cards, and every card whose renderer
 sets `rail: true`, the same small slot: 58px tall at the default text size,
 growing with it, and `min(100%, 24rem)` wide, set once as `--rail-small-height`
@@ -116,9 +117,10 @@ it, so its error and recovery fit.
   Clicking the card opens it.
 - Renderers without `rail` keep the size they draw.
 
-A sent message whose items are all photos and videos gets the large rail
-instead, with no grid: each one is a tile 15rem (`--rail-large-height`) tall,
-as wide as its shape held between 0.6 and 2 and cropped to it. The rail never
+A sent message whose items are all media gets the large rail instead, with
+no grid: photos, videos, and link cards whose renderer declares `media` for
+their link. Each one is a tile 15rem (`--rail-large-height`) tall, as wide as
+its shape held between 0.6 and 2, and cropped to it. The rail never
 shrinks to fit the column; it scrolls, and a tile wider than the column is
 cropped narrower. A lone photo with no text keeps its own frame. The size
 comes from what the message names, so it never changes once drawn. Videos

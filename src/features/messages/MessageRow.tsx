@@ -131,7 +131,7 @@ import styles from "./Messages.module.css";
 import { LinkPreviews } from "./LinkPreviews";
 import { LinkDismissalScope } from "./LinkDismissalScope";
 import { previewCards } from "./preview-links";
-import { railSize } from "./rail-size";
+import { linkMediaRatio, railSize } from "./rail-size";
 import { resolveMatch } from "../../plugins/contributions";
 import { usesLargeEmojiPresentation } from "./emoji-size";
 import { MessageReactionControls, MessageReactions } from "./MessageReactions";
@@ -953,23 +953,27 @@ function MessageRowContent({
   const large =
     railSize({
       attachments: ownAttachments,
-      links: previewed.filter(({ url }) => resolveMatch(linkRenderers, url))
-        .length,
+      links: previewed.flatMap(({ url }) => {
+        const renderer = resolveMatch(linkRenderers, url);
+        return renderer ? [linkMediaRatio(renderer, url)] : [];
+      }),
       drawn,
       gallery: !!onOpenMediaReview,
       text: !attachmentOnly,
     }) === "large";
-  const railItems = large
-    ? [
-        <MessageAttachments
-          key="media"
-          {...attachmentList}
-          groups={[ownAttachments]}
-          layout="rail"
-          onLent={trackLent}
-        />,
-      ]
-    : cards;
+  const railItems = !large
+    ? cards
+    : ownAttachments.length
+      ? [
+          <MessageAttachments
+            key="media"
+            {...attachmentList}
+            groups={[ownAttachments]}
+            layout="rail"
+            onLent={trackLent}
+          />,
+        ]
+      : [];
   // Named like the media group it stands in for.
   const railLabel = large
     ? `${ownAttachments.length} ${ownAttachments.every(({ kind }) => kind === "image") ? "images" : "photos and videos"}`
@@ -1876,6 +1880,7 @@ function MessageRowContent({
                 <LinkDismissalScope row={shown} session={session}>
                   <LinkPreviews
                     {...railProps}
+                    size={large ? "large" : "small"}
                     links={previewed}
                     registry={linkPreviewRegistry}
                     settings={extensions?.settings}

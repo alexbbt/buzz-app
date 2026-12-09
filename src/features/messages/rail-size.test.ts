@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Attachment } from "../relay/contracts";
-import { railSize } from "./rail-size";
+import type { LinkPreviewRenderer } from "../conversation/contracts";
+import { linkMediaRatio, railSize } from "./rail-size";
 
 const image = (name: string): Attachment => ({
   url: `https://media.example.org/${name}.png`,
@@ -17,12 +18,12 @@ const file: Attachment = {
 const size = (
   attachments: readonly Attachment[],
   {
-    links = 0,
+    links = [],
     drawn = () => false,
     gallery = true,
     text = true,
   }: {
-    links?: number;
+    links?: (number | undefined)[];
     drawn?: (attachment: Attachment) => boolean;
     gallery?: boolean;
     text?: boolean;
@@ -35,6 +36,8 @@ describe("railSize", () => {
     expect(size([image("a"), video, image("b")])).toBe("large");
     expect(size(["a", "b", "c", "d", "e"].map(image))).toBe("large");
     expect(size([image("a")])).toBe("large");
+    expect(size([image("a")], { links: [16 / 9] })).toBe("large");
+    expect(size([], { links: [16 / 9, 1] })).toBe("large");
   });
 
   it("leaves a lone photo without text in its own frame", () => {
@@ -44,7 +47,10 @@ describe("railSize", () => {
 
   it("is small beside anything that isn't media", () => {
     expect(size([image("a"), file])).toBe("small");
-    expect(size([image("a"), image("b")], { links: 1 })).toBe("small");
+    expect(size([image("a"), image("b")], { links: [undefined] })).toBe(
+      "small",
+    );
+    expect(size([image("a")], { links: [16 / 9, undefined] })).toBe("small");
     expect(
       size([image("a"), image("b")], {
         drawn: (attachment) => attachment.url.includes("/b."),
@@ -56,5 +62,62 @@ describe("railSize", () => {
     expect(size([video, { ...video, url: `${video.url}?2` }])).toBe("small");
     expect(size([image("a"), video], { gallery: false })).toBe("small");
     expect(size([image("a"), image("b")], { gallery: false })).toBe("large");
+  });
+});
+
+describe("linkMediaRatio", () => {
+  const renderer = (
+    media: LinkPreviewRenderer["media"],
+    rail = true,
+  ): LinkPreviewRenderer =>
+    ({
+      id: "frames",
+      title: "Frames",
+      matches: () => true,
+      component: () => null,
+      media,
+      ...(rail ? { rail: true } : {}),
+    }) as LinkPreviewRenderer;
+  const url = "https://frames.example/1";
+
+  it("declares a card media only for a rail renderer with a usable aspect", () => {
+    expect(
+      linkMediaRatio(
+        renderer(() => ({ aspect: 1.5 })),
+        url,
+      ),
+    ).toBe(1.5);
+    expect(
+      linkMediaRatio(
+        renderer(() => ({ aspect: 9 })),
+        url,
+      ),
+    ).toBe(2);
+    expect(
+      linkMediaRatio(
+        renderer(() => ({ aspect: 1.5 }), false),
+        url,
+      ),
+    ).toBeUndefined();
+    expect(
+      linkMediaRatio(
+        renderer(() => undefined),
+        url,
+      ),
+    ).toBeUndefined();
+    expect(
+      linkMediaRatio(
+        renderer(() => ({ aspect: Number.NaN })),
+        url,
+      ),
+    ).toBeUndefined();
+    expect(
+      linkMediaRatio(
+        renderer(() => {
+          throw new Error("broken");
+        }),
+        url,
+      ),
+    ).toBeUndefined();
   });
 });
