@@ -262,6 +262,8 @@ function setup({
       return () => emojiListeners.delete(listener);
     },
     verify: vi.fn(async () => {}),
+    /** Each verify starts one read; its number dates a confirmation. */
+    lastRead: () => catalog.verify.mock.calls.length,
     /** Publish a catalog change, as a completed relay read does. */
     change() {
       emojiCatalog = { ...emojiCatalog };
@@ -1328,7 +1330,10 @@ it("confirms a custom emoji again on Send, so one deleted after the preview is r
   catalog.verify.mockImplementation(async () => {
     reads++;
     if (reads > 1) deleted = true;
-    Object.assign(catalog.snapshot(), { verifiedAt: Date.now() });
+    Object.assign(catalog.snapshot(), {
+      verifiedAt: Date.now(),
+      verifiedRead: reads,
+    });
     catalog.change();
   });
   messages.forward.mockImplementation(() => {

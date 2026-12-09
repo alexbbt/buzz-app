@@ -26,8 +26,11 @@ export type EmojiSnapshot = Readonly<{
   /** The error is a failure session recovery retries; see recovery.ts. */
   transient?: true | undefined;
   /** When the complete (uncapped) relay read that last confirmed the catalog
-   * started. Cleared by every forward's verify until its own read confirms. */
+   * started. A verify keeps it while its own read runs, so an open forward
+   * stays sendable; `verifiedRead` says which read confirmed it. */
   verifiedAt?: number | undefined;
+  /** The number of the read that set `verifiedAt` (see queries.lastRead). */
+  verifiedRead?: number | undefined;
 }>;
 /** What forwarding may rely on: the desktop's 30030 community catalog,
  * confirmed by a complete read started after the forward opened (sets deleted
@@ -68,6 +71,10 @@ export function createEmojiDirectory(
   let pendingPriority: Priority = "background";
   /** The pending read was started by a forward's verify. */
   let pendingVerify = false;
+  /** Reads started so far; each read's number dates its confirmation. */
+  let reads = 0;
+  /** The last read that finished was cut off at the read limit. */
+  let capped = false;
   /** Recovery hears when a read ends, even one that publishes nothing. */
   const settled = new Set<() => void>();
   const lifetime = new AbortController();
@@ -106,6 +113,7 @@ export function createEmojiDirectory(
           error:
             "Community emoji exceeds the catalog budget. Retry after reducing the catalog.",
           verifiedAt: undefined,
+          verifiedRead: undefined,
         });
         return;
       }
@@ -157,6 +165,7 @@ export function createEmojiDirectory(
     // A confirmation dates from the read's start: a set deleted later is
     // the next check's to find.
     const startedAt = Date.now();
+    const readNo = ++reads;
     pending = (async () => {
       try {
         const events = await reader.read(
@@ -196,9 +205,12 @@ export function createEmojiDirectory(
             ? undefined
             : "Community emoji catalog may be incomplete (500-set read limit). Retry after reducing the catalog.",
           verifiedAt: complete ? startedAt : undefined,
+          verifiedRead: complete ? readNo : undefined,
         });
+        capped = !complete;
       } catch (error) {
         // A failed revalidation keeps the loaded catalog, with its error.
+        if (!closed && !owned.signal.aborted) capped = false;
         if (!closed && !owned.signal.aborted)
           publish({
             status: snapshot.status === "ready" ? "ready" : "error",
@@ -309,20 +321,23 @@ export function createEmojiDirectory(
   }
   const queries = Object.freeze({
     snapshot: () => snapshot,
-    /** Before a forward relies on forwardEmoji: withdraw every earlier
-     * confirmation and confirm the catalog with a new complete foreground
-     * read, so a set deleted since another forward checked cannot pass.
-     * Another forward's read still in flight is shared unless `fresh`: a
-     * Send needs a read started after it, since one already out may predate
-     * a deletion. Any other read is superseded. Call it from effects or
-     * events, never render. A failure stays in the snapshot; a transient one
-     * retries under the catalog's backoff. */
+    /** Before a forward relies on forwardEmoji: confirm the catalog with a
+     * new complete foreground read. The earlier confirmation stays public
+     * while it runs, so an open forward is not blocked meanwhile; a check
+     * that needs this read's answer waits for `verifiedRead >= lastRead()`
+     * taken right after calling this. Another forward's read still in
+     * flight is shared unless `fresh`: a Send needs a read started after it,
+     * since one already out may predate a deletion. Any other read is
+     * superseded. Call it from effects or events, never render. A failure
+     * stays in the snapshot; a transient one retries under the catalog's
+     * backoff. */
     verify(fresh = false): Promise<void> {
       if (closed || limited) return Promise.resolve();
       if (pending && pendingVerify && !fresh) return pending;
-      if (snapshot.verifiedAt !== undefined) publish({ verifiedAt: undefined });
       return load("foreground", true);
     },
+    /** The number of the latest read started; see `verifiedRead`. */
+    lastRead: () => reads,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
@@ -385,7 +400,9 @@ export function createEmojiDirectory(
       error: undefined,
       transient: undefined,
       verifiedAt: undefined,
+      verifiedRead: undefined,
     });
+    capped = false;
     // Authority can cancel the initial optional read. Restart once per clear, not per render.
     if (requested && !closed)
       queueMicrotask(() => {
@@ -451,7 +468,7 @@ export function createEmojiDirectory(
           state: "error",
           message: limited
             ? "Community emoji exceeds the catalog budget, so its custom emoji can’t be checked."
-            : snapshot.verifiedAt === undefined && snapshot.status === "ready"
+            : capped && snapshot.status === "ready"
               ? "The community emoji catalog is too large to check its custom emoji."
               : snapshot.transient
                 ? "Couldn’t check this message’s custom emoji yet. Retrying…"

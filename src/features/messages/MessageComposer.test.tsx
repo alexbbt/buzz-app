@@ -20496,7 +20496,12 @@ it("confirms a forward's relay-hosted emoji only after sharing approval, so a de
   const listeners = new Set<() => void>();
   const verify = vi.fn(async (_fresh?: boolean) => {
     seen = published;
-    catalog = { status: "ready", entries: [], verifiedAt: Date.now() };
+    catalog = {
+      status: "ready",
+      entries: [],
+      verifiedAt: Date.now(),
+      verifiedRead: verify.mock.calls.length,
+    };
     for (const listener of [...listeners]) listener();
   });
   const forward = vi.fn((): string => {
@@ -20525,6 +20530,7 @@ it("confirms a forward's relay-hosted emoji only after sharing approval, so a de
         return () => listeners.delete(listener);
       },
       verify,
+      lastRead: () => verify.mock.calls.length,
     },
     channels: {
       ...h.session.channels,

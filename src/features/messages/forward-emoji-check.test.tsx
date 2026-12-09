@@ -10,14 +10,18 @@ import { useForwardEmojiCheck } from "./use-forward-emoji-check";
 /** A stand-in catalog: verify() starts a read; change() publishes its result. */
 function catalog(initial: object = { status: "idle" }) {
   let state = initial;
+  let reads = 0;
   const listeners = new Set<() => void>();
   const emoji = {
     snapshot: () => state,
+    lastRead: () => reads,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    verify: vi.fn(async () => {}),
+    verify: vi.fn(async () => {
+      reads++;
+    }),
     change(next: object) {
       state = next;
       for (const listener of [...listeners]) listener();
@@ -25,7 +29,12 @@ function catalog(initial: object = { status: "idle" }) {
   };
   return { emoji, session: { emoji } as unknown as RelaySession };
 }
-const ready = () => ({ status: "ready", verifiedAt: Date.now() });
+/** Confirmed by the latest read started so far. */
+const ready = () => ({
+  status: "ready",
+  verifiedAt: Date.now(),
+  verifiedRead: Number.MAX_SAFE_INTEGER,
+});
 
 it("huddle composer: waits for a cold catalog to load before answering, then resolves", async () => {
   const { emoji, session } = catalog();
@@ -78,15 +87,68 @@ it("huddle composer: with no bound, a late result still arrives", async () => {
     vi.useRealTimers();
   }
 });
-it("queued follow-up: gives up after its bound and lets forwardProblem report", async () => {
+it("queued follow-up: gives up after its bound with a retryable error", async () => {
   vi.useFakeTimers();
   try {
     const { session } = catalog();
     const settled = settleEmojiCheck(session, new AbortController().signal, {
       timeoutMs: 1000,
     });
+    const refused = expect(settled).rejects.toThrow("Still checking");
+    vi.advanceTimersByTime(1000);
+    await refused;
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("a bounded check that ends on a failure leaves it for forwardProblem", async () => {
+  vi.useFakeTimers();
+  try {
+    const { emoji, session } = catalog();
+    const settled = settleEmojiCheck(session, new AbortController().signal, {
+      timeoutMs: 1000,
+    });
+    emoji.change({ status: "error", error: "offline", transient: true });
     vi.advanceTimersByTime(1000);
     await expect(settled).resolves.toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("an earlier confirmation stays visible but settles only this check's own read", async () => {
+  vi.useFakeTimers();
+  try {
+    // Confirmed by read 1, seconds ago: still fresh for an open forward.
+    const earlier = {
+      status: "ready",
+      verifiedAt: Date.now(),
+      verifiedRead: 1,
+    };
+    const { emoji, session } = catalog(earlier);
+    await emoji.verify(); // the open forward's read 1
+    let done = false;
+    const settled = settleEmojiCheck(session, new AbortController().signal, {
+      timeoutMs: 1000,
+      fresh: true,
+    }).then(() => {
+      done = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toBe(false);
+    // The open forward never lost its confirmation while this read ran.
+    expect(emoji.snapshot()).toBe(earlier);
+    emoji.change({ ...earlier, verifiedRead: emoji.lastRead() });
+    await settled;
+    expect(done).toBe(true);
+    // A Send whose own read never answers refuses rather than leaning on the
+    // earlier confirmation.
+    const late = settleEmojiCheck(session, new AbortController().signal, {
+      timeoutMs: 1000,
+      fresh: true,
+    });
+    const refused = expect(late).rejects.toThrow("Still checking");
+    await vi.advanceTimersByTimeAsync(1000);
+    await refused;
   } finally {
     vi.useRealTimers();
   }

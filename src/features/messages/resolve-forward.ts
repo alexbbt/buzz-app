@@ -133,30 +133,35 @@ export function confirmForwardEmoji(
  * it or fails for good; transient failures keep the catalog's own backoff.
  * No deadline by default: a detached composer keeps this one answer, so it
  * waits for the late result rather than caching a timeout; unmount or a new
- * paste aborts. A `timeoutMs` deadline resolves with the check unsettled, so
- * forwardProblem reports "checking". `fresh` starts a read for this check
- * rather than joining one in flight. Resolves either way unless aborted. */
+ * paste aborts. A `timeoutMs` deadline that passes before this check's read
+ * answers refuses with a retryable "checking" error, since the earlier
+ * confirmation stays public and may predate a deletion; a failure in the
+ * snapshot is left for forwardProblem to report. `fresh` starts a read for
+ * this check rather than joining one in flight. */
 export async function settleEmojiCheck(
   session: RelaySession,
   signal: AbortSignal,
   { timeoutMs, fresh = false }: { timeoutMs?: number; fresh?: boolean } = {},
 ) {
   const emoji = session.emoji;
-  // verify() withdraws earlier confirmations, so any confirmation seen after
-  // it is this check's own read.
+  signal.throwIfAborted();
+  void emoji.verify(fresh);
+  // The earlier confirmation stays public while this check's read runs; only
+  // a confirmation from that read (or a later retry) settles it.
+  const token = emoji.lastRead();
   const settled = () => {
     const state = emoji.snapshot();
     return (
       (state.status === "ready" &&
         !state.error &&
         state.verifiedAt !== undefined &&
+        (state.verifiedRead ?? 0) >= token &&
         Date.now() - state.verifiedAt <= FORWARD_EMOJI_FRESH_MS) ||
       (!!state.error && !state.transient)
     );
   };
-  signal.throwIfAborted();
-  void emoji.verify(fresh);
   if (settled()) return;
+  let timedOut = false;
   await new Promise<void>((resolve) => {
     const done = () => {
       clearTimeout(timer);
@@ -165,7 +170,12 @@ export async function settleEmojiCheck(
       resolve();
     };
     const timer =
-      timeoutMs === undefined ? undefined : setTimeout(done, timeoutMs);
+      timeoutMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            timedOut = true;
+            done();
+          }, timeoutMs);
     const stop = emoji.subscribe(() => {
       if (settled()) done();
     });
@@ -173,4 +183,8 @@ export async function settleEmojiCheck(
     if (signal.aborted || settled()) done();
   });
   signal.throwIfAborted();
+  if (timedOut && !settled() && !emoji.snapshot().error)
+    throw new Error(
+      "Still checking this message’s custom emoji. Try again in a moment.",
+    );
 }

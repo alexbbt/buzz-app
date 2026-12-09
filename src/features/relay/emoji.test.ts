@@ -1227,6 +1227,34 @@ it("forwardEmoji never reads; verify confirms with a complete read that prunes d
   await directory.queries.refresh();
   expect(directory.forwardEmoji()).toEqual({ state: "ready", urls: [] });
 });
+it('a loaded catalog\'s failed re-check reports the failure, never "too large"', async () => {
+  let fail: Error | undefined;
+  const directory = createEmojiDirectory({
+    read: vi.fn(async () => {
+      if (fail) throw fail;
+      return [set(member, 1, [["emoji", "party", "https://a.test/m"]])];
+    }),
+  });
+  owners.push(directory);
+  await directory.queries.verify();
+  expect(directory.forwardEmoji()).toMatchObject({ state: "ready" });
+  fail = new ReadError("unavailable", "Relay read timed out");
+  await directory.queries.verify();
+  expect(directory.queries.snapshot()).toMatchObject({
+    status: "ready",
+    transient: true,
+  });
+  expect(directory.forwardEmoji()).toMatchObject({
+    state: "error",
+    message: expect.stringContaining("Retrying"),
+  });
+  fail = new Error("denied");
+  await directory.queries.verify();
+  expect(directory.forwardEmoji()).toMatchObject({
+    state: "error",
+    message: expect.stringContaining("Try forwarding it again"),
+  });
+});
 it("a capped read cannot verify forwards, and a permanent failure is a retryable error without render reads", async () => {
   const capped = createEmojiDirectory({
     read: vi.fn(async () => Array(500).fill(set()) as RelayEvent[]),
@@ -1255,7 +1283,7 @@ it("a capped read cannot verify forwards, and a permanent failure is a retryable
   await failing.queries.verify();
   expect(read).toHaveBeenCalledTimes(2);
 });
-it("a set deleted inside the freshness window cannot pass a newly opened forward", async () => {
+it("a re-check keeps the visible confirmation until its own read replaces it", async () => {
   let reply: RelayEvent[] = [
     set(member, 1, [["emoji", "party", "https://a.test/m"]]),
   ];
@@ -1279,14 +1307,21 @@ it("a set deleted inside the freshness window cannot pass a newly opened forward
   reply = [];
   hold = true;
   const second = directory.queries.verify();
-  // The earlier grant is withdrawn at once: no send passes on it.
-  expect(directory.forwardEmoji()).toEqual({ state: "checking" });
+  // Open forwards keep the earlier confirmation while the re-check runs; a
+  // Send waits for this read by number (settleEmojiCheck), not on it.
+  expect(directory.forwardEmoji()).toEqual({
+    state: "ready",
+    urls: ["https://a.test/m"],
+  });
+  const token = directory.queries.lastRead();
+  expect(directory.queries.snapshot().verifiedRead).toBeLessThan(token);
   // A second open while this read is out shares it rather than restarting.
   void directory.queries.verify();
   expect(reader.read).toHaveBeenCalledTimes(2);
   release();
   await second;
   expect(directory.forwardEmoji()).toEqual({ state: "ready", urls: [] });
+  expect(directory.queries.snapshot().verifiedRead).toBe(token);
   expect(directory.queries.snapshot().entries).toEqual([]);
 });
 it("verify supersedes a passive read already in flight", async () => {
