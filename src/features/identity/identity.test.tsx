@@ -9160,6 +9160,7 @@ const replacedBy =
     communities: () => Promise<readonly OwnedCommunity[]> = () =>
       Promise.resolve([]),
     backup: BackupAnswers = {},
+    unpairing?: FirstRunAccount["unpairing"],
   ): NonNullable<ComponentProps<typeof Welcome>["account"]> =>
   () => ({
     linkedKey: () => Promise.resolve(owned.pubkey),
@@ -9173,15 +9174,18 @@ const replacedBy =
     ...backupAnswers,
     ...noCreation,
     ...backup,
+    ...(unpairing ? { unpairing } : {}),
   });
 /** Welcome back → I lost my key → Start over, which creates the new key at once. */
 async function startOver(user: ReturnType<typeof userEvent.setup>) {
   if (!screen.queryByRole("button", { name: "I lost my key" }))
     await user.click(screen.getByRole("button", { name: /^Saved key,/ }));
   await user.click(screen.getByRole("button", { name: "I lost my key" }));
-  await user.click(
-    await screen.findByRole("button", { name: "Start over with a new key" }),
-  );
+  const start = await screen.findByRole("button", {
+    name: "Start over with a new key",
+  });
+  await waitFor(() => expect(start).toBeEnabled());
+  await user.click(start);
 }
 /** A failure kgoose may clear, as a transport error or a 5xx is. */
 const transientError = (message: string) =>
@@ -9219,6 +9223,7 @@ it("I lost my key lists the communities the old key owns, Back returns to Welcom
   const created = deferred<string>();
   const { calls, step } = callLog(created.promise);
   const found = deferred<readonly OwnedCommunity[]>();
+  const consequences = deferred<"reversible">();
   const unlinked = deferred<void>();
   const bound = deferred<void>();
   const backedUp = deferred<void>();
@@ -9233,6 +9238,7 @@ it("I lost my key lists the communities the old key owns, Back returns to Welcom
       step("bind", [() => bound.promise]),
       () => found.promise,
       { backUp: step("backUp", [() => backedUp.promise]) },
+      () => consequences.promise,
     ),
   );
   if (!screen.queryByRole("button", { name: "I lost my key" }))
@@ -9257,6 +9263,10 @@ it("I lost my key lists the communities the old key owns, Back returns to Welcom
   expect(
     screen.getByText(/Other communities you’ve joined aren’t listed/),
   ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Start over with a new key" }),
+  ).toBeDisabled();
+  await act(async () => consequences.resolve("reversible"));
   // Starting over is the new key's backup consent, so the page says so.
   expect(
     screen.getByText(
@@ -9264,8 +9274,8 @@ it("I lost my key lists the communities the old key owns, Back returns to Welcom
     ),
   ).toBeVisible();
   expect(
-    screen.getByText("Starting over permanently unlinks your old key."),
-  ).toBeVisible();
+    screen.getByRole("button", { name: "Start over with a new key" }),
+  ).toBeEnabled();
   await user.click(screen.getByRole("button", { name: "Go back" }));
   expect(
     screen.getByRole("heading", { name: "Continue with this key" }),
@@ -9303,7 +9313,7 @@ it("I lost my key lists the communities the old key owns, Back returns to Welcom
   // The new key replaces the old one: created, the old binding released
   // (for the new key, which the account may then hold), the new key linked,
   // then backed up.
-  expect(unbind.mock.calls).toEqual([[owned.pubkey, viewer]]);
+  expect(unbind.mock.calls).toEqual([[owned.pubkey, viewer, "reversible"]]);
   expect(calls).toEqual([
     "identity_restore",
     "identity_legacy_available",

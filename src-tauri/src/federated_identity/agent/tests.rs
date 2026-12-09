@@ -599,6 +599,154 @@ async fn an_unreachable_issuer_during_recovery_does_not_stop_the_agent() {
     assert_eq!(settled(served).await.len(), 7);
 }
 
+#[tokio::test]
+async fn explicit_relink_reenrolls_a_stopped_agent_without_another_session_change() {
+    let owner = "b".repeat(64);
+    let (key, probe) = keyed(&owner);
+    let (base, served) = issuer(vec![
+        (200, enrolled(&owner)),
+        (200, issued(&probe, serde_json::json!({}))),
+    ])
+    .await;
+    let mut f = fixture(base);
+    (f.agent, f.key) = (probe, key);
+    listing(&f);
+    let server = f.tokens.0.identity.0.config.as_ref().unwrap().id.clone();
+    let revision = f.tokens.session_revision().unwrap();
+    // Idle agents are candidates too: they may not have tried the fenced grant yet.
+    assert_eq!(
+        f.tokens
+            .relink_candidate(&f.agent, &server, &revision)
+            .await
+            .unwrap(),
+        Some(false)
+    );
+    let (_, unselected) = keyed(&f.agent.owner);
+    let mut other_stop = Grant::new(
+        unselected.owner.clone(),
+        unselected.pubkey.clone(),
+        "a@example.com".into(),
+        "issuer".into(),
+        String::new(),
+    );
+    other_stop.stopped = Some(revision.clone());
+    f.grants
+        .write(&f.tokens.grant_key(&unselected), &other_stop)
+        .unwrap();
+    let mut stopped = Grant::new(
+        owner,
+        f.agent.pubkey.clone(),
+        "a@example.com".into(),
+        "issuer".into(),
+        String::new(),
+    );
+    stopped.stopped = Some(revision.clone());
+    f.grants
+        .write(&f.tokens.grant_key(&f.agent), &stopped)
+        .unwrap();
+    assert_eq!(
+        f.tokens
+            .relink_candidate(&f.agent, &server, &revision)
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        f.tokens.evidence(&f.agent, &f.key, 0).await.unwrap_err(),
+        STOPPED
+    );
+    f.tokens
+        .relink(&f.agent, &f.key, &server, &revision)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.tokens
+            .relink_candidate(&f.agent, &server, &revision)
+            .await
+            .unwrap(),
+        Some(false)
+    );
+    assert!(f
+        .tokens
+        .evidence(&f.agent, &f.key, 0)
+        .await
+        .unwrap()
+        .is_some());
+    let wire = settled(served).await;
+    assert!(wire[0].target.contains("agent-grant"));
+    assert!(wire[1].target.contains("agent-assertion"));
+    let form: HashMap<_, _> = url::form_urlencoded::parse(&wire[0].body)
+        .into_owned()
+        .collect();
+    assert_eq!(form.get("agent_pubkey"), Some(&f.agent.pubkey));
+    assert_eq!(
+        f.grants
+            .read(&f.tokens.grant_key(&unselected))
+            .unwrap()
+            .unwrap()
+            .stopped
+            .as_deref(),
+        Some(revision.as_str())
+    );
+}
+
+#[tokio::test]
+async fn a_refused_explicit_relink_stays_stopped_without_automatic_retries() {
+    let (base, served) = issuer(vec![(400, serde_json::json!({"error":"invalid_grant"}))]).await;
+    let f = fixture(base);
+    let server = f.tokens.0.identity.0.config.as_ref().unwrap().id.clone();
+    let revision = f.tokens.session_revision().unwrap();
+    assert!(f
+        .tokens
+        .relink(&f.agent, &f.key, &server, &revision)
+        .await
+        .is_err());
+    assert_eq!(
+        f.tokens
+            .relink_candidate(&f.agent, &server, &revision)
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        f.tokens.evidence(&f.agent, &f.key, 0).await.unwrap_err(),
+        STOPPED
+    );
+    assert_eq!(settled(served).await.len(), 1);
+}
+
+#[tokio::test]
+async fn explicit_relink_cannot_cross_server_session_or_deleted_row_fences() {
+    let f = fixture("http://unused".into());
+    let server = f.tokens.0.identity.0.config.as_ref().unwrap().id.clone();
+    let revision = f.tokens.session_revision().unwrap();
+    assert!(f
+        .tokens
+        .relink(&f.agent, &f.key, "another-server", &revision)
+        .await
+        .is_err());
+    assert!(f
+        .tokens
+        .relink(&f.agent, &f.key, &server, "stale")
+        .await
+        .is_err());
+    f.tokens
+        .forget_row(&f.agent.pubkey, &f.agent.relay)
+        .unwrap();
+    assert_eq!(
+        f.tokens
+            .relink(&f.agent, &f.key, &server, &revision)
+            .await
+            .unwrap_err(),
+        DELETED
+    );
+    assert!(f
+        .grants
+        .read(&f.tokens.grant_key(&f.agent))
+        .unwrap()
+        .is_none());
+}
+
 fn signed_in_again(f: &Fixture, email: &str) {
     let identity = &f.tokens.0.identity;
     let mut session = record();

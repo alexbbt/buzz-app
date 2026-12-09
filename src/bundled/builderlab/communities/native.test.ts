@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Host, HostRequest } from "../../../features/host/service";
 import type { Credential } from "../session";
 import { createNativeBackend } from "./native";
+import { createLinkOutcomes, type LinkOutcomes } from "../link-outcomes";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -29,6 +30,7 @@ const credential = (revision: string): Credential =>
 function setup(
   replies: Record<string, Reply | (() => Reply | Promise<Reply>)>,
   commands: Record<string, (input?: Record<string, unknown>) => unknown> = {},
+  outcomes?: Pick<LinkOutcomes, "settled">,
 ) {
   const requests: HostRequest[] = [];
   const host: Host = {
@@ -65,9 +67,17 @@ function setup(
     undefined,
     host,
   );
-  const backend = createNativeBackend(session, () => link, {
-    invoke: invoke as <T>(n: string, a?: Record<string, unknown>) => Promise<T>,
-  });
+  const backend = createNativeBackend(
+    session,
+    () => link,
+    {
+      invoke: invoke as <T>(
+        n: string,
+        a?: Record<string, unknown>,
+      ) => Promise<T>,
+    },
+    outcomes,
+  );
   const signIn = async (next = "token") => {
     token = next;
     await session.signIn();
@@ -133,6 +143,72 @@ it("follows the session's sign-in server for its origin", () => {
   expect(backend.origin).toBe("https://app.builderlab.xyz");
   target = "https://app.builderlabstaging.xyz/api/goose";
   expect(backend.origin).toBe("https://app.builderlabstaging.xyz");
+});
+
+it.each([true, false])(
+  "uses only the explicitly confirmed reversible/legacy operation (reversible=%s)",
+  async (reversible) => {
+    const key = "ab".repeat(32);
+    const current = {
+      identity: { pubkey_hex: key },
+      ...(reversible ? { capabilities: { can_repair_identity: true } } : {}),
+    };
+    const { backend, signIn, requests } = setup({
+      ...signedIn,
+      "/v1/buzz/nostr-identities/current": { body: current },
+      "/v1/buzz/nostr-identities/unpair": { body: { state: "unpaired" } },
+      "/v1/buzz/nostr-identities/delete": {
+        body: { identity: { pubkey_hex: key } },
+      },
+    });
+    await signIn();
+    await backend.send(reversible ? "unbind" : "legacy-unbind", {
+      expected_pubkey_hex: key,
+    });
+    expect(requests.at(-1)).toMatchObject({
+      url: `${API}/v1/buzz/nostr-identities/${reversible ? "unpair" : "delete"}`,
+      body: JSON.stringify(reversible ? { expected_pubkey_hex: key } : {}),
+    });
+    const before = requests.length;
+    await expect(
+      backend.send(reversible ? "legacy-unbind" : "unbind", {
+        expected_pubkey_hex: key,
+      }),
+    ).rejects.toThrow("consequences again");
+    expect(requests).toHaveLength(before + 1);
+  },
+);
+
+it("keeps Connect refusal guidance current across challenge and verify answers", async () => {
+  const outcomes = createLinkOutcomes();
+  let at: "challenge" | "verify" = "challenge";
+  let code: string | undefined = "pubkey_already_bound";
+  const refusal = () => ({ status: 409, body: { error: { code } } });
+  const { backend, session, signIn } = setup(
+    {
+      "/v1/buzz/nostr-identities/challenge": () =>
+        at === "challenge" && code ? refusal() : { body: challenge },
+      "/v1/buzz/nostr-identities/verify": () =>
+        code
+          ? refusal()
+          : { body: { identity: { pubkey_hex: "ab".repeat(32) } } },
+    },
+    { identity_sign_builderlab_binding: () => ({ pubkey: "ab".repeat(32) }) },
+    outcomes,
+  );
+  await signIn();
+  await backend.send("bind");
+  expect(outcomes.current(session)?.code).toBe("pubkey_already_bound");
+  at = "verify";
+  code = "identity_already_bound";
+  await backend.send("bind");
+  expect(outcomes.current(session)).toBeUndefined();
+  code = "pubkey_already_bound";
+  await backend.send("bind");
+  expect(outcomes.current(session)?.code).toBe("pubkey_already_bound");
+  code = undefined;
+  await backend.send("bind");
+  expect(outcomes.current(session)).toBeUndefined();
 });
 
 it("forwards only allowlisted fields to the configured Builderlab", async () => {

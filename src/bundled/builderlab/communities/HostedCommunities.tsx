@@ -138,6 +138,7 @@ export function HostedCommunities({
   const [local, setLocal] = useState<string | null>();
   const [unsupported, setUnsupported] = useState("");
   const [action, setAction] = useState<string | null>(null);
+  const [canUnpair, setCanUnpair] = useState(false);
   const [error, setError] = useState("");
   // Builderlab refused to link this device's key because another account
   // holds it: the card offers another email in place of a Connect that
@@ -186,6 +187,7 @@ export function HostedCommunities({
       check(current, "Could not load the connected Buzz identity.");
     if (!list.error?.setup_needed) check(list, "Could not load communities.");
     setIdentityLoadFailed(false);
+    setCanUnpair(current.capabilities?.can_repair_identity === true);
     const nextIdentity = current.identity ?? null;
     const nextCommunities = list.communities ?? [];
     const nextQuota = quota(list);
@@ -620,21 +622,26 @@ export function HostedCommunities({
                 </Button>
               )}
               <Button
-                // Permanent, so never the first choice offered.
+                // Keep the existing account as the first choice offered.
                 variant={switchAccount ? "outline" : "primary"}
                 disabled={busy || !local}
                 onClick={() =>
                   setConfirm({
                     title: `Switch to this device’s identity${where}?`,
-                    // kgoose revokes an unlinked key: binding it again answers 409.
-                    // The client can't tell whether this device's key already was.
-                    description:
-                      "The key your account uses now will be permanently unlinked. It can never be linked to a Builderlab account again. If this device’s key was unlinked before, Builderlab refuses it too, and your account is left with no key.",
+                    description: canUnpair
+                      ? "Unpair the account’s current key and connect this device’s identity. The old key can be re-paired after a waiting period. Local agents will be disconnected and need explicit approval in Buzz desktop after re-pairing. Hosted agents are kept. If connecting this device fails, the account will remain unpaired."
+                      : "The key your account uses now will be permanently unlinked. It can never be linked to a Builderlab account again. If this device’s key was unlinked before, Builderlab refuses it too, and your account is left with no key.",
+                    ...(!canUnpair ? { caution: "permanent" as const } : {}),
                     action: "Switch identity",
-                    caution: "permanent",
                     run: async () => {
+                      if (!bound)
+                        throw new Error(
+                          "Check the linked identity before switching.",
+                        );
                       check(
-                        await api.call("unbind"),
+                        await api.call(canUnpair ? "unbind" : "legacy-unbind", {
+                          expected_pubkey_hex: bound,
+                        }),
                         "Could not release the previously connected Buzz identity.",
                       );
                       // Unbound is a valid resting state; Connect recovers it.

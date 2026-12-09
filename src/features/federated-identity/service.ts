@@ -66,6 +66,8 @@ export type SignInOptions = Readonly<{
   signup?: boolean;
   /** Ask for credentials over the browser's session: after Use a different account. */
   forceLogin?: boolean;
+  /** Fresh CLI login bound to one identity action. Not supported in DPoP mode. */
+  nostrIdentityActionId?: string;
 }>;
 export type AuthenticatedRequest = Readonly<{
   path: string;
@@ -237,6 +239,9 @@ export class FederatedIdentityService
     return this.operation("federated_identity_sign_in", {
       signup: options?.signup === true,
       forceLogin: options?.forceLogin === true,
+      ...(options?.nostrIdentityActionId
+        ? { nostrIdentityActionId: options.nostrIdentityActionId }
+        : {}),
     });
   }
   signOut(options?: { revision?: string }) {

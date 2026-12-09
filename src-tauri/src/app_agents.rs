@@ -109,6 +109,48 @@ impl AppAgentHost {
     pub(crate) fn agents(&self) -> Result<AppAgents, String> {
         self.agents.clone()
     }
+    /// Local custody only. Hosted/foreign/deleted rows never enter approval UI.
+    pub(crate) async fn identity_relink_candidates(
+        &self,
+        owner: &str,
+        server: &str,
+        session: &str,
+    ) -> Result<Vec<(AppAgent, bool)>, String> {
+        let agents = self.agents.clone()?;
+        let rows = blocking(move || agents.list()).await?;
+        let mut candidates = Vec::new();
+        for row in rows {
+            if row.owner != owner
+                || row.deleted
+                || row.deleting
+                || row.joining
+                || candidates
+                    .iter()
+                    .any(|(agent, _): &(AppAgent, bool)| agent.pubkey == row.pubkey)
+            {
+                continue;
+            }
+            if let Some(stopped) = self.tokens.relink_candidate(&row, server, session).await? {
+                candidates.push((row, stopped));
+            }
+        }
+        Ok(candidates)
+    }
+
+    pub(crate) async fn relink_identity_agent(
+        &self,
+        row: AppAgent,
+        server: &str,
+        session: &str,
+    ) -> Result<(), String> {
+        let current = self.agent(row.pubkey.clone(), row.relay.clone()).await?;
+        if current.owner != row.owner || current.auth != row.auth || current.deleting {
+            return Err("Agent changed; choose it again".into());
+        }
+        let (agent, key) = self.key(current).await?;
+        self.tokens.relink(&agent, &key, server, session).await
+    }
+
     fn removals(&self) -> std::sync::MutexGuard<'_, Removals> {
         self.removals
             .lock()

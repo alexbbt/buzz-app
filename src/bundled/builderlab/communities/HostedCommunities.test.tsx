@@ -53,7 +53,14 @@ beforeEach(() => {
       if (!handler) return Response.json({ error: "missing" }, { status: 404 });
       const result = await handler(body);
       if (result instanceof Response) return result;
-      return Response.json(result);
+      return Response.json(
+        url === "/api/builderlab/identity"
+          ? {
+              capabilities: { can_repair_identity: true },
+              ...(result as object),
+            }
+          : result,
+      );
     }),
   );
 });
@@ -245,12 +252,7 @@ it("pauses create and offers a warned switch when the account uses another ident
     screen.getByRole("button", { name: "Switch to this device’s identity" }),
   );
   const warning = await screen.findByRole("alertdialog");
-  expect(warning).toHaveTextContent(
-    "It can never be linked to a Builderlab account again.",
-  );
-  expect(warning).toHaveTextContent(
-    "If this device’s key was unlinked before, Builderlab refuses it too",
-  );
+  expect(within(warning).getByRole("button", { name: "Cancel" })).toBeEnabled();
   expect(calls.map(([url]) => url)).not.toContain("/api/builderlab/unbind");
   fireEvent.click(
     within(await screen.findByRole("alertdialog")).getByRole("button", {
@@ -266,6 +268,34 @@ it("pauses create and offers a warned switch when the account uses another ident
   expect(order.indexOf("/api/builderlab/unbind")).toBeLessThan(
     order.indexOf("/api/builderlab/bind"),
   );
+  expect(calls.find(([url]) => url === "/api/builderlab/unbind")?.[1]).toEqual({
+    expected_pubkey_hex: other,
+  });
+});
+
+it("keeps the warned permanent switch available on a server without self-service", async () => {
+  routes["/api/builderlab/identity"] = () => ({
+    identity: { pubkey_hex: other },
+    capabilities: {},
+  });
+  routes["/api/builderlab/legacy-unbind"] = () => ({});
+  routes["/api/builderlab/bind"] = () => ({ identity: { pubkey_hex: local } });
+  renderCard();
+  await userEvent.click(
+    await screen.findByRole("button", {
+      name: "Switch to this device’s identity",
+    }),
+  );
+  const dialog = screen.getByRole("alertdialog");
+  expect(dialog).toHaveAccessibleDescription(/permanently unlinked/);
+  expect(calls.some(([url]) => url.endsWith("legacy-unbind"))).toBe(false);
+  await userEvent.click(
+    within(dialog).getByRole("button", { name: "Switch identity" }),
+  );
+  await waitFor(() =>
+    expect(calls.some(([url]) => url.endsWith("legacy-unbind"))).toBe(true),
+  );
+  expect(calls.map(([url]) => url)).not.toContain("/api/builderlab/unbind");
 });
 
 it.each(["move focus", "cancel"])(
@@ -696,7 +726,7 @@ it("shows the account's identity, not a refusal, when Connect finds the account 
   });
   expect(region).toHaveTextContent(npubEncode(other));
   expect(screen.queryByRole("alert")).toBeNull();
-  // The way out that keeps every key comes first; the permanent one is apart.
+  // The way out that keeps every key comes first.
   const buttons = within(region).getAllByRole("button");
   expect(buttons[0]).toHaveAccessibleName("Sign in with a different email");
   expect(

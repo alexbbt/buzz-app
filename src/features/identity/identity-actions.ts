@@ -1,0 +1,346 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  FederatedIdentity,
+  SessionSnapshot,
+} from "../federated-identity/service";
+import type { HostResponse } from "../host/service";
+
+export type IdentityCapabilities = Readonly<{
+  can_repair_identity?: boolean;
+  can_permanently_retire_identity?: boolean;
+  can_reconsent_local_agents?: boolean;
+}>;
+export type IdentityAccountState = Readonly<{
+  identity?: { pubkey_hex?: string } | null;
+  capabilities?: IdentityCapabilities;
+  latest_repair_id?: string;
+}>;
+type Action = Readonly<{
+  action_id?: string;
+  purpose?: string;
+  state?: string;
+  pubkey_hex?: string;
+  target_repair_id?: string;
+}>;
+export type RelinkCandidate = Readonly<{
+  pubkey: string;
+  name: string;
+  stopped: boolean;
+}>;
+export type ActionSession = Pick<FederatedIdentity, "snapshot" | "request"> &
+  Partial<Pick<FederatedIdentity, "signIn" | "cancelSignIn">>;
+
+const ROOT = "v1/buzz/nostr-identities/";
+const KEY = /^[0-9a-f]{64}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const CHANGED = "Your sign-in or identity changed. Start again.";
+const RESTART = "The identity action needs a new sign-in. Start again.";
+const MESSAGES: Readonly<Record<string, string>> = {
+  identity_action_unavailable:
+    "This identity action is not available for this account or key.",
+  identity_action_required: RESTART,
+  fresh_authentication_required:
+    "Sign in again before unpairing this identity.",
+  identity_repair_cooldown:
+    "This identity is cooling down after unpairing. Try again later.",
+  identity_repair_pending:
+    "Waiting for communities to finish disconnecting this identity. Try again later.",
+  unauthorized:
+    "This key could not be linked. If you previously unpaired it, choose Re-pair identity.",
+};
+export class IdentityActionError extends Error {
+  constructor(
+    readonly code: string,
+    readonly status: number,
+    readonly retryAfterSeconds?: number,
+  ) {
+    super(
+      `${MESSAGES[code] ?? "Could not complete the identity action. Try again."}${retryAfterSeconds ? ` Try again in ${retryAfterSeconds} seconds.` : ""}`,
+    );
+  }
+}
+function decode(response: HostResponse): Record<string, unknown> {
+  let value: unknown;
+  try {
+    if (response.body.length > 65536) throw new Error();
+    value = JSON.parse(response.body);
+  } catch {
+    throw new IdentityActionError("invalid_response", response.status);
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new IdentityActionError("invalid_response", response.status);
+  const body = value as Record<string, unknown>;
+  if (response.status < 200 || response.status >= 300 || body.error) {
+    const code =
+      typeof body.error === "string"
+        ? body.error
+        : ((body.error as { code?: string } | undefined)?.code ??
+          "request_failed");
+    const header = Object.entries(response.headers).find(
+      ([name]) => name.toLowerCase() === "retry-after",
+    )?.[1];
+    const seconds = header && /^\d+$/.test(header) ? Number(header) : undefined;
+    throw new IdentityActionError(
+      code,
+      response.status,
+      seconds && Number.isSafeInteger(seconds) ? seconds : undefined,
+    );
+  }
+  return body;
+}
+
+/** An in-memory, session-fenced task. No action or approval survives closing the UI. */
+export function identityActions(
+  federated: ActionSession,
+  pubkey: string,
+  {
+    adopted,
+    current = () => true,
+  }: {
+    adopted?: (session: SessionSnapshot) => void;
+    current?: () => boolean;
+  } = {},
+) {
+  let revision = federated.snapshot().revision;
+  const authority = federated.snapshot().authority;
+  const origin = authority && new URL(authority.identityOrigin).origin;
+  function ensure() {
+    const session = federated.snapshot();
+    if (
+      !KEY.test(pubkey) ||
+      !current() ||
+      !authority ||
+      !origin ||
+      session.deviceBound ||
+      session.status !== "signed-in" ||
+      session.revision !== revision ||
+      session.authority?.id !== authority.id
+    )
+      throw new Error(CHANGED);
+    return session;
+  }
+  async function post<T>(route: string, body: object = {}): Promise<T> {
+    ensure();
+    const response = await federated.request({
+      path: `${authority?.apiBasePath}${ROOT}${route}`,
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin as string },
+      body: JSON.stringify(body),
+    });
+    ensure();
+    return decode(response) as T;
+  }
+  async function fresh(actionId: string) {
+    const before = ensure();
+    if (!federated.signIn)
+      throw new Error("This action requires Buzz desktop sign-in.");
+    const session = await federated.signIn({
+      forceLogin: true,
+      nostrIdentityActionId: actionId,
+    });
+    if (
+      !current() ||
+      session.status !== "signed-in" ||
+      session.deviceBound ||
+      session.revision === before.revision ||
+      session.authority?.id !== authority?.id ||
+      federated.snapshot().revision !== session.revision
+    )
+      throw new Error(CHANGED);
+    revision = session.revision;
+    ensure();
+  }
+  async function verified(purpose: string, targetRepairId?: string) {
+    const start = await post<Action>("actions/start", {
+      purpose,
+      pubkey_hex: pubkey,
+      ...(targetRepairId ? { target_repair_id: targetRepairId } : {}),
+    });
+    if (
+      !start.action_id ||
+      !UUID.test(start.action_id) ||
+      start.state !== "login_required" ||
+      start.purpose !== purpose ||
+      start.pubkey_hex !== pubkey ||
+      (start.target_repair_id ?? undefined) !== targetRepairId
+    )
+      throw new Error(RESTART);
+    await fresh(start.action_id);
+    const status = await post<Action>("actions/status", {
+      action_id: start.action_id,
+    });
+    if (
+      status.action_id !== start.action_id ||
+      status.state !== "verified" ||
+      status.pubkey_hex !== pubkey ||
+      status.purpose !== purpose ||
+      (status.target_repair_id ?? undefined) !== targetRepairId
+    )
+      throw new Error(RESTART);
+    // Only this purpose's verified status proves that a fresh login still
+    // belongs to the account that started it. Do not adopt a wrong-account login.
+    adopted?.(ensure());
+    return start.action_id;
+  }
+  async function state() {
+    const account = await post<IdentityAccountState>("current");
+    if (
+      account.identity != null &&
+      (!account.identity.pubkey_hex || !KEY.test(account.identity.pubkey_hex))
+    )
+      throw new Error("Could not read the account’s linked identity.");
+    if (
+      account.latest_repair_id != null &&
+      !UUID.test(account.latest_repair_id)
+    )
+      throw new Error("Could not read the account’s repair status.");
+    return account;
+  }
+  return {
+    state,
+    async unpair() {
+      // A plain fresh login is not account-bound. On 401 the UI asks for
+      // sign-in, re-reads current, and requires a new Unpair confirmation.
+      await post("unpair", { expected_pubkey_hex: pubkey });
+      if ((await state()).identity?.pubkey_hex === pubkey)
+        throw new Error(
+          "The identity is still paired. Check the account and try again.",
+        );
+    },
+    async repair() {
+      const eligibility = await post<Action>("repair-eligibility", {
+        pubkey_hex: pubkey,
+      });
+      if (eligibility.state !== "eligible" || eligibility.pubkey_hex !== pubkey)
+        throw new Error("This identity cannot be re-paired right now.");
+      const actionId = await verified("REPAIR");
+      const challenge = await post<Record<string, unknown>>("challenge", {
+        origin,
+        nostr_identity_action_id: actionId,
+      });
+      if (challenge.origin !== origin)
+        throw new Error("The identity challenge belongs to another site.");
+      // The native signer validates the full challenge and only uses the key in secure storage.
+      ensure();
+      const event = await invoke<{ pubkey: string }>(
+        "identity_sign_builderlab_binding",
+        { challenge },
+      );
+      ensure();
+      if (event?.pubkey !== pubkey) throw new Error(CHANGED);
+      const result = await post<IdentityAccountState>("verify", {
+        challenge_id: challenge.challenge_id,
+        nonce: challenge.nonce,
+        signed_payload: JSON.stringify(event),
+      });
+      if (result.identity?.pubkey_hex !== pubkey)
+        throw new Error("Re-pairing was not confirmed.");
+      const account = await state();
+      if (
+        account.identity?.pubkey_hex !== pubkey ||
+        account.latest_repair_id !== actionId
+      )
+        throw new Error(
+          "Re-pairing was not confirmed. Check the account before trying again.",
+        );
+    },
+    async retire() {
+      const actionId = await verified("PERMANENT_RETIRE");
+      const result = await post<Action>("retire", {
+        action_id: actionId,
+        expected_pubkey_hex: pubkey,
+      });
+      if (
+        result.state !== "completed" ||
+        result.pubkey_hex !== pubkey ||
+        result.action_id !== actionId
+      )
+        throw new Error(
+          "Retirement was not confirmed. Check the account before trying again.",
+        );
+    },
+    async candidates() {
+      ensure();
+      const candidates = await invoke<RelinkCandidate[]>(
+        "federated_identity_relink_candidates",
+        { expectedOwnerPubkeyHex: pubkey },
+      );
+      ensure();
+      if (
+        !Array.isArray(candidates) ||
+        candidates.some(
+          (agent) =>
+            !KEY.test(agent.pubkey) ||
+            typeof agent.name !== "string" ||
+            typeof agent.stopped !== "boolean",
+        )
+      )
+        throw new Error("Could not read local agents.");
+      return candidates;
+    },
+    async relink(targetRepairId: string, agentPubkeys: readonly string[]) {
+      if (
+        !UUID.test(targetRepairId) ||
+        !agentPubkeys.length ||
+        agentPubkeys.length > 20 ||
+        new Set(agentPubkeys).size !== agentPubkeys.length ||
+        agentPubkeys.some((key) => !KEY.test(key))
+      )
+        throw new Error("Choose up to 20 local agents to relink.");
+      const body = {
+        expected_owner_pubkey_hex: pubkey,
+        target_repair_id: targetRepairId,
+        agent_pubkeys: agentPubkeys,
+      };
+      let result: Action;
+      try {
+        result = await post<Action>("agent-consents", body);
+      } catch (error) {
+        if (
+          !(error instanceof IdentityActionError) ||
+          error.status !== 428 ||
+          error.code !== "identity_action_required"
+        )
+          throw error;
+        const actionId = await verified("LOCAL_AGENT_CONSENT", targetRepairId);
+        result = await post<Action>("agent-consents", {
+          ...body,
+          action_id: actionId,
+        });
+      }
+      if (
+        result.state !== "consented" ||
+        result.pubkey_hex !== pubkey ||
+        result.target_repair_id !== targetRepairId
+      )
+        throw new Error("Local agent approval was not confirmed.");
+      ensure();
+      const outcomes = await invoke<
+        readonly { pubkey: string; outcome: string }[]
+      >("federated_identity_relink_agents", {
+        request: {
+          expectedOwnerPubkeyHex: pubkey,
+          agentPubkeys,
+          session: revision,
+        },
+      });
+      ensure();
+      if (
+        !Array.isArray(outcomes) ||
+        outcomes.length !== agentPubkeys.length ||
+        new Set(outcomes.map((item) => item.pubkey)).size !==
+          agentPubkeys.length ||
+        outcomes.some((item) => !agentPubkeys.includes(item.pubkey))
+      )
+        throw new Error(
+          "Could not confirm local agent re-enrollment. Check local agents before trying again.",
+        );
+      const failed = outcomes.filter((item) => item.outcome !== "enrolled");
+      if (failed.length)
+        throw new Error(
+          `${failed.length} local agent(s) could not reconnect. Other approved agents may have reconnected. Check local agents and approve only those you want to retry.`,
+        );
+    },
+  };
+}
+export type IdentityActions = ReturnType<typeof identityActions>;

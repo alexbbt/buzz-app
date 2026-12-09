@@ -4,6 +4,7 @@ import type {
   CommunityList,
   FirstRunAccount,
   OwnedCommunity,
+  UnpairMode,
 } from "./builderlab-account";
 import { type Restored, restoreKnown } from "./restore-communities";
 import type { Identity } from "./service";
@@ -325,10 +326,14 @@ export function unlinkKey(
   identity: Identity,
   account: FirstRunAccount,
   old: string,
+  mode?: UnpairMode,
 ): SetupStep {
   return {
     label: "Unlinking your old key…",
-    run: () => account.unbind(old, viewer(identity)),
+    run: () =>
+      mode
+        ? account.unbind(old, viewer(identity), mode)
+        : account.unbind(old, viewer(identity)),
   };
 }
 

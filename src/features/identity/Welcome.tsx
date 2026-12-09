@@ -314,6 +314,8 @@ export function Welcome({
   // user lane. Cleared by Start over and on the landing.
   const [linked, setLinked] = useState<string>();
   const [switchError, setSwitchError] = useState<string>();
+  const [repairing, setRepairing] = useState(false);
+  const [repairError, setRepairError] = useState<string>();
   // The communities that key owns; `undefined` until found, or when the list failed.
   const [owned, setOwned] = useState<readonly OwnedCommunity[]>();
   // The destinations saved to the account, read with the account check and
@@ -1656,12 +1658,13 @@ export function Welcome({
             onBack={() =>
               back("welcome-back", restorable ? "restore" : "import")
             }
-            onStartOver={() => {
+            unpairing={current.unpairing}
+            onStartOver={(mode) => {
               setLinked(undefined);
               setOwned(undefined);
               void setup.start([
                 createKey(identity),
-                unlinkKey(identity, current, linked),
+                unlinkKey(identity, current, linked, mode),
                 link,
                 backUpKey,
                 ...offerCreation(),
@@ -2192,8 +2195,40 @@ export function Welcome({
       ) : progress.status === "failed" ? (
         <Failure
           title="Couldn’t finish setup"
-          error={progress.error}
+          error={repairError ?? progress.error}
           reference={progress.reference}
+          busy={repairing ? "read" : undefined}
+          onRepair={
+            viewer && reads.current?.repair && !session?.deviceBound
+              ? () => {
+                  const account = reads.current;
+                  if (!account?.repair || repairing) return;
+                  setRepairing(true);
+                  setRepairError(undefined);
+                  void account
+                    .repair(
+                      viewer,
+                      () => mounted.current && reads.current === account,
+                    )
+                    .then(
+                      () => {
+                        if (mounted.current) void setup.retry();
+                      },
+                      (error: unknown) => {
+                        if (mounted.current)
+                          setRepairError(
+                            error instanceof Error
+                              ? error.message
+                              : "Could not re-pair this identity.",
+                          );
+                      },
+                    )
+                    .finally(() => {
+                      if (mounted.current) setRepairing(false);
+                    });
+                }
+              : undefined
+          }
           note={
             blocked
               ? UNLINKED_NOTE
@@ -2310,6 +2345,7 @@ function Failure({
   onRetry,
   onContinue,
   onSwitchAccount,
+  onRepair,
   signedInAs,
   busy,
 }: {
@@ -2335,6 +2371,8 @@ function Failure({
   onContinue?: (() => void) | undefined;
   /** Offers Use a different account, keeping the saved key. */
   onSwitchAccount?: (() => void) | undefined;
+  /** Explicit re-pair after a refused link; eligibility and fresh purpose login precede signing. */
+  onRepair?: (() => void) | undefined;
   /** An invite was asked for: who Buzz is signed in as, in case it's the wrong identity. */
   signedInAs?: { viewer: string; name?: string | undefined } | undefined;
   /** Which action is in flight: Try again's read, or the code's claim. */
@@ -2376,6 +2414,17 @@ function Failure({
       )}
       {publicKey && <PublicKeyPanel publicKey={publicKey} />}
       {next}
+      {onRepair && (
+        <div>
+          <p className="text-body-sm">
+            Previously unpaired this device’s key? Re-pair it with a fresh
+            browser sign-in. A permanently retired key cannot be re-paired.
+          </p>
+          <Button disabled={!!busy} onClick={onRepair}>
+            Re-pair identity
+          </Button>
+        </div>
+      )}
       {/* Footer order: secondary first, primary last. */}
       <div data-onboarding-actions="">
         {onBack && (

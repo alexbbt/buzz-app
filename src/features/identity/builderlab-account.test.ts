@@ -1025,6 +1025,7 @@ describe("unbind", () => {
   const old = "cd".repeat(32);
   const bound = (key: string) =>
     answer(200, {
+      capabilities: { can_repair_identity: true },
       identity: { pubkey_hex: key },
       correlation_id: correlationId,
     });
@@ -1041,16 +1042,61 @@ describe("unbind", () => {
     body: "{}",
   });
 
-  it("reads the bound key, then deletes the old key's binding at the build URL through the NIP-FI forwarder and Origin", async () => {
-    const { request, sent } = kgoose(bound(old), bound(old));
+  it("unpairs only the expected old key and confirms the account no longer holds it", async () => {
+    const { request, sent } = kgoose(
+      bound(old),
+      answer(200, { state: "unpaired" }),
+      unbound,
+    );
     await forwardedAccount(credential, request, untouched).unbind(old, pubkey);
     const api = "https://t.example/api/goose/v1/buzz/nostr-identities";
     expect(sent).toEqual([
       { url: `${api}/current`, ...at("https://t.example") },
-      { url: `${api}/delete`, ...at("https://t.example") },
+      {
+        url: `${api}/unpair`,
+        ...at("https://t.example"),
+        body: JSON.stringify({ expected_pubkey_hex: old }),
+      },
+      { url: `${api}/current`, ...at("https://t.example") },
     ]);
     expect(invoke).not.toHaveBeenCalled();
   });
+
+  it("keeps permanent unlink on a legacy server without self-service capabilities", async () => {
+    const { request, sent } = kgoose(
+      answer(200, { identity: { pubkey_hex: old } }),
+      answer(200, { identity: { pubkey_hex: old } }),
+      unbound,
+    );
+    await forwardedAccount(credential, request, untouched).unbind(
+      old,
+      pubkey,
+      "permanent",
+    );
+    expect(sent[1]).toMatchObject({
+      url: "https://t.example/api/goose/v1/buzz/nostr-identities/delete",
+      body: "{}",
+    });
+  });
+
+  it.each(["reversible", "permanent"] as const)(
+    "refuses a change from the confirmed %s consequences before mutating",
+    async (confirmed) => {
+      const current =
+        confirmed === "reversible"
+          ? answer(200, { identity: { pubkey_hex: old } })
+          : bound(old);
+      const { request, sent } = kgoose(current);
+      await expect(
+        forwardedAccount(credential, request, untouched).unbind(
+          old,
+          pubkey,
+          confirmed,
+        ),
+      ).rejects.toThrow("consequences again");
+      expect(sent).toHaveLength(1);
+    },
+  );
 
   it.each([
     ["no key", unbound],
@@ -1082,13 +1128,8 @@ describe("unbind", () => {
     ]);
   });
 
-  // kgoose answers 200 with no `identity` when nothing was bound, and also
-  // when the session or its authorization lapsed, removing nothing.
-  const deletes = [
-    ["no identity", answer(200, { correlation_id: correlationId })],
-    ["identity null", unbound],
-    ["another key", bound("ef".repeat(32))],
-  ] as const;
+  // A mutation response alone is not proof: confirm the new binding state.
+  const deletes = [["unpaired", answer(200, { state: "unpaired" })]] as const;
 
   it.each(
     deletes.flatMap(([deleted, reply]) => [
@@ -1104,7 +1145,7 @@ describe("unbind", () => {
       ).resolves.toBeUndefined();
       expect(sent.map(({ url }) => url.split("/").at(-1))).toEqual([
         "current",
-        "delete",
+        "unpair",
         "current",
       ]);
     },
@@ -1192,7 +1233,7 @@ describe("unbind", () => {
     [
       "a defensive `unknown` 500",
       refusal(500, "unknown"),
-      "Could not unlink your old key from this Builderlab account.",
+      "Could not unpair your old key from this Builderlab account. Sign in again and retry.",
       true,
     ],
     [
@@ -1424,6 +1465,88 @@ describe("backup", () => {
 });
 
 describe("federatedBuilderlabAccount", () => {
+  it.each([true, false])(
+    "a refused stored key can re-pair only after a same-account verified action (verified=%s)",
+    async (verified) => {
+      const h = federatedFixture();
+      const authority = h.service.snapshot().authority;
+      if (!authority) throw new Error("Missing fixture authority");
+      h.publish({
+        status: "signed-in",
+        revision: credential.revision,
+        authority: { ...authority, identityOrigin: "https://t.example" },
+      });
+      const actionId = "00000000-0000-4000-8000-000000000001";
+      let repaired = false;
+      let repairChallenge = false;
+      const paths: string[] = [];
+      h.request.mockImplementation(async ({ path, body }) => {
+        paths.push(path);
+        if (path.endsWith("/current"))
+          return answer(200, {
+            capabilities: { can_repair_identity: true },
+            ...(repaired
+              ? { identity: { pubkey_hex: pubkey }, latest_repair_id: actionId }
+              : {}),
+          });
+        if (path.endsWith("/repair-eligibility"))
+          return answer(200, { state: "eligible", pubkey_hex: pubkey });
+        if (path.endsWith("/actions/start"))
+          return answer(200, {
+            action_id: actionId,
+            state: "login_required",
+            purpose: "REPAIR",
+            pubkey_hex: pubkey,
+          });
+        if (path.endsWith("/actions/status"))
+          return verified
+            ? answer(200, {
+                action_id: actionId,
+                state: "verified",
+                purpose: "REPAIR",
+                pubkey_hex: pubkey,
+              })
+            : refusal(404, "identity_action_unavailable");
+        if (path.endsWith("/challenge")) {
+          repairChallenge =
+            JSON.parse(body ?? "{}").nostr_identity_action_id === actionId;
+          return answer(200, {
+            challenge_id: "challenge",
+            nonce: "nonce",
+            origin: "https://t.example",
+          });
+        }
+        if (path.endsWith("/verify")) {
+          if (!repairChallenge) return refusal(403, "unauthorized");
+          repaired = true;
+          return answer(200, { identity: { pubkey_hex: pubkey } });
+        }
+        throw new Error("Unexpected route");
+      });
+      vi.mocked(invoke).mockResolvedValue({ pubkey });
+      const account = federatedBuilderlabAccount(credential, h.service, {
+        ...untouched,
+        snapshot: () => ({ status: "ready", viewer: pubkey }),
+      });
+      await expect(account.bind(pubkey)).rejects.toMatchObject({
+        code: "unauthorized",
+      });
+      if (verified) {
+        await account.repair?.(pubkey);
+        await expect(account.linkedKey()).resolves.toBe(pubkey);
+      } else {
+        await expect(account.repair?.(pubkey)).rejects.toMatchObject({
+          status: 404,
+        });
+        const before = paths.length;
+        // A fresh wrong-account login must not replace the first-run account's fence.
+        await expect(account.linkedKey()).rejects.toThrow(signedOut);
+        expect(paths).toHaveLength(before);
+        expect(repaired).toBe(false);
+      }
+    },
+  );
+
   const signedIn = async () => {
     const fi = federatedFixture();
     await fi.service.signIn();

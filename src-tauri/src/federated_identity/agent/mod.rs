@@ -26,7 +26,7 @@ const ASSERTION_PATH: &str = "/v1/nip-fi/agent-assertion";
 const GRANT_TOKEN_TYPE: &str = "urn:nostr:params:oauth:token-type:nip-fi-agent-grant";
 const SIGN_IN: &str = "Sign in to your organization to enroll this agent";
 const STOPPED: &str =
-    "Your organization no longer accepts this agent; sign in again to re-enroll it";
+    "This agent is disconnected. After re-pairing, approve it in Settings → Identity → Relink local agents; otherwise sign in again";
 const CHANGED: &str = "Your organization sign-in changed; try again";
 const SHORT_LIVED: &str =
     "The community's sign-in does not last long enough for Git. Ask its administrator to lengthen it.";
@@ -946,6 +946,112 @@ impl AgentTokens {
             account: grant.account.clone(),
             relay,
         })
+    }
+
+    /// Read-only local candidate and stopped indicator. An idle fenced agent
+    /// may still hold an old token, so absence of `stopped` never excludes it.
+    pub(crate) async fn relink_candidate(
+        &self,
+        agent: &AppAgent,
+        server: &str,
+        session: &str,
+    ) -> Result<Option<bool>, String> {
+        let Ok(tokens) = self.server_for(&agent.relay) else {
+            return Ok(None);
+        };
+        let matches = tokens
+            .0
+            .identity
+            .0
+            .config
+            .as_ref()
+            .is_some_and(|config| config.matches_relay(&agent.relay).unwrap_or(false));
+        if !matches || !tokens.relink_session(server, session) {
+            return Ok(None);
+        }
+        let at = tokens.grant_key(agent);
+        let grant = tokens.storage(move |store| store.read(&at)).await?;
+        if !tokens.relink_session(server, session) {
+            return Err(CHANGED.into());
+        }
+        if grant
+            .as_ref()
+            .is_some_and(|grant| grant.owner != agent.owner || grant.agent != agent.pubkey)
+        {
+            return Err("Stored agent grant changed; check the account".into());
+        }
+        Ok(Some(grant.is_some_and(|grant| {
+            grant.stopped.is_some() || grant.token.is_empty()
+        })))
+    }
+
+    fn relink_session(&self, server: &str, session: &str) -> bool {
+        self.0
+            .identity
+            .0
+            .config
+            .as_ref()
+            .is_some_and(|config| config.id == server && config.dpop.is_none())
+            && self.session_revision().as_deref() == Some(session)
+    }
+
+    /// Explicit approval resets only this agent's stopped grant. Enrollment on
+    /// the server still requires a live generation-bound consent receipt.
+    pub(crate) async fn relink(
+        &self,
+        agent: &AppAgent,
+        key: &Secret,
+        server: &str,
+        session: &str,
+    ) -> Result<(), String> {
+        let tokens = self.server_for(&agent.relay)?;
+        // Serialize with native session replacement/sign-out; enrollment must
+        // never pick up a newer session after this command's revision check.
+        let _session = tokens.0.identity.0.operation.lock().await;
+        if !tokens.relink_session(server, session)
+            || !tokens
+                .0
+                .identity
+                .0
+                .config
+                .as_ref()
+                .is_some_and(|config| config.matches_relay(&agent.relay).unwrap_or(false))
+        {
+            return Err(CHANGED.into());
+        }
+        let stamp = tokens.stamp(&agent.pubkey, &agent.relay)?;
+        if !tokens.admits(&agent.pubkey, &agent.relay, stamp) {
+            return Err(DELETED.into());
+        }
+        let slot = tokens.slot(&agent.pubkey);
+        let mut slot = slot.lock().await;
+        if !tokens.relink_session(server, session) {
+            return Err(CHANGED.into());
+        }
+        let retirements = tokens.admit().await?;
+        slot.assertion = None;
+        lock(&tokens.0.incarnations)
+            .entry(agent.pubkey.clone())
+            .or_default()
+            .grants += 1;
+        // Do not reopen an agent/row closed by deletion. All normal incarnation,
+        // account and retirement checks still guard enrollment and its writes.
+        if !tokens.admits(&agent.pubkey, &agent.relay, stamp) {
+            return Err(DELETED.into());
+        }
+        if !tokens.relink_session(server, session) {
+            return Err(CHANGED.into());
+        }
+        tokens
+            .enrolled(agent, key, retirements, false)
+            .await
+            .map_err(|error| error.message)?;
+        if !tokens.relink_session(server, session)
+            || !tokens.admits(&agent.pubkey, &agent.relay, stamp)
+        {
+            return Err(CHANGED.into());
+        }
+        Ok(())
     }
 
     /// Retires a deleted agent's grant. Its incarnation closes at once, so a
