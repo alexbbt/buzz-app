@@ -16960,12 +16960,28 @@ it("shows a followed hosted agent under its newest verified profile name, writin
     expect([name(hostedKey), name(other)]).toEqual(["My agent", "Helper"]);
     followProviderName(`https://relay.example.test:${viewer}`, hostedKey);
     expect([name(hostedKey), name(other)]).toEqual(["Juniper", "Helper"]);
-    // The Bestie choices and shortcut read this same snapshot.
-    expect(
-      service.local().hosted?.find((agent) => agent.pubkey === hostedKey)?.name,
-    ).toBe("Juniper");
+    // The Bestie choices and shortcut read this same snapshot, over the
+    // owner's own record of it under its listing name.
+    const choices = createAgentChoices({
+      scope: `https://relay.example.test:${viewer}`,
+      library: createAgentLibrary(async () => ({
+        definitions: [],
+        identities: [{ pubkey: hostedKey, name: "My agent" }],
+      })).queries,
+      native: {
+        snapshot: service.local,
+        subscribe: service.subscribe,
+        refresh: () => service.refresh(),
+      },
+      signal: new AbortController().signal,
+    });
+    await choices.refresh();
+    const choice = (pubkey: string) =>
+      choices.snapshot().identities.find((agent) => agent.pubkey === pubkey);
+    expect(choice(hostedKey)?.name).toBe("Juniper");
     publish(hostedKey, "Sunny");
     expect(name(hostedKey)).toBe("Sunny");
+    expect(choice(hostedKey)?.name).toBe("Sunny");
     publish(hostedKey);
     expect(name(hostedKey)).toBe("My agent");
     expect(records.publish).toHaveBeenCalledTimes(listings);
