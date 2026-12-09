@@ -1,5 +1,5 @@
 import { eventDto, type RelayEvent } from "./events";
-import { parseStoredFollows, type StoredFollows } from "./follow-manager";
+import { parseStoredFollows, type StoredFollows } from "./follow-storage";
 import {
   EMPTY_READ_STATE,
   channelContext,
