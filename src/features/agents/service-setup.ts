@@ -269,6 +269,7 @@ export async function setup({
     reload: fake.reload,
     recover: fake.recover,
     unrouted: fake.unrouted,
+    limited: fake.limited,
     learned: fake.learned,
     opened: fake.opened,
     pending: fake.pending,

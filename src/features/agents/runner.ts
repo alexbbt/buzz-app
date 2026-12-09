@@ -228,6 +228,11 @@ const CATCH_UP_RETRY_BASE_MAX_MS = 240_000;
  * seconds that read stays behind now, for events the relay stores late. */
 const CATCH_UP_POLL_MS = 30_000;
 const CATCH_UP_POLL_LAG = 10;
+/** How often the mention pass reads again while every live route stayed
+ * live since its last read. Live then hears mentions in the channels it
+ * routes, so the read only backs it up: for channels live does not route and
+ * for events the relay stores late, which its overlap still reaches. */
+const MENTION_BACKSTOP_MS = 5 * 60_000;
 
 /** Classifier calls in flight per agent. */
 const CLASSIFY_LIMIT = 32;
@@ -539,6 +544,18 @@ type Pass = {
   /** When it was done, so a stream live does not cover is read again. */
   doneAt?: number;
   failedAt?: number;
+  /** Live was not healthy at some check since its last read began, so the
+   * mention pass reads again at the poll's pace, not the backstop's. */
+  degraded?: true;
+};
+
+/** Whether the community's live connection is up and every route on it is
+ * live: none pending, limited by capacity, or failed. */
+const liveHealthy = (community: LiveCommunity) => {
+  const { status, routes } = community.session.live.snapshot();
+  return (
+    status === "connected" && routes.every((route) => route.status === "live")
+  );
 };
 
 /** Since when live events have covered `stream`, or undefined when they do
@@ -2007,6 +2024,10 @@ export class AgentRunners {
           pass.epoch === community.connection.epoch &&
           !(pass.failedAt && Date.now() - pass.failedAt >= CATCH_UP_RETRY_MS)
         ) {
+          // Checked on every call, so a route that fails and recovers between
+          // reads still brings the next read forward.
+          if (lane === "mentions" && !liveHealthy(community))
+            pass.degraded = true;
           if (!pass.done) continue;
           const channels = live ?? new Map<string, number>();
           // Read up to the connect, and to when live began to cover it.
@@ -2030,7 +2051,13 @@ export class AgentRunners {
           const behind = streams.filter(
             (stream) => through(stream) < due(stream),
           );
-          const poll = Date.now() - (pass.doneAt ?? 0) >= CATCH_UP_POLL_MS;
+          // While live stays healthy, mentions are heard live, and the read
+          // is only a backstop.
+          const interval =
+            lane === "mentions" && !pass.degraded
+              ? MENTION_BACKSTOP_MS
+              : CATCH_UP_POLL_MS;
+          const poll = Date.now() - (pass.doneAt ?? 0) >= interval;
           const polled = streams.filter(
             (stream) =>
               !ticks(stream) &&
@@ -2041,6 +2068,7 @@ export class AgentRunners {
           if (!polled.length) continue;
           const next: Pass = { ...pass, controller: new AbortController() };
           delete next.done;
+          delete next.degraded;
           if (poll || mentions) delete next.doneAt;
           this.passes.set(key, next);
           // Only one behind holds its live events back, to go on in order.

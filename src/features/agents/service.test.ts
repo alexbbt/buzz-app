@@ -7360,7 +7360,7 @@ describe("an agent in several communities", () => {
       second.history.push(
         ownerMessage(channel, "lost there", nowSeconds(), [["p", bot]]),
       );
-      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      await vi.advanceTimersByTimeAsync(6 * 60_000);
       await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
       expect(run.mock.calls[0]?.[0].agent.key).toBe(away);
       expect(heard(run)).toEqual(["lost there"]);
@@ -14665,7 +14665,7 @@ it("passes over replayed mentions older than an hour", async () => {
 it("finds mentions the live subscription lost while it stayed connected", async () => {
   vi.useFakeTimers({ now: 1_000_000_000 });
   try {
-    const { service, run, history, emit, session } = await setup({
+    const { service, run, history, emit, session, limited } = await setup({
       identities: [echo],
     });
     const start = nowSeconds();
@@ -14678,8 +14678,12 @@ it("finds mentions the live subscription lost while it stayed connected", async 
     history.push(heardLive, mention("lost mention", start + 20));
     emit({ events: [heardLive], channelId: "other" });
     await vi.waitFor(() => expect(heard(run)).toEqual(["heard live"]));
-    // Connected throughout: nothing but time says these were lost.
-    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    // Connected throughout: nothing but time says these were lost. While every
+    // route stays live, mentions are read again only as a backstop.
+    const reads = mentionReads(session).length;
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(mentionReads(session)).toHaveLength(reads);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
     expect(heard(run)).toEqual(["heard live", "lost mention"]);
     expect(turns(run)).toEqual(["mention", "mention"]);
@@ -14691,17 +14695,23 @@ it("finds mentions the live subscription lost while it stayed connected", async 
     await service.save(bot, { attentionEnabled: false });
     await vi.advanceTimersByTimeAsync(0);
     history.push(mention("lost while off", nowSeconds()));
-    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3));
     expect(heard(run).at(-1)).toBe("lost while off");
     // One sent late, stamped before the last read, is still found.
     history.push(mention("sent late", nowSeconds() - 240));
-    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(4));
     expect(heard(run).at(-1)).toBe("sent late");
     // Later reads cover the same minutes again, and wake nothing.
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(run).toHaveBeenCalledTimes(4);
+    // A route that is not live brings the read back to the poll's pace.
+    limited.add(lobby);
+    history.push(mention("lost while limited", nowSeconds()));
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(5));
+    expect(heard(run).at(-1)).toBe("lost while limited");
   } finally {
     vi.useRealTimers();
   }
@@ -14789,7 +14799,7 @@ it("does not answer a mention again after other traffic pushed it out of what it
     history.push(
       ownerMessage("other", "found once", nowSeconds(), [["p", bot]]),
     );
-    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
     await vi.waitFor(() =>
       expect(heard(run)).toEqual(["answered once", "found once"]),
     );
@@ -14835,7 +14845,7 @@ it("does not answer a mention again that a waiting catch-up read before live gav
     const late = mention("late");
     history.push(late);
     const reads = mentionReads(session).length;
-    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
     expect(mentionReads(session).length).toBeGreaterThan(reads);
     // Live gives it the room one finished turn frees, then other traffic
     // pushes it out of what the agent saw.
@@ -19414,7 +19424,7 @@ it("catches up a relay agent's lost mentions while its watches wait for its set"
     f.history.push(
       ownerMessage(lobby, "lost mention", start + 20, [["p", bot]]),
     );
-    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
     await vi.waitFor(() => expect(heard(f.run)).toEqual(["lost mention"]));
     expect(turns(f.run)).toEqual(["mention"]);
     expect(f.service.find(bot)?.attentionPending).toBe(true);

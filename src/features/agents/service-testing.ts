@@ -122,6 +122,8 @@ export function fakeRelay(origin = "https://relay.example.test") {
     !tags.some(([key, value]) => key === "h" && pending.has(value ?? ""));
   /** Channels of the list live does not route. */
   const unrouted = new Set<string>();
+  /** Channels of the list whose live route is limited by capacity. */
+  const limited = new Set<string>();
   /** Channels it knows only from agents' lookups. */
   const learned = new Set<string>();
   /** Channels the viewer has open, live as the list's are. */
@@ -234,7 +236,7 @@ export function fakeRelay(origin = "https://relay.example.test") {
                 .map(({ id }) => ({
                   id: `channel:${id}`,
                   channelId: id,
-                  status: "live",
+                  status: limited.has(id) ? "limited" : "live",
                   replay: "unknown",
                 }))
             : [],
@@ -353,6 +355,7 @@ export function fakeRelay(origin = "https://relay.example.test") {
     attended,
     listed,
     unrouted,
+    limited,
     pending,
     learned,
     opened,
