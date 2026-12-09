@@ -13222,6 +13222,9 @@ it.each([
         connect(false);
         expect(service.snapshot().running).toEqual([]);
       }
+      // A tick drops the pass of a watch waiting out its backoff, so its
+      // removal is seen without one.
+      if (action === "remove") await vi.advanceTimersByTimeAsync(5_000);
       if (action === "stop") await ctx.fiber.dispose();
       else
         await service.save(bot, {
@@ -14738,6 +14741,41 @@ it("finds mentions the live subscription lost while it stayed connected", async 
     await vi.advanceTimersByTimeAsync(55_000);
     expect(run).toHaveBeenCalledTimes(6);
     expect(heard(run).at(-1)).toBe("lost between reads");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps its mention checkpoint within an hour of now while live stays healthy", async () => {
+  vi.useFakeTimers({ now: 1_000_000_000 });
+  try {
+    const { service, run, history, emit, storage, recover } = await setup({
+      identities: [echo],
+    });
+    const mention = (content: string) =>
+      ownerMessage("other", content, nowSeconds(), [["p", bot]]);
+    await service.save(bot, { attentionEnabled: true, attention: chat });
+    await vi.advanceTimersByTimeAsync(0);
+    const saved = () => readCheckpoints(storage)[streamKey(bot, MENTIONS)];
+    // Heard live for two hours, and never read again.
+    for (let index = 0; index < 24; index++) {
+      const heardLive = mention(`heard ${index}`);
+      history.push(heardLive);
+      emit({ events: [heardLive], channelId: "other" });
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+    }
+    expect(run).toHaveBeenCalledTimes(24);
+    // Older mentions are passed over, so it keeps none of them as heard.
+    expect(saved()?.through).toBeGreaterThanOrEqual(nowSeconds() - 60 * 60 - 5);
+    expect(saved()?.heard?.length ?? 0).toBeLessThanOrEqual(13);
+    // A reconnect gives one live lost, and none it heard again.
+    history.push(mention("lost"));
+    await vi.advanceTimersByTimeAsync(1_000);
+    recover();
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(25));
+    expect(heard(run).at(-1)).toBe("lost");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(run).toHaveBeenCalledTimes(25);
   } finally {
     vi.useRealTimers();
   }

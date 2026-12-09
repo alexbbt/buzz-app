@@ -437,6 +437,9 @@ type Runner = {
    * have, so the older events come first. */
   catching: ReadonlySet<string>;
   readonly waiting: Map<string, { jobs: Job[]; bytes: number }>;
+  /** The attention its checkpoints were last saved for: an edit saves them
+   * again, so a removed watch leaves none and one added again starts now. */
+  saved?: Agent["attention"];
   /** Failed history streams keep their deadlines across reconnects. */
   readonly readRetries: Map<
     string,
@@ -1927,6 +1930,10 @@ export class AgentRunners {
       // Saved edits still invalidate retries when a disconnect hides the row.
       const attention =
         agent?.attention ?? this.host.savedAttention(runner.key);
+      if (runner.saved !== attention) {
+        runner.saved = attention;
+        changed = true;
+      }
       let retriesChanged = false;
       // Waiting for the relay set keeps backoff, as startup does.
       for (const [key, retry] of runner.readRetries)
@@ -2006,16 +2013,13 @@ export class AgentRunners {
           if (!mentions)
             this.setCatching(runner, new Set(slugs.map(({ slug }) => slug)));
         };
-        const attention = mentions ? undefined : agent?.attention;
-        // Saved on an edit, so a removed watch leaves no checkpoint and one
-        // added again starts now.
-        if (pass && pass.attention !== attention) changed = true;
         if (!agent || !community || since === undefined || !streams.length) {
           pass?.controller.abort();
           this.passes.delete(key);
           catching([]);
           continue;
         }
+        const attention = mentions ? undefined : agent.attention;
         // Sampled on every call, so a route that fails and recovers between
         // reads still brings the next read forward. A new read starts with
         // what this call saw: it reads only up to a little before now.
@@ -2029,6 +2033,17 @@ export class AgentRunners {
         ) {
           if (degraded) pass.degraded = true;
           if (!pass.done) continue;
+          // Older mentions are passed over, so the checkpoint stays at most
+          // that far behind now even while live is healthy and nothing reads
+          // them: what it keeps as heard, and what a reconnect reads, stay
+          // within it.
+          if (lane === "mentions")
+            for (const stream of streams) {
+              const checkpoint = this.checkpoints[stream.key];
+              const floor = now - MISSED_MENTION_MAX_AGE;
+              if (checkpoint && !checkpoint.upper && checkpoint.through < floor)
+                move(stream.key, { ...checkpoint, through: floor });
+            }
           const channels = live ?? new Map<string, number>();
           // Read up to the connect, and to when live began to cover it.
           const due = (stream: Stream) =>
