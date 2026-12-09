@@ -1,9 +1,56 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { Contribution } from "../../plugins/contributions";
+import type {
+  ContributionReader,
+  ConversationKind,
+  DetailsPolicy,
+} from "../conversation/contracts";
+import type { ChannelMessage } from "../relay/contracts";
 import { Button } from "../../shared/design-system/ui/Button";
 import { useDetailsDisplayPreference } from "./details-preference";
 import styles from "./Messages.module.css";
 
 const HEADING = /^H[1-6]$/;
+const NO_POLICIES: readonly Contribution<DetailsPolicy>[] = [];
+const noPolicies = () => NO_POLICIES;
+const unsubscribed = () => () => {};
+const warned = new Set<string>();
+const warnOnce = (key: string, text: string, error: unknown) => {
+  if (warned.has(key)) return;
+  warned.add(key);
+  console.warn(text, error);
+};
+
+// Frozen before its values, so a cycle ends at an object already frozen.
+const freeze = <T extends object>(item: T): T => {
+  if (Object.isFrozen(item)) return item;
+  Object.freeze(item);
+  for (const nested of Object.values(item))
+    if (nested && typeof nested === "object") freeze(nested);
+  return item;
+};
+
+/** A frozen copy for policies, or undefined when the row can't be copied, so
+ * the row shows as it would without them. */
+function sharedCopy(message: ChannelMessage) {
+  try {
+    return freeze(structuredClone(message));
+  } catch (error) {
+    warnOnce(
+      `copy:${message.id}`,
+      "Details policies skipped a message that can't be copied",
+      error,
+    );
+    return undefined;
+  }
+}
 
 /** The lines of the brief, from the style sheet. */
 const briefLines = (clip: HTMLElement) =>
@@ -46,13 +93,15 @@ function holdsBack(clip: HTMLElement) {
 export type DetailsState = {
   toggled?: boolean | undefined;
   wasLatest: boolean;
+  policyOpened?: true | undefined;
 };
 
 /** A details message reads in the chat as its opening brief, and expands and
  * folds in place, in a channel as in a thread. The latest one from the
  * viewer's own agent starts expanded unless the setting says otherwise, and
- * stays so as newer messages arrive. Set to open all, every one shows in full
- * with no toggle. */
+ * stays so as newer messages arrive. A plugin's details policy can open any
+ * one, which then stays open the same way. Set to open all, every one shows in
+ * full with no toggle. */
 export function DetailsMessage({
   messageId,
   preview,
@@ -60,6 +109,10 @@ export function DetailsMessage({
   onAutoOpen,
   kept,
   latestOwn = false,
+  message,
+  policies,
+  conversationKind,
+  latest = false,
 }: {
   messageId: string;
   /** The whole message as the chat renders it; only its brief shows until it
@@ -73,6 +126,12 @@ export function DetailsMessage({
   kept?: Map<string, DetailsState> | undefined;
   /** The conversation's latest message, from one of the viewer's agents. */
   latestOwn?: boolean | undefined;
+  message?: ChannelMessage | undefined;
+  policies?: ContributionReader<DetailsPolicy> | undefined;
+  /** Unset outside a conversation, where no policy is asked. */
+  conversationKind?: ConversationKind | undefined;
+  /** The last public message in this view. */
+  latest?: boolean | undefined;
 }) {
   const display = useDetailsDisplayPreference().display;
   const always = display === "all";
@@ -81,13 +140,54 @@ export function DetailsMessage({
   // being read.
   const [wasLatest, setWasLatest] = useState(latestOwn || !!saved?.wasLatest);
   if (latestOwn && !wasLatest) setWasLatest(true);
+  // Read here rather than by the row, which is memoized: enabling, disabling
+  // or reloading a plugin re-renders only this.
+  const active = useSyncExternalStore(
+    policies?.subscribe ?? unsubscribed,
+    policies?.snapshot ?? noPolicies,
+    policies?.snapshot ?? noPolicies,
+  );
+  const [policyOpened, setPolicyOpened] = useState(!!saved?.policyOpened);
+  // Policies are asked only in a conversation, and not once one has opened it.
+  const asks =
+    !policyOpened && conversationKind !== undefined && active.length > 0;
+  const shared = useMemo(
+    () => (asks && message ? sharedCopy(message) : undefined),
+    [asks, message],
+  );
+  const policyOpens =
+    !!shared &&
+    conversationKind !== undefined &&
+    active.some((policy) => {
+      try {
+        return (
+          policy.opensByDefault(shared, {
+            conversationKind,
+            isLatest: latest,
+          }) === true
+        );
+      } catch (error) {
+        warnOnce(
+          `${policy.key}:${policy.revision}`,
+          `Details policy ${policy.key} failed`,
+          error,
+        );
+        return false;
+      }
+    });
+  if (policyOpens) setPolicyOpened(true);
   // Until it is folded or expanded, it follows the setting.
   const [toggled, setToggled] = useState(saved?.toggled);
-  const expanded = always || (toggled ?? (display === "open" && wasLatest));
+  const expanded =
+    always || (toggled ?? ((display === "open" && wasLatest) || policyOpened));
   useLayoutEffect(() => {
-    if (wasLatest || toggled !== undefined)
-      kept?.set(messageId, { toggled, wasLatest });
-  }, [kept, messageId, toggled, wasLatest]);
+    if (wasLatest || policyOpened || toggled !== undefined)
+      kept?.set(messageId, {
+        toggled,
+        wasLatest,
+        ...(policyOpened && { policyOpened }),
+      });
+  }, [kept, messageId, toggled, wasLatest, policyOpened]);
   const autoOpen = expanded && (always || toggled === undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the list places it once each time it opens on its own.
   useLayoutEffect(() => {
