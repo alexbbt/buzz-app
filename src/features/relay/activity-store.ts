@@ -513,8 +513,9 @@ export class ActivityStore {
     const { outcomes, rows } = await this.write(intents);
     if (this.closed || epoch !== this.epoch) return outcomes;
     for (const row of rows) this.list.put(row, true);
+    const returned = new Set(rows.map(activityRowKey));
     intents.forEach((intent, index) => {
-      this.settle(intent, outcomes[index], mark);
+      this.settle(intent, outcomes[index], mark, returned);
     });
     this.persist();
     this.emit();
@@ -525,10 +526,22 @@ export class ActivityStore {
     intent: ReadIntent,
     outcome: IntentOutcome | undefined,
     mark: boolean,
+    returned: ReadonlySet<string>,
   ) {
-    if (outcome === "applied") this.list.intend(intent);
+    if (outcome === "applied" && this.replays(intent, returned))
+      this.list.intend(intent);
     if (outcome === "unknown" && mark) this.owed.push(intent);
     else this.pending.settle([intent]);
+  }
+
+  /** An applied intent's row as the response returned it is the relay's
+   * state, so only a target without one replays the intent locally. Never a
+   * `carry_unread`: once the carryover has closed the relay applies it and
+   * changes nothing, so replaying it would flag a read row unread. */
+  private replays(intent: ReadIntent, returned: ReadonlySet<string>) {
+    if (intent.type === "carry_unread") return false;
+    const key = this.list.targetKey(intent);
+    return !key || !returned.has(key);
   }
 
   /** The relay's outcomes, every one unknown when the request failed. */

@@ -20,6 +20,12 @@ export interface ActivityApiHost {
   request(path: string, body: unknown, signal: AbortSignal): Promise<Response>;
 }
 
+/** The message kinds the relay counts as activity (NIP-11 `buzz_v1`
+ * `eligible_kinds` at this version). */
+export const ACTIVITY_ELIGIBLE_KINDS: readonly number[] = Object.freeze([
+  9, 40002, 45001, 45003,
+]);
+
 /** NIP-11 `buzz_v1`: present only when the relay mounts the API. */
 export function activityApiSupported(info: unknown): boolean {
   if (!info || typeof info !== "object") return false;

@@ -10,11 +10,17 @@
  * and a channel's row shows the relay's `unread`, never the local `seen:` cut.
  */
 
-import type { ActivityRow, ActivityTarget, ReadIntent } from "./activity-api";
+import {
+  ACTIVITY_ELIGIBLE_KINDS,
+  type ActivityRow,
+  type ActivityTarget,
+  type ReadIntent,
+} from "./activity-api";
 import type { ActivityState, ActivityStore } from "./activity-store";
 import { agentAudience } from "./audience";
 import type { RelayEvent } from "./events";
-import type { InboxSnapshot } from "./inbox";
+import type { InboxItem, InboxSnapshot } from "./inbox";
+import { compareIds } from "./message-order";
 import type { ReadMutationResult } from "./read-state";
 import type { ReadTarget } from "./read-state-model";
 import { threadReference } from "./thread-reference";
@@ -32,7 +38,10 @@ const tag = (event: RelayEvent, name: string) =>
 const channelOf = (event: RelayEvent) => tag(event, "h");
 const tagsViewer = (event: RelayEvent, viewer: string) =>
   event.tags.some(([name, value]) => name === "p" && value === viewer);
-const isContent = (event: RelayEvent) => [9, 40002, 40008].includes(event.kind);
+/** The relay's rule, so a live message changes a row only when the relay's
+ * own list would. */
+const isContent = (event: RelayEvent) =>
+  ACTIVITY_ELIGIBLE_KINDS.includes(event.kind);
 
 /** A live event as the store's rule reads it, or undefined when it is not a
  * channel message. */
@@ -111,6 +120,19 @@ function channelSnapshot(
 const readOnRelay = (row: ActivityRow | undefined) =>
   !!row && !row.unread && !row.muted;
 
+/** The relay rows an Inbox item's messages are unread on. Only a DM item
+ * targets its channel, and a reply in a DM is unread on its thread's row, not
+ * the DM's: a `threadOnly` item is that thread alone, and one that mixes
+ * timeline messages with a reply needs both rows read. */
+function itemRows(item: InboxItem, index: RowIndex) {
+  const { target } = item;
+  if (target.kind === "thread") return [index.thread.get(target.rootId)];
+  const conversation = index.conversation.get(item.channelId);
+  if (target.kind !== "channel" || !item.rootId) return [conversation];
+  const thread = index.thread.get(item.rootId);
+  return item.threadOnly ? [thread] : [conversation, thread];
+}
+
 /** Memoises `derive(input)` by the identity of every input, so a consumer
  * of `useSyncExternalStore` gets the same snapshot until something changed. */
 function memo<K, I extends readonly unknown[], O>(derive: (...input: I) => O) {
@@ -175,9 +197,8 @@ class ActivityIntents {
     return ids
       .map((id) => this.event(id))
       .filter((found): found is RelayEvent => !!found)
-      .sort(
-        (a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id),
-      )[0]?.id;
+      .sort((a, b) => b.created_at - a.created_at || compareIds(b.id, a.id))[0]
+      ?.id;
   }
 
   /** A row read through what it shows: the relay's preview, otherwise the
@@ -274,12 +295,7 @@ function rowViews(
     Object.freeze({
       ...inbox,
       items: inbox.items.filter(
-        (item) =>
-          !readOnRelay(
-            item.target.kind === "thread"
-              ? index.thread.get(item.target.rootId)
-              : index.conversation.get(item.channelId),
-          ),
+        (item) => !itemRows(item, index).every(readOnRelay),
       ),
     }),
   );
