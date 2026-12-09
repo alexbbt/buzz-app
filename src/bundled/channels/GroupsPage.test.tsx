@@ -588,7 +588,7 @@ it("keeps the members shown and clears added people when an add is unconfirmed",
   setup(design);
   await user.click(await screen.findByRole("button", { name: /Add people/ }));
   const dialog = await screen.findByRole("dialog", { name: "Add people" });
-  // The picker uses the same label as the dialog.
+  // The picker names its field as the dialog does, not as a message's.
   expect(within(dialog).queryByText("To:")).toBeNull();
   const picker = within(dialog).getByRole("combobox", { name: "People" });
   await user.type(picker, "Jordan");
