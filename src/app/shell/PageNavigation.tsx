@@ -212,6 +212,11 @@ export function PageNavigation({
     const index = group.indexOf(page.pluginId);
     const draggingPlugin = pluginFor(dragging);
     const from = draggingPlugin ? group.indexOf(draggingPlugin) : -1;
+    const pinning =
+      !!reorderOverflow &&
+      draggingPlugin &&
+      overflowIds.includes(draggingPlugin) &&
+      group === visiblePins;
     return (
       <PluginPageRow
         key={page.key}
@@ -221,8 +226,9 @@ export function PageNavigation({
         showPinButton={showPinButtons}
         label={label}
         edge={
-          over === page.key && from !== -1 && from !== index && index >= 0
-            ? from < index
+          over === page.key &&
+          (pinning || (from >= 0 && from !== index && index >= 0))
+            ? !pinning && from < index
               ? "after"
               : "before"
             : undefined
@@ -244,6 +250,16 @@ export function PageNavigation({
     );
   });
   if (!pinControls) return rows;
+  if (overflowIds.length > 0) {
+    const boundary = pages.findIndex(
+      ({ pluginId }) => !pinnedIds.has(pluginId),
+    );
+    rows.splice(
+      boundary,
+      0,
+      <PluginPinBoundary key={pinBoundaryId} over={over === pinBoundaryId} />,
+    );
+  }
   return (
     <DndContext
       sensors={sensors}
@@ -257,8 +273,14 @@ export function PageNavigation({
             ({ id, node }) => {
               if (node.current?.inert) return false;
               if (id === overflowDropId) return true;
+              const canPin = !!reorderOverflow && group === overflowIds;
+              if (id === pinBoundaryId) return canPin;
               const target = pluginFor(id);
-              return !!target && groupFor(target) === group;
+              return (
+                !!target &&
+                (groupFor(target) === group ||
+                  (canPin && pinnedIds.has(target)))
+              );
             },
           ),
         });
@@ -286,7 +308,19 @@ export function PageNavigation({
             });
           return;
         }
-        move(from.pluginId, pluginFor(over?.id));
+        const target = pluginFor(over?.id);
+        if (
+          reorderOverflow &&
+          overflowIds.includes(from.pluginId) &&
+          (over?.id === pinBoundaryId || (target && pinnedIds.has(target)))
+        ) {
+          const next = [...pinControls.order];
+          const index = target ? next.indexOf(target) : -1;
+          next.splice(index < 0 ? next.length : index, 0, from.pluginId);
+          pinControls.reorder(next);
+          return;
+        }
+        move(from.pluginId, target);
       }}
     >
       {rows}
@@ -296,6 +330,17 @@ export function PageNavigation({
 }
 
 const overflowDropId = "plugin-overflow";
+const pinBoundaryId = "plugin-pin-boundary";
+
+function PluginPinBoundary({ over }: { over: boolean }) {
+  const { setNodeRef } = useDroppable({ id: pinBoundaryId });
+  return (
+    <div ref={setNodeRef} className="shell-plugin-pin-boundary">
+      <hr aria-label="Pinned and unpinned plugins" />
+      {over && <DropLine edge="before" />}
+    </div>
+  );
+}
 
 function PluginOverflowTarget({ node }: { node: HTMLButtonElement | null }) {
   const { setNodeRef } = useDroppable({ id: overflowDropId, disabled: !node });

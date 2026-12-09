@@ -210,6 +210,7 @@ export function SidebarSection({
   };
   const subnav = useSidebarSubnav();
   const inSubnav = subnav?.card === sectionKey;
+  const moveCard = isPluginsSection && inSubnav ? undefined : move;
   const titleLabel = (
     <span className={styles.sectionLabel}>
       {sectionKey === "starred" ? (
@@ -277,10 +278,10 @@ export function SidebarSection({
                 Manage plugins
               </MenuItem>
             )}
-            {managePlugins && !hideMoreActions && move && <MenuSeparator />}
+            {managePlugins && !hideMoreActions && moveCard && <MenuSeparator />}
             {viewChoices &&
               !hideMoreActions &&
-              (createSection || move || menuActions) && <MenuSeparator />}
+              (createSection || moveCard || menuActions) && <MenuSeparator />}
             {!hideMoreActions && createSection && (
               <MenuItem
                 disabled={!createSection.available}
@@ -296,12 +297,12 @@ export function SidebarSection({
                 Create workspace
               </MenuItem>
             )}
-            {!hideMoreActions && move && (
+            {!hideMoreActions && moveCard && (
               <>
                 <MenuItem
-                  disabled={!move.up}
+                  disabled={!moveCard.up}
                   onClick={() => {
-                    move.up?.();
+                    moveCard.up?.();
                     setMenuOpen(false);
                   }}
                 >
@@ -311,9 +312,9 @@ export function SidebarSection({
                   Move up
                 </MenuItem>
                 <MenuItem
-                  disabled={!move.down}
+                  disabled={!moveCard.down}
                   onClick={() => {
-                    move.down?.();
+                    moveCard.down?.();
                     setMenuOpen(false);
                   }}
                 >

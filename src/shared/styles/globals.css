@@ -276,6 +276,18 @@
     /* Match the sidebar frame's true Semibold unread weight even in plugin-owned sidebars. */
     --type-weight-semibold: 600;
   }
+  .shell-plugin-pin-boundary {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: var(--space-3);
+    margin-inline: var(--space-3);
+  }
+  .shell-plugin-pin-boundary > hr {
+    width: 100%;
+    margin: 0;
+    border-color: var(--border-standard);
+  }
   .shell-pinned-page {
     --plugin-row-action-size: var(--sidebar-row-action-size, var(--space-7));
     --plugin-row-actions-width: var(--plugin-row-action-size);

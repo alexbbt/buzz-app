@@ -102,7 +102,8 @@ if that desktop app is up and running.
   Choose **See all** to browse every plugin page in the sidebar. Hover a row or
   focus it with the keyboard to show its pin and ⋯ buttons. In the full list,
   drag a row or its ⋯ button to reorder it among pinned or unpinned pages,
-  or use **Move up** or **Move down** from its menu. Drop a pin from the card
+  or use **Move up** or **Move down** from its menu. Drag an unpinned page
+  to the divider or above it to pin it. Drop a pin from the card
   onto **See all** to unpin it. Choose
   **Undo** in the toast to restore its position. Then come **Solo**,
   **Favorites**, your workspaces (which organize groups of channels/chats/dms),

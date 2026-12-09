@@ -13,7 +13,7 @@ import {
 // sidebar. Contract matrices stay in RTL.
 test.use({ pluginFixtures: true, enabledPlugins: ["buzz.drafts-and-sent"] });
 
-async function dragBetween(page, source, destination) {
+async function dragBetween(page, source, destination, onTarget) {
   const start = await source.boundingBox();
   const target = await destination.boundingBox();
   if (!start || !target) throw new Error("Expected a drag source and target");
@@ -30,6 +30,7 @@ async function dragBetween(page, source, destination) {
       steps: 10,
     },
   );
+  await onTarget?.();
   await page.mouse.up();
 }
 
@@ -240,6 +241,18 @@ test("See all fills the sidebar with pinned and unpinned plugin pages", async ({
   await expect(row("Drafts & sent")).toBeVisible();
   await expect(row("Reminders")).toBeVisible();
   await expect(row("Agents")).toBeVisible();
+  const header = page.getByRole("button", { name: "More actions for Plugins" });
+  await header.press("Enter");
+  const headerMenu = page.getByRole("menu", {
+    name: "More actions for Plugins",
+  });
+  await expect(
+    headerMenu.getByRole("menuitem", { name: "Manage plugins" }),
+  ).toBeVisible();
+  await expect(
+    headerMenu.getByRole("menuitem", { name: /Move (up|down)/ }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
 
   await row("Agents").press("Enter");
   await expect(row("Agents")).toHaveAttribute("aria-current", "page");
@@ -349,6 +362,26 @@ test("See all saves the order of unpinned pages without pinning them", async ({
   ).toBeAttached();
   await expect(
     pages.getByRole("button", { name: "Pin Reminders", exact: true }),
+  ).toBeAttached();
+  const separator = pages.getByRole("separator", {
+    name: "Pinned and unpinned plugins",
+  });
+  await expect(separator).toBeVisible();
+  const drafts = pages.getByRole("button", {
+    name: "Drafts & sent",
+    exact: true,
+  });
+  await agents.click({ trial: true });
+  const expectInsertion = () =>
+    expect(pages.locator('[data-edge="before"]')).toBeVisible();
+  await dragBetween(page, agents, drafts, expectInsertion);
+  await expect(order).toHaveText(["Agents", "Drafts & sent", "Reminders"]);
+  await expect(
+    pages.getByRole("button", { name: "Unpin Agents", exact: true }),
+  ).toBeAttached();
+  await dragBetween(page, reminders, separator, expectInsertion);
+  await expect(
+    pages.getByRole("button", { name: "Unpin Reminders", exact: true }),
   ).toBeAttached();
 });
 
