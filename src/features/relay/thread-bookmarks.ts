@@ -2,7 +2,9 @@
  * coordinate, keyed by thread root. See docs/thread-bookmarks.md. */
 export const THREAD_BOOKMARKS_COORDINATE = "thread-bookmarks";
 export const THREAD_BOOKMARK_LIMIT = 500;
-const TEXT_LIMIT = 256;
+/** The longest bookmark title (and workspace id) the record accepts. */
+export const THREAD_BOOKMARK_TEXT_LIMIT = 256;
+const TEXT_LIMIT = THREAD_BOOKMARK_TEXT_LIMIT;
 
 export type ThreadBookmark = Readonly<{
   rootId: string;
