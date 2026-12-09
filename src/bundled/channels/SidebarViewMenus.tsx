@@ -76,7 +76,7 @@ export function SidebarViewMenuItems({
     | {
         count: number | undefined;
         active: boolean;
-        change(limited: boolean): Promise<void>;
+        change(count?: number): Promise<void>;
       }
     | undefined;
   hidden?: SidebarViewHidden | undefined;
@@ -91,11 +91,23 @@ export function SidebarViewMenuItems({
   const preset =
     filter?.days === undefined ||
     (SIDEBAR_FILTER_DAYS as readonly number[]).includes(filter.days);
+  const counts = rowLimit
+    ? [
+        ...new Set([
+          1,
+          3,
+          5,
+          10,
+          20,
+          ...(rowLimit.count === undefined ? [] : [rowLimit.count]),
+        ]),
+      ].sort((a, b) => a - b)
+    : [];
   const filterValue = filter?.unreads
     ? "unreads"
     : filter?.days === undefined
-      ? rowLimit?.active
-        ? "limit"
+      ? rowLimit?.active && rowLimit.count !== undefined
+        ? `count:${rowLimit.count}`
         : "all"
       : preset
         ? String(filter.days)
@@ -165,8 +177,15 @@ export function SidebarViewMenuItems({
               onValueChange={(value) => {
                 // Custom opens its dialog from the item's click instead.
                 if (value === "custom") return;
-                if (rowLimit && (value === "all" || value === "limit")) {
-                  void rowLimit.change(value === "limit").catch(() => {});
+                if (
+                  rowLimit &&
+                  (value === "all" || value.startsWith("count:"))
+                ) {
+                  const count =
+                    value === "all"
+                      ? undefined
+                      : Number(value.slice("count:".length));
+                  void rowLimit.change(count).catch(() => {});
                   return;
                 }
                 void Promise.resolve(
@@ -188,16 +207,16 @@ export function SidebarViewMenuItems({
                 All
               </MenuRadioItem>
               <div>
-                {rowLimit?.count !== undefined && (
+                {counts.map((count) => (
                   <MenuRadioItem
-                    value="limit"
+                    key={count}
+                    value={`count:${count}`}
                     selection="highlight"
                     disabled={filter.disabled && contentFiltered}
                   >
-                    First {rowLimit.count}{" "}
-                    {rowLimit.count === 1 ? "item" : "items"}
+                    First {count} {count === 1 ? "item" : "items"}
                   </MenuRadioItem>
-                )}
+                ))}
                 {!rowLimit && (
                   <MenuRadioItem
                     value="unreads"

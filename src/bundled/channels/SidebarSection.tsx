@@ -251,16 +251,14 @@ function SidebarSectionView({
           const active =
             size !== FULL_CARD_SIZE &&
             (size !== undefined || total > DEFAULT_CARD_SIZE);
-          const count =
-            savedLimit ?? Math.min(DEFAULT_CARD_SIZE, Math.max(1, total - 1));
           return {
-            count: total > 1 || active ? count : undefined,
+            count: savedLimit ?? (active ? DEFAULT_CARD_SIZE : undefined),
             active,
-            change: async (limited: boolean) => {
+            change: async (next?: number) => {
               // A row count is a device setting. Clear the shared content filter
               // with its existing All value before applying the local limit.
               if (filterActive) await filter.change(undefined);
-              resize(limited ? count : FULL_CARD_SIZE);
+              resize(next ?? FULL_CARD_SIZE);
             },
           };
         })()

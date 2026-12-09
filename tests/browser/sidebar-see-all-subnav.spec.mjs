@@ -124,7 +124,13 @@ test.describe("workspace card", () => {
     await expect(
       filter.getByRole("menuitemradio", { name: "Unreads", exact: true }),
     ).toHaveCount(0);
-    await first.press("ArrowDown");
+    await first.press("ArrowUp");
+    await expect(
+      filter.getByRole("menuitemradio", { name: "All", exact: true }),
+    ).toBeFocused();
+    await filter
+      .getByRole("menuitemradio", { name: "First 20 items" })
+      .press("ArrowDown");
     await expect(day).toBeFocused();
     await page.keyboard.press("Enter");
     await closeFilter();
@@ -145,6 +151,13 @@ test.describe("workspace card", () => {
     await expect(filter.getByRole("menuitem", { name: "willow" })).toHaveCount(
       0,
     );
+    await filter.getByRole("menuitemradio", { name: "First 5 items" }).click();
+    await closeFilter();
+    await expect(row("willow")).toBeInViewport();
+    filter = await filterMenu();
+    await expect(
+      filter.getByRole("menuitemradio", { name: "First 5 items" }),
+    ).toHaveAttribute("aria-checked", "true");
     await filter.getByRole("menuitemradio", { name: "First 1 item" }).click();
     await closeFilter();
     await expect(resize).toBeVisible();
