@@ -9233,7 +9233,7 @@ it("keeps a DM with an archived person findable, marked Archived, after live peo
     const expectLiveFirst = () =>
       waitFor(() => {
         expect(rows().map((row) => row.textContent)).toEqual([
-          expect.stringMatching(/Sam Live.*Start a direct message$/),
+          expect.stringMatching(/Sam Live.*New message$/),
           expect.stringMatching(/Sam Gone.*Archived$/),
         ]);
         // The group's reason describes its first row, the live pick.
@@ -9347,7 +9347,7 @@ it("keeps an archived DM's exact name from heading People or lifting it above a 
           .getAllByRole("option")
           .map((row) => row.textContent),
       ).toEqual([
-        expect.stringMatching(/Alice Smith.*Start a direct message$/),
+        expect.stringMatching(/Alice Smith.*New message$/),
         expect.stringMatching(/Alice.*Archived$/),
       ]),
     );
@@ -12793,15 +12793,15 @@ it("ranks a plugin's search group by its best name, exact names first, and opens
 
 it.each([
   {
-    when: "Chats is the only exact built-in group",
+    when: "Solo chats is the only exact built-in group",
     channel: "release notes",
-    order: ["Tasks", "Chats", "Channels"],
+    order: ["Tasks", "Solo chats", "Channels"],
     opens: "plugin",
   },
   {
     when: "a channel also has the exact name",
     channel: "release",
-    order: ["Chats", "Channels", "Tasks"],
+    order: ["Solo chats", "Channels", "Tasks"],
     opens: "chat",
   },
 ] as const)(
@@ -12818,7 +12818,7 @@ it.each([
       ]),
       roster(relay, "release-chat", [viewer.pubkey]),
       metadata(relay, "release-channel", channel, 1700000001),
-      roster(relay, "release-channel", [viewer.pubkey]),
+      roster(relay, "release-channel", [viewer.pubkey, keypair().pubkey]),
     ];
     const owner = createRelaySession({
       ...wire.transport,
@@ -12867,9 +12867,9 @@ it.each([
           openConversation={openConversation}
         />,
       );
-      await screen.findByRole("group", { name: "Chats" });
+      await screen.findByRole("group", { name: "Solo chats" });
       await screen.findByRole("group", { name: "Channels" });
-      expect(groupNames().slice(0, 2)).toEqual(["Chats", "Channels"]);
+      expect(groupNames().slice(0, 2)).toEqual(["Solo chats", "Channels"]);
       // Enter with the chat showing, before the plugin answers: it waits
       // only where the plugin could still take Enter.
       fireEvent.keyDown(screen.getByRole("combobox", { name: "Search Buzz" }), {
@@ -12926,7 +12926,7 @@ it("lets Enter on a lone exact chat go once a plugin that never answers runs out
     ]),
     roster(relay, "release-chat", [viewer.pubkey]),
     metadata(relay, "release-channel", "release notes", 1700000001),
-    roster(relay, "release-channel", [viewer.pubkey]),
+    roster(relay, "release-channel", [viewer.pubkey, keypair().pubkey]),
   ];
   const owner = createRelaySession({
     ...wire.transport,
@@ -12978,7 +12978,7 @@ it("lets Enter on a lone exact chat go once a plugin that never answers runs out
       />,
     );
     await act(async () => vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS));
-    screen.getByRole("group", { name: "Chats" });
+    screen.getByRole("group", { name: "Solo chats" });
     screen.getByRole("group", { name: "Channels" });
     expect(asked).toHaveLength(1);
     const deadline = (asked[0] ?? 0) + SUPPLEMENT_WAIT;
@@ -13018,7 +13018,7 @@ it("opens a row of a chosen group at once while a plugin still answers a same-na
     ]),
     roster(relay, "release-chat", [viewer.pubkey]),
     metadata(relay, "release-channel", "release notes", 1700000001),
-    roster(relay, "release-channel", [viewer.pubkey]),
+    roster(relay, "release-channel", [viewer.pubkey, keypair().pubkey]),
   ];
   const owner = createRelaySession({
     ...wire.transport,
@@ -13080,7 +13080,7 @@ it("opens a row of a chosen group at once while a plugin still answers a same-na
     // plugin in Top results, but no plugin row can lead this group.
     rerender(results("release"));
     await screen.findByRole("option", { name: /^release notes/ });
-    expect(screen.queryByRole("group", { name: "Chats" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Solo chats" })).toBeNull();
     fireEvent.keyDown(screen.getByRole("combobox", { name: "Search Buzz" }), {
       key: "Enter",
     });

@@ -914,10 +914,8 @@ it("shows a channel group's Lead as a chip after its Team row's name", async () 
     await act(() => setLead?.("open"));
     expect(chip()).toHaveAttribute("aria-current", "page");
 
-    // The row's Actions menu opens the Lead too.
-    await user.click(
-      screen.getByRole("button", { name: "Actions for Source" }),
-    );
+    // The row's menu opens the Lead too.
+    fireEvent.contextMenu(row() as HTMLElement);
     await user.click(
       await screen.findByRole("menuitem", { name: "Open Lead" }),
     );
@@ -930,9 +928,7 @@ it("shows a channel group's Lead as a chip after its Team row's name", async () 
     });
     expect(renamed).toHaveTextContent("Captain");
     expect(renamed).not.toHaveTextContent("Lead");
-    await user.click(
-      screen.getByRole("button", { name: "Actions for Source" }),
-    );
+    fireEvent.contextMenu(row() as HTMLElement);
     await user.click(
       await screen.findByRole("menuitem", { name: "Ask the Captain" }),
     );
@@ -947,9 +943,7 @@ it("shows a channel group's Lead as a chip after its Team row's name", async () 
       screen.getByRole("textbox", { name: "Lead composer" }),
     ).toHaveFocus();
     expect(row()).toHaveAccessibleName("Source");
-    await user.click(
-      screen.getByRole("button", { name: "Actions for Source" }),
-    );
+    fireEvent.contextMenu(row() as HTMLElement);
     await screen.findByRole("menu");
     expect(
       screen.queryByRole("menuitem", { name: "Open Lead" }),

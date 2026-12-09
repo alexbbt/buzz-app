@@ -727,7 +727,7 @@ function AvatarDraft({
             );
           })}
         </fieldset>
-        {!sizeTarget && sizeSlider}
+        {sizeSlider}
       </div>
     ) : tab === "emoji" ? (
       <div className={styles.emojiPanel}>

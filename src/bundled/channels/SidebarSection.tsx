@@ -411,9 +411,7 @@ export function SidebarSection({
           size="compact"
           aria-label="New message"
           title={
-            createChannel.available
-              ? "New message"
-              : "New message unavailable"
+            createChannel.available ? "New message" : "New message unavailable"
           }
           disabled={!createChannel.available}
           onClick={(event) => createChannel.open(event.currentTarget)}

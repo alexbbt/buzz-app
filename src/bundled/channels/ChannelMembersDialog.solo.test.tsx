@@ -1399,8 +1399,11 @@ it("offers matching people and channels as labelled results without public keys"
   t.mount();
   await user.click(screen.getByRole("button", { name: "Access" }));
   const dialog = screen.getByRole("dialog", { name: "Share access" });
+  await user.click(
+    await within(dialog).findByRole("tab", { name: "Agents · 1" }),
+  );
   expect(
-    await within(dialog).findByRole("region", { name: "Agents" }),
+    within(dialog).getByRole("tabpanel", { name: "Agents · 1" }),
   ).toHaveTextContent("Helper Bot");
   await user.type(search(dialog), "Planning");
   const people = await within(dialog).findByRole("region", {
@@ -1484,7 +1487,10 @@ it("lets the chat owner remove someone with access from the row menu", async () 
   t.mount();
   await user.click(screen.getByRole("button", { name: "Access" }));
   const dialog = screen.getByRole("dialog", { name: "Share access" });
-  const agents = await within(dialog).findByRole("region", { name: "Agents" });
+  await user.click(
+    await within(dialog).findByRole("tab", { name: "Agents · 1" }),
+  );
+  const agents = within(dialog).getByRole("tabpanel", { name: "Agents · 1" });
   await user.click(
     await within(agents).findByRole("button", {
       name: "Actions for Helper Bot",

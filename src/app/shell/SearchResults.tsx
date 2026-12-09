@@ -1818,7 +1818,8 @@ export function SearchResults({
   ): Pick<SearchDestination, "icon" | "avatar"> => {
     const identity =
       channel.channelType === "dm" && dmIdentity(channel.participants ?? []);
-    if (!identity) return { icon: solo(channel) ? ChatCircleIcon : channelIcon(channel) };
+    if (!identity)
+      return { icon: solo(channel) ? ChatCircleIcon : channelIcon(channel) };
     if (!("face" in identity)) return { icon: UsersIcon };
     const pubkey = identity.face;
     const profile = profiles.get(pubkey);

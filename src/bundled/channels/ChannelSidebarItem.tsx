@@ -425,8 +425,8 @@ function ChannelSidebarItemCore({
       selected={selected}
       held={held}
       presenceDescription={
-        dm && "count" in dm
-          ? `${dm.count} other participants`
+        members.length > 1
+          ? `${members.length} other participants`
           : presence === "unknown"
             ? undefined
             : `Presence: ${presence}`
