@@ -11,7 +11,6 @@ import { hasEventProof } from "./events";
 import type { ProfileQueries } from "./profile-directory";
 import { attachmentMessage, type UploadedAttachment } from "./attachments";
 import { validReactionContent, type CustomEmoji } from "./emoji";
-import type { ForwardEmojiState } from "./emoji-directory";
 import type { EventTemplate } from "nostr-tools";
 import {
   INVOCATION_INTENT_TAG,
@@ -87,9 +86,6 @@ export function createMessages(
     channelId: string,
     rootId: string,
   ) => ((agentPubkey: string) => boolean) | undefined,
-  /** The confirmed 30030 community emoji catalog (emoji-directory
-   * forwardEmoji). Pure: it never starts a relay read. */
-  forwardEmoji?: () => ForwardEmojiState,
 ) {
   const writer = (
     kind: number,
@@ -360,25 +356,6 @@ export function createMessages(
       );
     return operations[0] as string;
   };
-  /** The relay media hash a URL names, if it is this relay's own media. */
-  const localHash = (value: string) => {
-    if (!relayOrigin) return undefined;
-    try {
-      const url = new URL(value, relayOrigin);
-      if (url.host !== new URL(relayOrigin).host) return undefined;
-      return /^\/media\/([0-9a-f]{64})(?:\.[a-z0-9]{1,8}|\.thumb\.(?:jpg|webp))?$/.exec(
-        url.pathname,
-      )?.[1];
-    } catch {
-      return undefined;
-    }
-  };
-  /** Relay-hosted custom emoji media: what forwarding checks the catalog for. */
-  const localEmojiHashes = (snapshot: { emoji?: readonly { url: string }[] }) =>
-    (snapshot.emoji ?? []).flatMap(({ url }) => {
-      const hash = localHash(url);
-      return hash ? [hash] : [];
-    });
   const prepareForward = (
     channelId: string,
     row: ChannelMessage,
@@ -433,6 +410,18 @@ export function createMessages(
     );
     // Free-text local media URLs grant no destination download access. An
     // admitted upload tag is required; never invent MIME/hash/size metadata.
+    const localHash = (value: string) => {
+      if (!relayOrigin) return undefined;
+      try {
+        const url = new URL(value, relayOrigin);
+        if (url.host !== new URL(relayOrigin).host) return undefined;
+        return /^\/media\/([0-9a-f]{64})(?:\.[a-z0-9]{1,8}|\.thumb\.(?:jpg|webp))?$/.exec(
+          url.pathname,
+        )?.[1];
+      } catch {
+        return undefined;
+      }
+    };
     const sharedHashes = new Set(
       mediaTags.flatMap((tag) =>
         tag
@@ -444,6 +433,10 @@ export function createMessages(
           ),
       ),
     );
+    // Custom emoji need no upload record: the relay grants emoji media
+    // through the community's emoji sets, never through a message's `emoji`
+    // tag, so forwarding one grants nothing. An emoji whose set was deleted
+    // just shows as its :shortcode: text.
     if (
       sourceAttachments.some((attachment) => {
         const hash = localHash(attachment.url);
@@ -453,34 +446,6 @@ export function createMessages(
       throw new Error(
         "This message contains an attachment that can’t be forwarded. Copy its link instead.",
       );
-    // Custom emoji media is readable by the whole community through the
-    // channel-less emoji sets that reference it (relay media access counts
-    // `emoji` tags on emoji-set kinds, never on messages). A local emoji
-    // forwards when a recently confirmed 30030 community set publishes its
-    // hash; other set kinds are not consulted, so they still refuse.
-    const localEmoji = localEmojiHashes(snapshot);
-    if (localEmoji.length) {
-      if (!forwardEmoji)
-        throw new Error(
-          "This message contains an attachment that can’t be forwarded. Copy its link instead.",
-        );
-      const catalog = forwardEmoji();
-      if (catalog.state === "checking")
-        throw new Error(
-          "Still checking this message’s custom emoji. Try again in a moment.",
-        );
-      if (catalog.state === "error") throw new Error(catalog.message);
-      const publishedHashes = new Set(
-        catalog.urls.flatMap((url) => {
-          const hash = localHash(url);
-          return hash ? [hash] : [];
-        }),
-      );
-      if (localEmoji.some((hash) => !publishedHashes.has(hash)))
-        throw new Error(
-          "This message contains a custom emoji that was removed, so it can’t be forwarded. Copy its link instead.",
-        );
-    }
     const event = {
       kind: 9,
       content: forwardBody(snapshot, note),
@@ -505,14 +470,6 @@ export function createMessages(
     return event;
   };
   return Object.freeze({
-    /** Whether forwarding this row consults the custom emoji catalog, so a
-     * send must confirm it first (see emoji-directory verify). */
-    forwardChecksEmoji(row: ChannelMessage, authorName: string): boolean {
-      return (
-        localEmojiHashes(snapshotMessage(row, authorName, profiles?.snapshot()))
-          .length > 0
-      );
-    },
     forwardProblem(
       channelId: string,
       row: ChannelMessage,

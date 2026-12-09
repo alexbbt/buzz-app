@@ -1,7 +1,6 @@
 import type { Profile } from "./contracts";
 import { assert, expect, it, vi } from "vitest";
 import { createMessages } from "./messages";
-import type { ForwardEmojiState } from "./emoji-directory";
 import { createOutbox } from "./outbox";
 import { foldMessages } from "./fold";
 import { eventDto, type EventData, type RelayEvent } from "./events";
@@ -27,7 +26,6 @@ function setup(
   events: EventData[] = [original],
   allowed = true,
   profiles: ReadonlyMap<string, Profile> = new Map(),
-  forwardEmoji?: () => ForwardEmojiState,
 ) {
   const writer = {
     kinds: [9],
@@ -53,10 +51,6 @@ function setup(
       subscribe: () => () => {},
       ensure: async () => {},
     },
-    undefined,
-    undefined,
-    undefined,
-    forwardEmoji,
   );
   const row = foldMessages(
     events[0]?.tags.find(([name]) => name === "h")?.[1] ?? "private-source",
@@ -361,17 +355,35 @@ it("keeps a forwarded verified handle ahead of a namesake through a second forwa
   ).toEqual(frozen.mentionLabels);
 });
 
-it("preflights inaccessible local emoji without publishing", () => {
-  const source = eventDto(
-    message(author, "private-source", ":wave:", 100, [
-      ["emoji", "wave", `https://relay.example/media/${"a".repeat(64)}.png`],
-    ]),
-  );
-  const { messages, row, outbox } = setup([source]);
-  expect(messages.forwardProblem("destination", row, "Author", "")).toMatch(
-    /attachment/,
-  );
-  expect(outbox.snapshot()).toEqual([]);
+it("forwards relay-hosted custom emoji as emoji, while the same hash as a Markdown image still needs its upload record", async () => {
+  const url = `https://relay.example/media/${"a".repeat(64)}.gif`;
+  const emoji = setup([
+    eventDto(
+      message(author, "private-source", "Cheers :party:", 100, [
+        ["emoji", "party", url],
+      ]),
+    ),
+  ]);
+  expect(
+    emoji.messages.forwardProblem("destination", emoji.row, "Author", ""),
+  ).toBe(undefined);
+  await emoji.outbox.ready();
+  emoji.messages.forward("destination", emoji.row, "Author", "");
+  await vi.waitFor(() => expect(emoji.writer.publish).toHaveBeenCalledOnce());
+  const event = eventDto(emoji.writer.publish.mock.calls[0]?.[0]);
+  expect(event.tags).toContainEqual(["emoji", "party", url]);
+  // Emoji never become upload records on the forward.
+  expect(event.tags.some(([name]) => name === "imeta")).toBe(false);
+  const image = setup([
+    eventDto(
+      message(author, "private-source", `![x](${url}) :party:`, 100, [
+        ["emoji", "party", url],
+      ]),
+    ),
+  ]);
+  expect(
+    image.messages.forwardProblem("destination", image.row, "Author", ""),
+  ).toMatch(/attachment that can’t be forwarded/);
 });
 
 it("omits automatic recipients and unused profile aliases from destination metadata", async () => {
@@ -527,107 +539,4 @@ it("rejects an unsafe destination media target before publishing a forward", asy
   ).toThrow("A valid media target is required");
   expect(h.outbox.snapshot()).toEqual([]);
   expect(h.writer.publish).not.toHaveBeenCalled();
-});
-
-const partyHash = "a".repeat(64);
-const partyUrl = `https://relay.example/media/${partyHash}.gif`;
-const emojiSource = () =>
-  eventDto(
-    message(author, "private-source", "Cheers :party: :wave:", 100, [
-      ["emoji", "party", partyUrl],
-      ["emoji", "wave", "https://example.org/wave.png"],
-    ]),
-  );
-it("forwards a relay-hosted custom emoji that a community emoji set publishes, keeping its image", async () => {
-  // Root-relative and absolute spellings of the same relay hash both count.
-  const { messages, row, outbox, writer } = setup(
-    [emojiSource()],
-    true,
-    new Map(),
-    () => ({ state: "ready", urls: [`/media/${partyHash}.gif`] }),
-  );
-  expect(messages.forwardProblem("destination", row, "Author", "")).toBe(
-    undefined,
-  );
-  await outbox.ready();
-  messages.forward("destination", row, "Author", "");
-  await vi.waitFor(() => expect(writer.publish).toHaveBeenCalledOnce());
-  const event = eventDto(writer.publish.mock.calls[0]?.[0]);
-  expect(event.tags).toContainEqual(["emoji", "party", partyUrl]);
-  expect(event.tags).toContainEqual([
-    "emoji",
-    "wave",
-    "https://example.org/wave.png",
-  ]);
-  // Emoji never become upload records on the forward.
-  expect(event.tags.some(([name]) => name === "imeta")).toBe(false);
-  const received = foldMessages("destination", recipient.pubkey, [event])[0];
-  expect(received?.forward?.snapshot.emoji).toContainEqual({
-    shortcode: "party",
-    url: partyUrl,
-  });
-});
-it("refuses a relay-hosted emoji no confirmed community set publishes, while checking, or after a failed check", () => {
-  const removed = setup([emojiSource()], true, new Map(), () => ({
-    state: "ready",
-    urls: [
-      `https://relay.example/media/${"b".repeat(64)}.gif`,
-      // Same path on another host is not the relay's media.
-      `https://elsewhere.example/media/${partyHash}.gif`,
-    ],
-  }));
-  expect(
-    removed.messages.forwardProblem("destination", removed.row, "Author", ""),
-  ).toMatch(/custom emoji that was removed/);
-  const checking = setup([emojiSource()], true, new Map(), () => ({
-    state: "checking",
-  }));
-  expect(
-    checking.messages.forwardProblem("destination", checking.row, "Author", ""),
-  ).toMatch(/Still checking this message’s custom emoji/);
-  const failed = setup([emojiSource()], true, new Map(), () => ({
-    state: "error",
-    message: "Couldn’t check this message’s custom emoji.",
-  }));
-  expect(
-    failed.messages.forwardProblem("destination", failed.row, "Author", ""),
-  ).toBe("Couldn’t check this message’s custom emoji.");
-  // Without a catalog source, the original refusal stands.
-  const none = setup([emojiSource()]);
-  expect(
-    none.messages.forwardProblem("destination", none.row, "Author", ""),
-  ).toMatch(/attachment that can’t be forwarded/);
-  expect(removed.outbox.snapshot()).toEqual([]);
-});
-it("a published emoji hash does not admit the same hash as a Markdown image without its upload record", () => {
-  const source = eventDto(
-    message(author, "private-source", `![x](${partyUrl}) :party:`, 100, [
-      ["emoji", "party", partyUrl],
-    ]),
-  );
-  const { messages, row } = setup([source], true, new Map(), () => ({
-    state: "ready",
-    urls: [partyUrl],
-  }));
-  expect(messages.forwardProblem("destination", row, "Author", "")).toMatch(
-    /attachment that can’t be forwarded/,
-  );
-});
-it("asks for a catalog check only for relay-hosted custom emoji, as the send guard does", () => {
-  const relay = setup([emojiSource()]);
-  expect(relay.messages.forwardChecksEmoji(relay.row, "Author")).toBe(true);
-  const external = setup([
-    eventDto(
-      message(author, "private-source", "Hi :wave:", 100, [
-        ["emoji", "wave", "https://example.org/wave.png"],
-      ]),
-    ),
-  ]);
-  expect(external.messages.forwardChecksEmoji(external.row, "Author")).toBe(
-    false,
-  );
-  // With no catalog check needed, the guard never consults one.
-  expect(
-    external.messages.forwardProblem("destination", external.row, "Author", ""),
-  ).toBe(undefined);
 });

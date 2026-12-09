@@ -7,7 +7,6 @@ import type { RelaySession } from "../relay/session";
 import { splitPartition } from "../relay/partition";
 import { useChannelIdentityNames } from "../identity-names/react";
 import { useForwardSource } from "./use-forward-source";
-import { useForwardEmojiCheck } from "./use-forward-emoji-check";
 import type { ForwardReference } from "./forward-clipboard";
 import { ForwardedMessage } from "./ForwardedMessage";
 import { MessageMarkdown } from "./MessageMarkdown";
@@ -84,7 +83,6 @@ export function useComposerForward(
     : undefined;
   const snapshot = prepared?.snapshot;
   const forwardRow = prepared?.row;
-  useForwardEmojiCheck(host, !!snapshot?.emoji?.length);
   const problem = !reference
     ? undefined
     : !session

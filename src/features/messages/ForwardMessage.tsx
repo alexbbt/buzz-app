@@ -24,8 +24,6 @@ import { Field } from "../../shared/design-system/ui/Field";
 import { Textarea } from "../../shared/design-system/ui/Textarea";
 import { ToastNotice } from "../../shared/design-system/ui/Toast";
 import { useForwardSource } from "./use-forward-source";
-import { useForwardEmojiCheck } from "./use-forward-emoji-check";
-import { confirmForwardEmoji } from "./resolve-forward";
 import { ForwardedMessage } from "./ForwardedMessage";
 import { MessageMarkdown } from "./MessageMarkdown";
 import { useReferenceDirectory } from "./ReferenceText";
@@ -444,7 +442,6 @@ function ForwardMessageDialog({
   const privateSource = isPrivateForwardSource(sourceRead.reference);
   const privacy = privateSource && channel?.id !== source.channelId;
 
-  useForwardEmojiCheck(session, !!sourceSnapshot?.emoji?.length);
   const forwardRow = row
     ? { ...row, mentionLabels: sourceSnapshot?.mentionLabels ?? [] }
     : undefined;
@@ -543,19 +540,6 @@ function ForwardMessageDialog({
         validateRecipient();
         if (!forwardRow)
           throw new Error("Couldn’t load this message. Try again.");
-        // The preview's check can be up to a minute old: confirm relay-hosted
-        // custom emoji with a fresh read before this forward is admitted.
-        if (!saved) {
-          await confirmForwardEmoji(
-            session,
-            forwardRow,
-            authorName,
-            controller.signal,
-            true,
-          );
-          controller.signal.throwIfAborted();
-          validateRecipient();
-        }
         sent = saved ?? {
           id: session.messages.forward(
             channelId,

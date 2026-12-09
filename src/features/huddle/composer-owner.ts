@@ -298,8 +298,7 @@ export function createHuddleComposerOwner(
         check(true);
         signal.throwIfAborted();
         const forward = request.args.forward
-          ? // A send confirms relay-hosted emoji freshly, but never hangs on it.
-            await resolveForward(session, request.args.forward, signal, true)
+          ? await resolveForward(session, request.args.forward, signal)
           : undefined;
         check(true);
         signal.throwIfAborted();
