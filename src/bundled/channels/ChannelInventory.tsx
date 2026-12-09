@@ -2778,26 +2778,12 @@ export function ChannelInventory({
                                       section.key);
                                 const rowActionsOpen =
                                   rowMenuMatches && !!rowMenu.triggerId;
-                                // Primitives, so memoized rows still compare equal.
                                 const identity =
                                   channel.channelType === "dm"
-                                    ? dmIdentity(
-                                        channel.participants ?? [],
-                                        dmProfiles,
-                                      )
+                                    ? dmIdentity(channel.participants ?? [])
                                     : undefined;
                                 return (
                                   <ChannelSidebarItem
-                                    dmFace={
-                                      identity && "face" in identity
-                                        ? identity.face
-                                        : undefined
-                                    }
-                                    dmCount={
-                                      identity && "count" in identity
-                                        ? identity.count
-                                        : undefined
-                                    }
                                     profile={
                                       identity && "face" in identity
                                         ? dmProfiles.get(identity.face)
@@ -3156,7 +3142,8 @@ export function ChannelInventory({
           }}
         >
           <MenuPopup
-            align="end"
+            side="right"
+            align="start"
             aria-label={activeActionsMenu?.label}
             finalFocus={() =>
               activeActionsMenu
