@@ -178,6 +178,7 @@ test("See all becomes an unpin target when the entire list is pinned", async ({
   const seeAll = page.getByRole("button", { name: /^See all in Plugins/ });
   await expect(agents).toBeVisible();
   await expect(seeAll).toBeHidden();
+  await page.clock.install();
   const start = await agents.boundingBox();
   if (!start) throw new Error("Expected a pinned Agents row");
   const x = start.x + start.width / 2;
@@ -194,6 +195,8 @@ test("See all becomes an unpin target when the entire list is pinned", async ({
     page.getByText("Unpinned Agents", { exact: true }),
   ).toBeVisible();
   await expect(agents).toHaveCount(0);
+  // Let dnd-kit finish suppressing the click that follows pointer release.
+  await page.clock.runFor(100);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(agents).toBeVisible();
   await expect(seeAll).toBeHidden();
