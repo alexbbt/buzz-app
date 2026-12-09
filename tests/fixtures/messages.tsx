@@ -117,6 +117,18 @@ const roots = [
           ]
         : []),
       ...media.map((item) => ["imeta", `url ${item.url}`, "m image/png"]),
+      // Beside a file the photos keep their full-size frames, so the root
+      // and newest window fill the reader as the windowing journeys assume.
+      ...(strictWindows
+        ? [
+            [
+              "imeta",
+              "url https://fixture.test/media/notes.pdf",
+              "m application/pdf",
+              "filename notes.pdf",
+            ],
+          ]
+        : []),
     ],
   }),
   message(viewer, channelOne, "Second root", 2),
@@ -281,7 +293,8 @@ const owner = createRelaySession({
       return "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
     return media.some((item) => item.url === url) ||
       url.endsWith("reply.png") ||
-      url.endsWith("forwarder.png")
+      url.endsWith("forwarder.png") ||
+      url.endsWith("notes.pdf")
       ? `/api/relay/media?url=${encodeURIComponent(url)}`
       : undefined;
   },
