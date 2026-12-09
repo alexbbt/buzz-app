@@ -548,8 +548,14 @@ export function AgentCreateDialog({
   const carried = (item: RegisteredAgentType) => {
     const kept =
       update || !type?.carry ? undefined : type.carry(config).instructions;
-    // An owner's edit or clear of hosted instructions outlasts harness choices.
-    if (hostedInstructions && type?.remote && kept !== hostedInstructions)
+    // An owner's edit or clear of hosted instructions outlasts harness
+    // choices. A type that carries nothing shows no edit.
+    if (
+      hostedInstructions &&
+      type?.remote &&
+      type.carry &&
+      kept !== hostedInstructions
+    )
       hostedEdited.current = true;
     // A creation request seeds only the first harness, not later choices.
     const next = seed(item, false);

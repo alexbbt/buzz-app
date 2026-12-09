@@ -2240,6 +2240,27 @@ it("starts a hosted agent with a temporary name and instructions, keeping an own
   );
 });
 
+it("restores untouched hosted instructions after a harness switch when the hosted type carries nothing", async () => {
+  // As Builderlab's: it adopts instructions but has no carry.
+  const { carry: _, ...hosted } = carrying("test/hosted", "Hosted", true);
+  const { dialog, user } = setup(
+    [hosted, carrying("test/local", "Local", false)],
+    undefined,
+    undefined,
+    undefined,
+    { instructions: "Greet once.", name: "My agent" },
+  );
+  const pick = async (name: string) => {
+    await user.click(within(dialog).getByRole("combobox", { name: "Harness" }));
+    await user.click(await screen.findByRole("option", { name }));
+  };
+  await pick("Local");
+  await pick("Hosted");
+  expect(within(dialog).getByLabelText("Instructions")).toHaveValue(
+    "Greet once.",
+  );
+});
+
 it("fills an empty, untouched name when switching to a hosted harness, and keeps a typed one", async () => {
   const harnesses = [
     carrying("test/local", "Local", false),
