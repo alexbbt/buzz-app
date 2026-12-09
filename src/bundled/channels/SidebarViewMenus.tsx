@@ -180,14 +180,14 @@ export function SidebarViewMenuItems({
                 ).catch(() => {});
               }}
             >
+              <MenuRadioItem
+                value="all"
+                selection="highlight"
+                disabled={filter.disabled && (!rowLimit || contentFiltered)}
+              >
+                All
+              </MenuRadioItem>
               <div>
-                <MenuRadioItem
-                  value="all"
-                  selection="highlight"
-                  disabled={filter.disabled && (!rowLimit || contentFiltered)}
-                >
-                  All
-                </MenuRadioItem>
                 {rowLimit?.count !== undefined && (
                   <MenuRadioItem
                     value="limit"
