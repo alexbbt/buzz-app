@@ -286,7 +286,7 @@ function setup(
       target: {
         version: 1,
         kind: "page",
-        pluginId: "buzz.channels",
+        pluginId: "buzz.groups",
         pageId: "groups",
         ...(route ? { route: { version: 1, params: { group: route } } } : {}),
       },
@@ -334,7 +334,7 @@ it("lists the viewer's groups apart from the community's other groups", async ()
   expect(navigator.open).toHaveBeenCalledWith({
     version: 1,
     kind: "page",
-    pluginId: "buzz.channels",
+    pluginId: "buzz.groups",
     pageId: "groups",
     route: { version: 1, params: { group: release } },
   });
@@ -542,7 +542,7 @@ it("reads a group from the page's route", () => {
       target: {
         version: 1,
         kind: "page",
-        pluginId: "buzz.channels",
+        pluginId: "buzz.groups",
         pageId: "groups",
         route: { version: 1, params },
       },

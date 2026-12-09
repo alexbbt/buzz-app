@@ -78,7 +78,7 @@ import styles from "./GroupsPage.module.css";
 export const groupsTarget = {
   version: 1,
   kind: "page",
-  pluginId: "buzz.channels",
+  pluginId: "buzz.groups",
   pageId: "groups",
 } as const;
 
