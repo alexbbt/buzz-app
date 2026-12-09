@@ -224,6 +224,9 @@ async function readBlobPublic(
         ? new ReadError("unavailable", message, response.status)
         : new Error(message);
     }
+    // Refused before it is read, as a too-large file would be after.
+    if (Number(response.headers.get("content-length")) > MAX_BYTES)
+      throw new Error("This file is too large to show here.");
     const bytes = new Uint8Array(await response.arrayBuffer());
     return {
       ref,
@@ -275,6 +278,7 @@ type PullFile = {
           startLine: number | null;
           diffSide: Side;
           isOutdated: boolean;
+          isResolved: boolean;
           comments: {
             nodes: {
               author: { login: string; avatarUrl?: string } | null;
@@ -329,7 +333,7 @@ async function readPull(
       const file = await gh<PullFile>(
         `query($owner:String!,$name:String!,$number:Int!,$expression:String!){repository(owner:$owner,name:$name){
           object(expression:$expression){${blobFields}}
-          pullRequest(number:$number){reviewThreads(last:100){nodes{path line startLine diffSide isOutdated
+          pullRequest(number:$number){reviewThreads(last:100){nodes{path line startLine diffSide isOutdated isResolved
             comments(first:20){nodes{author{login avatarUrl} bodyText}}}}}}}`,
         { ...variables, expression: `${target.commit}:${target.path}` },
         signal,
@@ -352,7 +356,10 @@ async function readPull(
           threads: (file.repository?.pullRequest?.reviewThreads.nodes ?? [])
             .filter(
               (thread) =>
-                thread.path === path && !thread.isOutdated && thread.line,
+                thread.path === path &&
+                !thread.isOutdated &&
+                !thread.isResolved &&
+                thread.line,
             )
             .map((thread) => ({
               line: thread.line as number,

@@ -45,21 +45,25 @@ const span = ({ start, end }: LineRange) =>
  * that fails. */
 function useCode(reader: CodeReader, link: CodeLink) {
   const [code, setCode] = useState<Code | Error>();
-  const alive = useRef(true);
+  // The current link's run; a read for an earlier link or after unmount
+  // shows nothing.
+  const run = useRef({ live: false });
   useEffect(() => {
-    alive.current = true;
+    const current = { live: true };
+    run.current = current;
     reader.read(link).then(
-      (read) => alive.current && setCode(read),
-      (failure) => alive.current && setCode(readable(failure)),
+      (read) => current.live && setCode(read),
+      (failure) => current.live && setCode(readable(failure)),
     );
     return () => {
-      alive.current = false;
+      current.live = false;
     };
   }, [reader, link]);
   const reload = () => {
+    const current = run.current;
     reader.forget(link);
     reader.read(link).then(
-      (read) => alive.current && setCode(read),
+      (read) => current.live && setCode(read),
       () => {},
     );
   };
@@ -238,14 +242,18 @@ function Excerpt({
             />
           )}
           <OnGitHub href={url} label="GitHub" />
-          <IconButton
-            aria-label="Open file"
-            title="Open file"
-            icon={<ArrowsOutIcon />}
-            // A pull request link opens the pull request, so its file opens as
-            // a file link at the commit shown.
-            onClick={() => (link.kind === "blob" ? open() : opener?.open(full))}
-          />
+          {/* A pull request link opens the pull request, so its file opens
+              as a file link at the commit shown, when one can. */}
+          {(link.kind === "blob" || opener?.canOpen(full)) && (
+            <IconButton
+              aria-label="Open file"
+              title="Open file"
+              icon={<ArrowsOutIcon />}
+              onClick={() =>
+                link.kind === "blob" ? open() : opener?.open(full)
+              }
+            />
+          )}
         </span>
       </div>
       <div className={styles.code}>

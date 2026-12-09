@@ -1792,14 +1792,16 @@ function MessageRowContent({
                     body
                   )}
                   {previewed.length > 0 && (
-                    <LinkPreviews
-                      links={previewed}
-                      messageId={row.id}
-                      registry={linkPreviewRegistry}
-                      onOpenLink={openLink}
-                      settings={extensions?.settings}
-                      placement="message"
-                    />
+                    <LinkDismissalScope row={shown} session={session}>
+                      <LinkPreviews
+                        links={previewed}
+                        messageId={row.id}
+                        registry={linkPreviewRegistry}
+                        onOpenLink={openLink}
+                        settings={extensions?.settings}
+                        placement="message"
+                      />
+                    </LinkDismissalScope>
                   )}
                   {editedInBubble && shown.edited && <EditedMarker />}
                   {reactionsInBubble && !withoutReactions && reactionContent}

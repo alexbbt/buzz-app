@@ -147,7 +147,8 @@ export function LinkPreviews({
   onOpenLink(url: string): boolean;
   /** Plugin Settings cards; without them, renderers that need setup draw no card. */
   settings?: LinkPreviewSettings | undefined;
-  /** Draws only the cards of renderers with this placement. */
+  /** Draws only the cards of renderers with this placement; a draft's
+   * links draw every placement. */
   placement?: "below" | "message" | undefined;
   /** Added to the group, for a host that bounds where the cards sit. */
   className?: string | undefined;
@@ -172,9 +173,11 @@ export function LinkPreviews({
     // The draft shows the card the sent message will, or none: a renderer
     // that skips drafts must not hand its link to a catch-all behind it.
     const renderer = resolveMatch(renderers, url);
+    // A draft has no message to draw inside, so it draws every placement.
     return renderer &&
-      (messageId !== undefined || renderer.drafts) &&
-      (renderer.placement ?? "below") === placement
+      (messageId === undefined
+        ? renderer.drafts
+        : (renderer.placement ?? "below") === placement)
       ? [{ url, at, renderer }]
       : [];
   });

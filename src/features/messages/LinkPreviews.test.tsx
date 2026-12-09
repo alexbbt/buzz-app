@@ -86,7 +86,7 @@ it("draws a message-placed card only inside the message, without the default car
     { url: "https://a.example/" },
     { url: "https://code.example/" },
   ];
-  const { unmount } = render(
+  render(
     <LinkPreviews
       links={links}
       messageId="m"
@@ -97,7 +97,7 @@ it("draws a message-placed card only inside the message, without the default car
   );
   expect(screen.getByText("code https://code.example/")).toBeTruthy();
   expect(screen.queryByText("web https://a.example/")).toBeNull();
-  unmount();
+  cleanup();
   render(
     <LinkPreviews
       links={links}
@@ -108,6 +108,22 @@ it("draws a message-placed card only inside the message, without the default car
   );
   expect(screen.getByText("web https://a.example/")).toBeTruthy();
   expect(screen.queryByText(/code\.example/)).toBeNull();
+  cleanup();
+  // A draft has no message to draw inside, so its card shows with the rest.
+  render(
+    <LinkPreviews
+      links={links}
+      registry={reader([
+        {
+          ...entry("code", (url) => url.includes("code"), 0, card("code")),
+          placement: "message",
+          drafts: true,
+        } as Contribution<LinkPreviewRenderer>,
+      ])}
+      onOpenLink={() => true}
+    />,
+  );
+  expect(screen.getByText("code https://code.example/")).toBeTruthy();
 });
 
 it("folds past three cards and opens links through the host", () => {

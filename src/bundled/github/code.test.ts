@@ -174,6 +174,23 @@ it("reads public files from the API without gh, and keeps what it read", async (
   await reader.read(link);
   expect(fetch).toHaveBeenCalledTimes(4);
 
+  // A file GitHub says is too large is refused before it is downloaded.
+  const body = { arrayBuffer: vi.fn() };
+  fetch.mockResolvedValueOnce(
+    Object.assign(
+      new Response(null, {
+        headers: { "content-length": String(50 * 1024 * 1024) },
+      }),
+      body,
+    ),
+  );
+  const large = parseCodeLink(`${base}/blob/main/large.json#L1`);
+  if (!large) throw new Error("unparsed");
+  await expect(createCodeReader(undefined).read(large)).rejects.toThrow(
+    "too large",
+  );
+  expect(body.arrayBuffer).not.toHaveBeenCalled();
+
   fetch.mockResolvedValue(new Response(null, { status: 404 }));
   const missing = parseCodeLink(`${base}/blob/main/private.ts`);
   if (!missing) throw new Error("unparsed");
@@ -240,6 +257,7 @@ it("finds a pull request's file by its anchor across pages, at head or merge bas
                   startLine: null,
                   diffSide: "RIGHT",
                   isOutdated: false,
+                  isResolved: false,
                   comments: {
                     nodes: [
                       {
@@ -266,6 +284,7 @@ it("finds a pull request's file by its anchor across pages, at head or merge bas
                   startLine: null,
                   diffSide: "LEFT",
                   isOutdated: false,
+                  isResolved: false,
                   comments: {
                     nodes: [
                       {
@@ -281,6 +300,16 @@ it("finds a pull request's file by its anchor across pages, at head or merge bas
                   startLine: null,
                   diffSide: "RIGHT",
                   isOutdated: true,
+                  isResolved: false,
+                  comments: { nodes: [] },
+                },
+                {
+                  path,
+                  line: 3,
+                  startLine: null,
+                  diffSide: "RIGHT",
+                  isOutdated: false,
+                  isResolved: true,
                   comments: { nodes: [] },
                 },
                 {
@@ -289,6 +318,7 @@ it("finds a pull request's file by its anchor across pages, at head or merge bas
                   startLine: null,
                   diffSide: "RIGHT",
                   isOutdated: false,
+                  isResolved: false,
                   comments: { nodes: [] },
                 },
               ],
