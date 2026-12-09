@@ -5007,3 +5007,9 @@ html[data-keyboard-navigation]
   > .audiencePanel {
   grid-row: 2;
 }
+/* An unavailable photo in a large rail tile fills it edge to edge, like the
+   photos beside it. Last, so the inset it keeps elsewhere comes first. */
+[data-rail-slot="large"] .attachmentImageUnavailable,
+[data-rail-slot="large"] .attachmentImageUnavailable > span {
+  padding: 0;
+}
