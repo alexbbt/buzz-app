@@ -6,6 +6,7 @@ import {
   stepText,
 } from "./local-activity";
 import { createAgentActivity } from "./activity";
+import { completionBody } from "../notifications/agent-completions";
 import { messageActivity } from "../../bundled/agent-activity/message-activity";
 import { workingAgents } from "../../bundled/channels/working-agents";
 import { threadWorkingAgents } from "./thread-working";
@@ -362,6 +363,17 @@ it("expires reply correlations after the notification freshness window", () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("keeps a long reply's spoiler hidden in its completion alert", () => {
+  const activity = createLocalAgentActivity();
+  const work = activity.begin(request());
+  work.reply(reply, true, `||PRIVATE_REPLY ${"hidden ".repeat(700)}||`);
+  work.finish({ ok: true });
+  const [done] = activity.reader.work();
+  if (!done) throw new Error("expected the finished work");
+  expect(done.replyPreview?.length).toBeGreaterThan(4_096);
+  expect(completionBody(done)).not.toContain("PRIVATE_REPLY");
 });
 
 it("keeps fresh reply correlations when retry replaces the failed attempt", () => {

@@ -5,6 +5,7 @@ import type {
 } from "./session-admission";
 import type { MentionRefusal } from "./owner-attestation";
 import { freezeArray } from "../../shared/freeze-array.ts";
+import { PREVIEW_SOURCE_LIMIT } from "../markdown/plain-text";
 
 export const REPLY_CORRELATION_MS = 120_000;
 
@@ -128,8 +129,9 @@ export type LocalDecline = Readonly<{
 const ERROR_LIMIT = 500;
 export const DETAIL_LIMIT = 8_000;
 const EVIDENCE_MESSAGES = 64;
-/** Reply source kept for the completion alert, as relay previews bound it. */
-const REPLY_PREVIEW_LIMIT = 4_096;
+/** Reply source kept for the completion alert: one past the preview bound, so
+ * flattening still sees the cut (a spoiler closing beyond it stays hidden). */
+const REPLY_PREVIEW_LIMIT = PREVIEW_SOURCE_LIMIT + 1;
 const EVIDENCE_CHARACTERS = 65_536;
 
 function trimEvidence(
