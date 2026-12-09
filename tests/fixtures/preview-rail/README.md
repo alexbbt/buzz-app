@@ -18,6 +18,11 @@ the file card and expands, wider than a link card, and claims a link but draws
 nothing. Use **Plugin slots** to compare fixed slots with slots that grow, and
 **Replay loading** to watch the growing card load again.
 
+**Outside the rail** shows what stays out of it: message accessories, which sit
+with the reactions and the thread summary below the rail; plugins that draw the
+whole message in place of the bubble, whose unclaimed attachments still go to
+the rail; and link chips drawn inside the text.
+
 Check types with:
 
 ```sh

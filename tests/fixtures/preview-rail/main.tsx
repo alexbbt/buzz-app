@@ -43,7 +43,14 @@ import {
   scenarios,
   voice,
 } from "./data";
-import { pluginCards, pluginLinks, replay } from "./plugins";
+import {
+  accessory,
+  pluginCards,
+  pluginLinks,
+  replay,
+  statusUpdate,
+  trackerChip,
+} from "./plugins";
 import { MessageRail, railSize } from "./rail";
 import "./styles.css";
 
@@ -123,6 +130,9 @@ const fixture: PluginModule = {
     });
     for (const card of pluginCards) ctx.conversation.registerAttachment(card);
     for (const card of pluginLinks) ctx.conversation.registerLinkPreview(card);
+    ctx.conversation.registerAccessory(accessory);
+    ctx.conversation.registerMessage(statusUpdate);
+    ctx.conversation.registerLink(trackerChip);
   },
 };
 const modules: Record<string, PluginModule> = {
@@ -195,8 +205,11 @@ const row = (
   mentions: [],
   participants: [],
   attachments: [...attachments],
-  reactions: [],
-  replyCount: 0,
+  reactions: (scenario.reactions ?? []).map((content, i) => ({
+    content,
+    events: [{ id: `${scenario.id}-${i}`, authorId: author }],
+  })),
+  replyCount: scenario.replies ?? 0,
 });
 
 type Viewer = { items: readonly Attachment[]; index: number };
@@ -452,6 +465,7 @@ function MediaReviewStandIn({
 
 const groups = [
   "All",
+  "Outside the rail",
   "Media",
   "Files",
   "Links",

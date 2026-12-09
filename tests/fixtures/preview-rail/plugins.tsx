@@ -2,6 +2,10 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type {
   AttachmentRenderer,
   AttachmentRendererProps,
+  ComposerAccessory,
+  ComposerAccessoryProps,
+  LinkRenderer,
+  MessageRenderer,
   LinkPreviewProps,
   LinkPreviewRenderer,
 } from "../../../src/features/conversation/contracts";
@@ -213,3 +217,57 @@ export const pluginLinks = [
   link("suppress", "Quiet links", "quiet.example.net", Suppressor),
   link("approval", "Approval form", "approvals.example.com", Approval),
 ] satisfies (LinkPreviewRenderer & Record<string, unknown>)[];
+
+/** Beside reactions and the thread summary, on the one message it suggests for. */
+function Suggestion({ message }: ComposerAccessoryProps) {
+  if (message?.id !== "accessory") return null;
+  return (
+    <span className="plugin-accessory">
+      <span className="text-caption text-subtle">Suggested</span>
+      <Button size="sm">Create ticket</Button>
+      <Button size="sm" variant="ghost">
+        Open in reader
+      </Button>
+    </span>
+  );
+}
+export const accessory = {
+  id: "suggest",
+  title: "Suggestions",
+  placement: "message",
+  component: Suggestion,
+} satisfies ComposerAccessory;
+
+/** Draws the whole message, in place of the bubble. */
+function StatusUpdate() {
+  return (
+    <div className="plugin-card plugin-stack plugin-body">
+      <span className="plugin-row">
+        <strong className="text-body-strong">Weekly status</strong>
+        <span className="plugin-pill text-caption">On track</span>
+      </span>
+      <span className="text-body-sm">
+        Export fix shipped to everyone. Preview rail demo is up for review.
+      </span>
+      <span className="text-caption text-subtle">Next: plugin sizes</span>
+    </div>
+  );
+}
+export const statusUpdate = {
+  id: "status",
+  title: "Status update",
+  matches: (message) => message.id === "full-body",
+  ownsSurface: true,
+  component: StatusUpdate,
+} satisfies MessageRenderer;
+
+export const trackerChip = {
+  id: "tracker",
+  title: "Tracker links",
+  matches: (url) => new URL(url).host === "tracker.example.com",
+  component: ({ url }) => (
+    <span className="plugin-chip text-body-sm">
+      #{url.split("/").pop()} Export fails on Safari
+    </span>
+  ),
+} satisfies LinkRenderer;

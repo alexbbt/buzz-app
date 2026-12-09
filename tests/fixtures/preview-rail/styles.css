@@ -208,3 +208,19 @@ body {
   margin: 0 auto;
   border-radius: var(--radius-container);
 }
+.plugin-accessory {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-half) var(--space-1);
+  border: 1px dashed var(--border-standard);
+  border-radius: var(--radius-container);
+}
+.plugin-body {
+  width: auto;
+}
+.plugin-chip {
+  padding: 0 var(--space-1);
+  border-radius: 999px;
+  background: var(--surface-panel);
+}

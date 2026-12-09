@@ -147,11 +147,21 @@ export const media = (url: string) => sources.get(url);
 
 export type Scenario = Readonly<{
   id: string;
-  group: "Media" | "Files" | "Links" | "Mixed" | "Audio" | "Plugins";
+  group:
+    | "Media"
+    | "Files"
+    | "Links"
+    | "Mixed"
+    | "Audio"
+    | "Plugins"
+    | "Outside the rail";
   title: string;
   note: string;
   text: string;
   attachments: readonly Attachment[];
+  /** Shown under the rail, where reactions and the thread summary sit. */
+  reactions?: readonly string[];
+  replies?: number;
 }>;
 
 export const scenarios: readonly Scenario[] = [
@@ -337,5 +347,31 @@ export const scenarios: readonly Scenario[] = [
       voice,
       cards.fixed,
     ],
+  },
+  {
+    id: "accessory",
+    group: "Outside the rail",
+    title: "Message accessory",
+    note: "registerAccessory with placement message: beside reactions and the thread summary, under the rail. About 35 internal plugins draw here.",
+    text: "Mockups for the export bug https://news.example.com/launch",
+    attachments: [photos.landscape],
+    reactions: ["👍", "🎉"],
+    replies: 2,
+  },
+  {
+    id: "full-body",
+    group: "Outside the rail",
+    title: "Whole message body",
+    note: "registerMessage with ownsSurface: the plugin draws the message in place of the bubble. Attachments it doesn't claim still go to the rail.",
+    text: "Weekly status: export fix shipped, rail demo up.",
+    attachments: [photos.square, files.pdf],
+  },
+  {
+    id: "chip",
+    group: "Outside the rail",
+    title: "Inline link chip",
+    note: "registerLink draws the link inside the text. The card for the same link, if any, goes in the rail.",
+    text: "Picking up https://tracker.example.com/issues/42 today",
+    attachments: [],
   },
 ];
