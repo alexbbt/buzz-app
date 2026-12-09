@@ -52,7 +52,7 @@ export function BestieChooser({
   const [firstCreation, setFirstCreation] = useState(false);
   const [selected, setSelected] = useState("");
   const [created, setCreated] = useState("");
-  const adopted = useRef("");
+  const reservation = useRef({ agent: "", confirmed: false });
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [claiming, setClaiming] = useState(false);
@@ -108,7 +108,8 @@ export function BestieChooser({
     setError("");
     try {
       await session.agentChoices.refresh(true, { fresh: true });
-      if (created) await choose(created, true, created === adopted.current);
+      const { agent, confirmed } = reservation.current;
+      if (created) await choose(created, true, created === agent && confirmed);
     } catch (reason) {
       setError(message(reason));
     } finally {
@@ -134,14 +135,21 @@ export function BestieChooser({
     }
     return undefined;
   };
+  /** Holds the chooser for the owner's first agent from another device, so
+   * it offers only Try again until that agent is saved. */
+  const reserve = (agent: string, confirmed: boolean) => {
+    reservation.current = { agent, confirmed };
+    setCreated(agent);
+  };
   /** Continues with the agent another device won the first-agent
    * reservation with, once it is available here, as it is the owner's
    * already-authorized first agent. */
   const adopt = async (winner: string) => {
     setCreating(false);
-    adopted.current = winner;
+    // Its DM asks for the greeting, which the winning device may never have.
+    rememberFirstAgent(scope, winner);
     followProviderName(scope, winner);
-    setCreated(winner);
+    reserve(winner, true);
     setRefreshing(true);
     setError("");
     try {
@@ -167,7 +175,7 @@ export function BestieChooser({
     choices.pending ||
     choices.archives.status === "idle" ||
     choices.archives.status === "loading";
-  const reserved = !!created && created === adopted.current;
+  const reserved = !!created && created === reservation.current.agent;
   const shownError = error || choices.error || choices.archives.error;
   const firstAgent =
     choices.complete &&
@@ -299,7 +307,7 @@ export function BestieChooser({
                       if (claimed) followProviderName(scope, claimed.agent);
                       if (claimed?.here) return void choose(claimed.agent);
                       if (claimed) {
-                        setCreated(claimed.agent);
+                        reserve(claimed.agent, false);
                         setError(anotherDevice);
                         return;
                       }

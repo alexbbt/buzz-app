@@ -458,6 +458,12 @@ it("saves the agent another device won the first-agent reservation with, once it
   ).not.toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  // The winning device may never have asked for its greeting.
+  cleanup();
+  render(<WelcomeEvidence />);
+  expect(await screen.findByLabelText("creation welcome")).toHaveTextContent(
+    "welcome",
+  );
 });
 
 it("offers Try again, never a second creation, while the adopted agent is missing", async () => {
@@ -498,6 +504,9 @@ it("offers Try again, not a second agent, while a claimed agent is missing", asy
   expect(reads()).toBe(3);
   expect(
     screen.queryByRole("button", { name: "Finish creation" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: /^Create/ }),
   ).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Try again" }));
   await screen.findByRole("alertdialog", {
