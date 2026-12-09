@@ -46,7 +46,8 @@ export function GroupAgents({
   const [agents, setAgents] = useState<
     Awaited<ReturnType<typeof readGroupAgents>>
   >([]);
-  const [error, setError] = useState("");
+  const [bindingError, setBindingError] = useState("");
+  const [profileError, setProfileError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [creating, setCreating] = useState(false);
   const [inviting, setInviting] = useState<{ pubkey: string; name: string }>();
@@ -54,6 +55,12 @@ export function GroupAgents({
   const profiles = useSyncExternalStore(
     session.profiles.subscribe,
     session.profiles.snapshot,
+  );
+  const profileEpoch = () =>
+    `${session.profiles.generation?.() ?? 0}:${session.profiles.evictions?.() ?? 0}`;
+  const profileRevision = useSyncExternalStore(
+    session.profiles.subscribe,
+    profileEpoch,
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt requests a fresh read after setup or an error.
   useEffect(() => {
@@ -63,27 +70,40 @@ export function GroupAgents({
       (found) => {
         if (signal.aborted) return;
         setAgents(found);
-        setError("");
-        if (found.length)
-          void session.profiles
-            .ensure(
-              found.map(({ pubkey }) => pubkey),
-              "foreground",
-            )
-            .catch(() => {
-              if (!signal.aborted)
-                setError("Shared agent profiles couldn't load.");
-            });
+        setBindingError("");
       },
       () => {
         if (!signal.aborted) {
           setAgents([]);
-          setError("Shared agents couldn't load.");
+          setBindingError("Shared agents couldn't load.");
         }
       },
     );
     return () => controller.abort();
   }, [session, relay, group, attempt]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a cache purge or eviction may drop a displayed agent.
+  useEffect(() => {
+    if (!agents.length) return;
+    let current = true;
+    void session.profiles
+      .ensure(
+        agents.map(({ pubkey }) => pubkey),
+        "foreground",
+      )
+      .then(
+        () => {
+          if (current) setProfileError("");
+        },
+        () => {
+          if (current && !session.lifetimeSignal.aborted)
+            setProfileError("Shared agent profiles couldn't load.");
+        },
+      );
+    return () => {
+      current = false;
+    };
+  }, [session, agents, profileRevision]);
+  const error = bindingError || (agents.length ? profileError : "");
   if (!create && !agents.length && !error) return null;
   return (
     <div className={styles.section}>

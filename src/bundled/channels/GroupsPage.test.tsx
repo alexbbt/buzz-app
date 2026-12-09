@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
 import type { PageNavigation } from "../../features/navigation/service";
@@ -855,6 +855,30 @@ it.each([
     expect(new Set(keys).size).toBe(distinctKeys);
   },
 );
+
+it("reloads an evicted shared agent profile while its group is open", async () => {
+  later.push(receipt(design), profile(helper, { name: "Helper Bot" }));
+  const { session, reads } = setup(design, { shared: true });
+  const invite = { name: "Invite Helper Bot to a channel" };
+  expect(await screen.findByRole("button", invite)).toBeVisible();
+  const people = Array.from(
+    { length: session.profiles.limit?.() ?? 1024 },
+    (_, index) => profile(keypair(), { name: `Person ${index}` }),
+  );
+  later.push(...people);
+  const readCount = () =>
+    reads.filter(
+      ({ kinds, authors }) =>
+        (kinds as number[] | undefined)?.includes(0) &&
+        (authors as string[] | undefined)?.includes(helper.pubkey),
+    ).length;
+  const initialReads = readCount();
+  await act(async () => {
+    await session.profiles.ensure(people.map(({ pubkey }) => pubkey));
+  });
+  expect(await screen.findByRole("button", invite)).toBeVisible();
+  expect(readCount()).toBeGreaterThan(initialReads);
+}, 30_000);
 
 it("can retry a failed shared agent profile read", async () => {
   const user = userEvent.setup();
