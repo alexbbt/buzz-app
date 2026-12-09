@@ -186,15 +186,9 @@ test("See all becomes an unpin target when the entire list is pinned", async ({
   await page.mouse.down();
   await page.mouse.move(x, y + 10);
   await expect(seeAll).toBeVisible();
-  const target = await seeAll.boundingBox();
-  if (!target) throw new Error("Expected See all during drag");
-  await page.mouse.move(
-    target.x + target.width / 2,
-    target.y + target.height / 2,
-    {
-      steps: 10,
-    },
-  );
+  await seeAll.hover();
+  // Release once the newly mounted target has accepted the drag.
+  await expect(seeAll.and(page.locator("[data-highlighted]"))).toBeVisible();
   await page.mouse.up();
   await expect(
     page.getByText("Unpinned Agents", { exact: true }),
