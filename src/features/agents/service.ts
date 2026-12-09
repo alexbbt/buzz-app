@@ -155,7 +155,7 @@ import {
   type AgentReads,
 } from "./reads";
 import { providerNamed, subscribeProviderNamed } from "./provider-name";
-import { adoption } from "./adopt-existing-agent";
+import { adoption, AgentNotFound } from "./adopt-existing-agent";
 import { type CancelTurnStatus, ControlUnanswered } from "./agent-control";
 import { AgentInbox } from "./inbox";
 import { createToolOperation, type AgentToolProvider } from "./tool-operation";
@@ -1607,7 +1607,8 @@ export type RemoteAgentType = Readonly<{
    * what it signs. The provider publishes its profile with the name and
    * picture it was made with, and starts it. For a first agent that lost the
    * reservation it throws `AdoptExistingAgent` with the winner's key instead,
-   * and leaves this agent for the provider to expire. */
+   * and leaves this agent for the provider to expire. It throws `AgentNotFound`
+   * when the provider no longer has the agent. */
   activate(
     input: Readonly<{
       pubkey: string;
@@ -1618,6 +1619,20 @@ export type RemoteAgentType = Readonly<{
       signal: AbortSignal;
     }>,
   ): Promise<void>;
+  /** Asks the provider again for the first agent an unfinished setup was
+   * made as, before it is attested, and resolves with the agent that
+   * registration now names: the same `pubkey`, or a new one when that agent
+   * is gone and no other device holds the reservation. It throws
+   * `AdoptExistingAgent` when another device does. A setup that was not a
+   * first agent resolves with its own `pubkey`, asking nothing. */
+  reregister?(
+    input: Readonly<{
+      pubkey: string;
+      name: string;
+      community: string;
+      signal: AbortSignal;
+    }>,
+  ): Promise<Readonly<{ pubkey: string }>>;
   /** Publishes its profile with this name and picture (an HTTPS image URL). */
   profile(
     input: Readonly<{
@@ -6625,14 +6640,7 @@ export class AgentsService extends Service implements Agents {
       .catch((reason) => {
         throw adoption(reason) ?? reason;
       });
-    if (typeof pubkey !== "string" || !/^[0-9a-f]{64}$/.test(pubkey))
-      throw new Error("The provider did not return the agent's key");
-    if (
-      pubkey === binding.viewer ||
-      this.identities.some((identity) => identity.pubkey === pubkey) ||
-      [...this.bound.keys()].some((origin) => this.rowOf(origin, pubkey))
-    )
-      throw new Error("The provider returned a key that is already in use");
+    this.assertNewKey(pubkey, binding);
     if (
       made !== undefined &&
       (typeof made !== "string" || !recordPicture(made))
@@ -6650,61 +6658,116 @@ export class AgentsService extends Service implements Agents {
         ...(config !== undefined ? { config } : {}),
       },
     ]);
-    return this.finish(pubkey);
+    return this.exclusive(pubkey, () => this.setUp(pubkey));
+  }
+
+  private assertNewKey(pubkey: unknown, binding: Pick<Binding, "viewer">) {
+    if (typeof pubkey !== "string" || !/^[0-9a-f]{64}$/.test(pubkey))
+      throw new Error("The provider did not return the agent's key");
+    if (
+      pubkey === binding.viewer ||
+      this.identities.some((identity) => identity.pubkey === pubkey) ||
+      [...this.bound.keys()].some((origin) => this.rowOf(origin, pubkey))
+    )
+      throw new Error("The provider returned a key that is already in use");
   }
 
   finish(pubkey: string) {
-    return this.exclusive(pubkey, () => this.setUp(pubkey));
+    return this.exclusive(pubkey, () => this.setUp(pubkey, true));
   }
-  private async setUp(pubkey: string) {
-    const setup = this.unfinished.find((entry) => entry.pubkey === pubkey);
+  /** Sets up the unfinished agent. A `resumed` one is first asked about
+   * again at its provider, which may by now name another agent for it, or
+   * another device's agent, in place of the one this device made. */
+  private async setUp(pubkey: string, resumed = false) {
+    let setup = this.unfinished.find((entry) => entry.pubkey === pubkey);
     if (!setup) throw new Error("That agent has no setup to finish");
     const remote = this.types().find(
-      (entry) => entry.key === setup.type,
+      (entry) => entry.key === setup?.type,
     )?.remote;
     if (!remote) throw new Error("That agent type is not available");
     const origin = originOf(setup.relay);
     const binding = this.bindingOf(setup);
     if (!origin || !binding) throw new Error("Connect to its community first");
     const { signal } = binding.controller;
-    const auth = await this.authorize(pubkey, signal);
-    if (auth[1] !== setup.owner)
-      throw new Error("Sign in as the agent's owner to finish its setup");
-    try {
-      await remote.activate({
-        pubkey,
-        name: setup.name,
-        community: setup.relay,
-        auth,
-        ...(setup.config !== undefined ? { config: setup.config } : {}),
-        signal,
-      });
-    } catch (reason) {
+    const abandon = async (reason: unknown): Promise<never> => {
       const winner = adoption(reason);
       if (!winner) throw reason;
-      if (winner.pubkey === pubkey)
+      const lost = setup?.pubkey;
+      if (winner.pubkey === lost)
         throw new Error("The provider named this agent as the existing one");
       await this.writeUnfinished(
-        this.unfinished.filter((entry) => entry.pubkey !== pubkey),
+        this.unfinished.filter((entry) => entry.pubkey !== lost),
       );
       throw winner;
+    };
+    const replay = async () => {
+      if (!remote.reregister || !setup) return;
+      const lost = setup.pubkey;
+      const found = await remote
+        .reregister({
+          pubkey: lost,
+          name: setup.name,
+          community: setup.relay,
+          signal,
+        })
+        .catch(abandon);
+      if (found.pubkey === lost) return;
+      this.assertNewKey(found.pubkey, binding);
+      setup = { ...setup, pubkey: found.pubkey };
+      const replaced = setup;
+      await this.writeUnfinished([
+        ...this.unfinished.filter(
+          (entry) => entry.pubkey !== lost && entry.pubkey !== found.pubkey,
+        ),
+        replaced,
+      ]);
+    };
+    const attest = async () => {
+      if (!setup) return;
+      const auth = await this.authorize(setup.pubkey, signal);
+      if (auth[1] !== setup.owner)
+        throw new Error("Sign in as the agent's owner to finish its setup");
+      await remote
+        .activate({
+          pubkey: setup.pubkey,
+          name: setup.name,
+          community: setup.relay,
+          auth,
+          ...(setup.config !== undefined ? { config: setup.config } : {}),
+          signal,
+        })
+        .catch((reason) => {
+          if (reason instanceof AgentNotFound) throw reason;
+          return abandon(reason);
+        });
+    };
+    if (resumed) await replay();
+    try {
+      await attest();
+    } catch (reason) {
+      if (!(reason instanceof AgentNotFound)) throw reason;
+      const lost = setup.pubkey;
+      await replay();
+      if (setup.pubkey === lost) throw reason;
+      await attest();
     }
+    const live = setup;
     // Live at its provider, it no longer offers what a failed Delete did.
-    this.strand(binding.scope, pubkey);
-    const { picture } = setup;
+    this.strand(binding.scope, live.pubkey);
+    const { picture } = live;
     await this.writeListing(origin, binding, {
-      pubkey,
-      name: setup.name,
+      pubkey: live.pubkey,
+      name: live.name,
       ...(picture ? { picture } : {}),
-      runtime: setup.type,
-      prior: this.rowOf(origin, pubkey)?.prior,
+      runtime: live.type,
+      prior: this.rowOf(origin, live.pubkey)?.prior,
     });
     await this.writeUnfinished(
-      this.unfinished.filter((entry) => entry !== setup),
+      this.unfinished.filter((entry) => entry.pubkey !== live.pubkey),
     );
     // Only its record makes a hosted agent a choice, so Solo chats can tag it.
     await binding.session.agentChoices.refresh(true, { fresh: true });
-    const agent = this.find(pubkey);
+    const agent = this.find(live.pubkey);
     if (!agent) throw new Error("The agent was set up in another community");
     return agent;
   }

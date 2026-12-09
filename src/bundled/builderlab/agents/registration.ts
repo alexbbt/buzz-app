@@ -17,8 +17,17 @@ export function registrationIntent(
   subject: string,
   name: string,
   picture?: string,
+  first?: Readonly<{ community: string }>,
 ): RegistrationIntent {
-  const storageKey = PREFIX + JSON.stringify([target, subject, name]);
+  // A first agent's request differs from an ordinary one, and from another
+  // community's, so none of them may replay another's key.
+  const storageKey =
+    PREFIX +
+    JSON.stringify(
+      first
+        ? [target, subject, name, "first-agent", first.community]
+        : [target, subject, name],
+    );
   let saved: { key: string; createdAt: number; picture?: unknown } | null;
   try {
     saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");

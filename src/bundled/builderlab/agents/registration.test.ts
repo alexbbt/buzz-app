@@ -30,6 +30,30 @@ it("isolates server and name and stores only the creation intent", () => {
     Object.keys(JSON.parse(localStorage.getItem(a.storageKey) ?? "{}")),
   ).toEqual(["key", "createdAt"]);
 });
+it("keeps first-agent requests apart by community and from an ordinary one, leaving the ordinary key as saved", () => {
+  localStorage.setItem(
+    `buzz.builderlab.registration.v1:${JSON.stringify([target, "account", "My agent"])}`,
+    JSON.stringify({
+      key: "6f1c2a4e-1b2d-4c3e-8f40-0123456789ab",
+      createdAt: Date.now(),
+    }),
+  );
+  const ordinary = registrationIntent(target, "account", "My agent");
+  const inA = registrationIntent(target, "account", "My agent", undefined, {
+    community: "wss://a.example",
+  });
+  const inB = registrationIntent(target, "account", "My agent", undefined, {
+    community: "wss://b.example",
+  });
+  expect(ordinary.key).toBe("6f1c2a4e-1b2d-4c3e-8f40-0123456789ab");
+  expect(new Set([ordinary.key, inA.key, inB.key]).size).toBe(3);
+  expect(
+    registrationIntent(target, "account", "My agent", undefined, {
+      community: "wss://a.example",
+    }).key,
+  ).toBe(inA.key);
+});
+
 it("rejects an expired key instead of silently generating another", () => {
   registrationIntent(target, "account", "Helper");
   vi.advanceTimersByTime(7 * 24 * 60 * 60 * 1000);

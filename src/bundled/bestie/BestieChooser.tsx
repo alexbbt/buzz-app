@@ -167,6 +167,7 @@ export function BestieChooser({
     choices.pending ||
     choices.archives.status === "idle" ||
     choices.archives.status === "loading";
+  const reserved = !!created && created === adopted.current;
   const shownError = error || choices.error || choices.archives.error;
   const firstAgent =
     choices.complete &&
@@ -281,33 +282,35 @@ export function BestieChooser({
               </p>
             )}
             <div className="flex flex-wrap justify-center gap-2">
-              <Button
-                variant={available.length ? "outline" : "prominent"}
-                size={available.length ? "sm" : "md"}
-                loading={claiming}
-                disabled={saving || refreshing || claiming}
-                onClick={async () => {
-                  const first =
-                    firstAgent && !choices.identities.length && !title;
-                  if (first) {
-                    setClaiming(true);
-                    const claimed = await claimedAgent().finally(() =>
-                      setClaiming(false),
-                    );
-                    if (claimed) followProviderName(scope, claimed.agent);
-                    if (claimed?.here) return void choose(claimed.agent);
-                    if (claimed) {
-                      setCreated(claimed.agent);
-                      setError(anotherDevice);
-                      return;
+              {!reserved && (
+                <Button
+                  variant={available.length ? "outline" : "prominent"}
+                  size={available.length ? "sm" : "md"}
+                  loading={claiming}
+                  disabled={saving || refreshing || claiming}
+                  onClick={async () => {
+                    const first =
+                      firstAgent && !choices.identities.length && !title;
+                    if (first) {
+                      setClaiming(true);
+                      const claimed = await claimedAgent().finally(() =>
+                        setClaiming(false),
+                      );
+                      if (claimed) followProviderName(scope, claimed.agent);
+                      if (claimed?.here) return void choose(claimed.agent);
+                      if (claimed) {
+                        setCreated(claimed.agent);
+                        setError(anotherDevice);
+                        return;
+                      }
                     }
-                  }
-                  setFirstCreation(first);
-                  setCreating(true);
-                }}
-              >
-                {firstAgent ? "Create an agent" : "Create agent"}
-              </Button>
+                    setFirstCreation(first);
+                    setCreating(true);
+                  }}
+                >
+                  {firstAgent ? "Create an agent" : "Create agent"}
+                </Button>
+              )}
               {(choices.error || choices.archives.error || created) && (
                 <Button
                   variant="outline"

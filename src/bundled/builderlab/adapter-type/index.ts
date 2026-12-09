@@ -10,6 +10,7 @@ import {
   type CreationConfig,
 } from "./Create";
 import type { AgentType } from "../../../features/agents/service";
+import { AdoptExistingAgent } from "../../../features/agents/adopt-existing-agent";
 import type { RelayData } from "../../../features/relay/service";
 import type { AgentClient } from "../agents/client";
 import {
@@ -24,6 +25,9 @@ type Identity = {
   subject: string;
   id: string;
   registration?: RegistrationIntent;
+  /** Set while a first agent's setup is unfinished: the community its
+   * registration reserved, kept with `registration` to replay it. */
+  first?: Readonly<{ community: string }>;
 };
 
 /** Bridge Agents' lifecycle and provider settings to Beekeeper. */
@@ -42,11 +46,13 @@ export function builderlabType(
     pubkey: string,
     id: string,
     registration?: RegistrationIntent,
+    first?: Identity["first"],
   ) {
     // Retain the backend ID for delete replay, including after backend removal.
     // This contains neither a credential nor an owner proof.
     const saved: Identity = { ...scope(), id };
     if (registration) saved.registration = registration;
+    if (first) saved.first = first;
     localStorage.setItem(PREFIX + pubkey, JSON.stringify(saved));
     return saved;
   }
@@ -179,12 +185,13 @@ export function builderlabType(
       provision: ({ name, picture, config, community, firstAgent, signal }) =>
         pinned(signal, async (signal) => {
           await validateCreation(config, signal);
+          const first = firstAgent ? { community } : undefined;
           const agent = await client.register(
             name,
             signal,
-            ({ pubkey, id }, intent) => remember(pubkey, id, intent),
+            ({ pubkey, id }, intent) => remember(pubkey, id, intent, first),
             picture,
-            firstAgent ? { community } : undefined,
+            first,
           );
           return {
             pubkey: agent.pubkey,
@@ -201,10 +208,36 @@ export function builderlabType(
               : await validateCreation(config, signal);
           // Agents persisted unfinished setup before invoking activation.
           // Until here, a failed setup write must still replay the original
-          // provision.
-          if (saved?.registration) clearRegistration(saved.registration);
-          await client.activate(pubkey, auth, community, signal);
+          // provision. A first agent's is kept until attestation, since
+          // another agent may hold the reservation by then.
+          if (saved?.registration && !saved.first)
+            clearRegistration(saved.registration);
+          try {
+            await client.activate(pubkey, auth, community, signal);
+          } catch (error) {
+            if (saved?.registration && error instanceof AdoptExistingAgent)
+              clearRegistration(saved.registration);
+            throw error;
+          }
+          if (saved?.first) {
+            if (saved.registration) clearRegistration(saved.registration);
+            remember(pubkey, saved.id);
+          }
           if (draft) await client.configure(pubkey, draft, signal);
+        }),
+      reregister: ({ pubkey, name, signal }) =>
+        pinned(signal, async (signal) => {
+          const first = identity(pubkey)?.first;
+          if (!first) return { pubkey };
+          await session.ensureSignedIn(signal);
+          const agent = await client.register(
+            name,
+            signal,
+            ({ pubkey: made, id }, intent) => remember(made, id, intent, first),
+            undefined,
+            first,
+          );
+          return { pubkey: agent.pubkey };
         }),
       profile: ({ signal, ...profile }) =>
         pinned(signal, async (signal) => {

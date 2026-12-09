@@ -23,9 +23,14 @@ const response = (value: unknown): HostResponse => ({
   headers: {},
   body: JSON.stringify(value),
 });
+let storage = new Map<string, string>();
+const pendingCreations = () =>
+  [...storage.keys()].filter((key) =>
+    key.startsWith("buzz.builderlab.registration.v1:"),
+  );
 beforeEach(() => {
   vi.stubEnv("VITE_BUZZ_BUILDERLAB_URL", "https://builderlab.example");
-  const storage = new Map<string, string>();
+  storage = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, value: string) => storage.set(key, value),
@@ -157,6 +162,77 @@ it("reserves a first agent for its community, and adopts the winner without conf
   expect(
     h.request.mock.calls.map(([input]) => input.url.split("/").at(-1)),
   ).toEqual(["register-agent", "attest-agent"]);
+});
+
+const other = "cd".repeat(32);
+const fresh = "12".repeat(32);
+
+it("keeps a first agent's creation until attestation is confirmed, unlike an ordinary one", async () => {
+  const h = await fixture();
+  h.request.mockResolvedValue(response(registration));
+  await h.remote.provision(provision);
+  h.request.mockResolvedValueOnce(response({ status: 99 }));
+  await expect(
+    h.remote.activate({ ...provision, pubkey, auth: proof }),
+  ).rejects.toThrow();
+  expect(pendingCreations()).toEqual([]);
+
+  await h.remote.provision({ ...provision, name: "First", firstAgent: true });
+  expect(pendingCreations()).toHaveLength(1);
+  h.request.mockResolvedValueOnce(
+    response({ status: "ATTEST_AGENT_STATUS_AGENT_NOT_FOUND" }),
+  );
+  await expect(
+    h.remote.activate({ ...provision, name: "First", pubkey, auth: proof }),
+  ).rejects.toMatchObject({ name: "AgentNotFound" });
+  expect(pendingCreations()).toHaveLength(1);
+  h.request.mockResolvedValue(response({ status: 1 }));
+  await h.remote.activate({ ...provision, name: "First", pubkey, auth: proof });
+  expect(pendingCreations()).toEqual([]);
+  // Attested, it is no longer replayed as a first agent.
+  h.request.mockClear();
+  expect(
+    await h.remote.reregister?.({ ...provision, name: "First", pubkey }),
+  ).toEqual({ pubkey });
+  expect(h.request).not.toHaveBeenCalled();
+});
+
+it("replays a first agent's creation with its original key, and never swings back to the lost agent", async () => {
+  const h = await fixture();
+  h.request.mockResolvedValueOnce(response(registration));
+  await h.remote.provision({ ...provision, firstAgent: true });
+  const again = { ...provision, name: provision.name, pubkey };
+  h.request.mockResolvedValueOnce(
+    response({ ...registration, agent_id: "fresh-id", agent_pubkey: fresh }),
+  );
+  expect(await h.remote.reregister?.(again)).toEqual({ pubkey: fresh });
+  h.request.mockResolvedValueOnce(
+    response({ ...registration, agent_id: "fresh-id", agent_pubkey: fresh }),
+  );
+  expect(await h.remote.reregister?.({ ...again, pubkey: fresh })).toEqual({
+    pubkey: fresh,
+  });
+  const [first, replay, replayed] = h.bodies();
+  expect(replay).toEqual(first);
+  expect(replayed).toEqual(first);
+  expect(first).toMatchObject({
+    first_agent: true,
+    community_url: provision.community,
+  });
+});
+
+it("adopts the winner when replaying a first agent's creation finds another device holds the reservation", async () => {
+  const h = await fixture();
+  h.request.mockResolvedValueOnce(response(registration));
+  await h.remote.provision({ ...provision, firstAgent: true });
+  h.request.mockResolvedValueOnce(
+    response({ status: 7, agent_id: "winner", agent_pubkey: other }),
+  );
+  await expect(
+    h.remote.reregister?.({ ...provision, pubkey }),
+  ).rejects.toMatchObject({ pubkey: other });
+  expect(pendingCreations()).toEqual([]);
+  expect(h.request).toHaveBeenCalledTimes(2);
 });
 
 it("saves all creation settings only after attestation and propagates a failed save", async () => {

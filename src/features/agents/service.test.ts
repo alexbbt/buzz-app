@@ -1,6 +1,6 @@
 import { createHuddleVoices } from "../huddle/voice";
 import { followProviderName } from "./provider-name";
-import { AdoptExistingAgent } from "./adopt-existing-agent";
+import { AdoptExistingAgent, AgentNotFound } from "./adopt-existing-agent";
 import type { McpList } from "./mcp-servers";
 import type { RelayData } from "../relay/service";
 import { AcpProcess } from "../agent-harness/acp/process";
@@ -16262,6 +16262,15 @@ function cloud() {
     activate: vi.fn(
       async (_: { pubkey: string; auth: readonly string[] }) => {},
     ),
+    reregister: vi.fn(
+      async ({
+        pubkey,
+      }: {
+        pubkey: string;
+        name: string;
+        community: string;
+      }): Promise<{ pubkey: string }> => ({ pubkey }),
+    ),
     profile: vi.fn(async (_: { name: string; picture?: string }) => {}),
     remove: vi.fn(
       async (_: { pubkey: string; signal?: AbortSignal }) =>
@@ -16563,6 +16572,127 @@ describe("first-agent adoption", () => {
       "no setup to finish",
     );
     expect(remote.activate).toHaveBeenCalledTimes(1);
+  });
+
+  describe("resuming a first agent's setup", () => {
+    const fresh = "7".repeat(64);
+    const unfinished = async (storage = memoryStorage()) => {
+      const h = await setup({ storage });
+      const cloudType = cloud();
+      h.plugin.agents.register(cloudType.type);
+      cloudType.remote.activate.mockRejectedValueOnce(new Error("offline"));
+      await expect(
+        h.service.create({
+          type: "example/cloud",
+          name: "My agent",
+          firstAgent: true,
+        }),
+      ).rejects.toThrow("offline");
+      cloudType.remote.activate.mockClear();
+      return { ...h, ...cloudType, storage };
+    };
+    const resume = (h: Awaited<ReturnType<typeof unfinished>>) =>
+      h.service.create({ type: "example/cloud", name: "My agent" });
+    const entries = (storage: ReturnType<typeof memoryStorage>) =>
+      JSON.parse(storage.getItem("buzz.agents.unfinished.v1") ?? "{}").agents;
+
+    it("adopts the winner instead of attesting an expired agent", async () => {
+      const h = await unfinished();
+      h.remote.reregister.mockRejectedValueOnce(new AdoptExistingAgent(winner));
+      await expect(resume(h)).rejects.toMatchObject({ pubkey: winner });
+      expect(h.remote.reregister).toHaveBeenCalledWith(
+        expect.objectContaining({ pubkey: hostedKey, name: "My agent" }),
+      );
+      expect(h.remote.activate).not.toHaveBeenCalled();
+      expect(records.publish).not.toHaveBeenCalled();
+      expect(entries(h.storage)).toEqual([]);
+    });
+
+    it("adopts the winner when it changes between the replay and the attest", async () => {
+      const h = await unfinished();
+      h.remote.activate.mockRejectedValueOnce(new AdoptExistingAgent(winner));
+      await expect(resume(h)).rejects.toMatchObject({ pubkey: winner });
+      expect(h.remote.activate).toHaveBeenCalledTimes(1);
+      expect(records.publish).not.toHaveBeenCalled();
+      expect(entries(h.storage)).toEqual([]);
+    });
+
+    it("attests the agent the replay names when the first was gone, in one write", async () => {
+      const h = await unfinished();
+      h.remote.reregister.mockResolvedValueOnce({ pubkey: fresh });
+      const writes = vi.spyOn(h.storage, "setItem");
+      const agent = await resume(h);
+      expect(agent.pubkey).toBe(fresh);
+      expect(h.remote.activate).toHaveBeenCalledTimes(1);
+      expect(h.remote.activate).toHaveBeenCalledWith(
+        expect.objectContaining({ pubkey: fresh }),
+      );
+      expect(records.publish).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ pubkey: fresh }),
+        expect.anything(),
+      );
+      const repointed = writes.mock.calls
+        .filter(([key]) => key === "buzz.agents.unfinished.v1")
+        .map(([, value]) => JSON.parse(value).agents);
+      expect(repointed[0]).toEqual([
+        expect.objectContaining({ pubkey: fresh }),
+      ]);
+      expect(entries(h.storage)).toEqual([]);
+    });
+
+    it("lands on the replayed agent after a crash before its attest, never on the lost one", async () => {
+      const h = await unfinished();
+      h.remote.reregister.mockResolvedValueOnce({ pubkey: fresh });
+      h.remote.activate.mockRejectedValueOnce(new Error("crashed"));
+      await expect(resume(h)).rejects.toThrow("crashed");
+      expect(entries(h.storage)).toEqual([
+        expect.objectContaining({ pubkey: fresh }),
+      ]);
+      const again = await setup({ storage: h.storage });
+      const cloudAgain = cloud();
+      again.plugin.agents.register(cloudAgain.type);
+      cloudAgain.remote.reregister.mockImplementation(async () => ({
+        pubkey: fresh,
+      }));
+      await vi.waitFor(() =>
+        expect(again.service.find(fresh)?.unfinished).toBe(true),
+      );
+      const agent = await again.service.create({
+        type: "example/cloud",
+        name: "My agent",
+      });
+      expect(agent.pubkey).toBe(fresh);
+      expect(cloudAgain.remote.reregister).toHaveBeenCalledWith(
+        expect.objectContaining({ pubkey: fresh }),
+      );
+      expect(cloudAgain.remote.activate).toHaveBeenCalledTimes(1);
+      expect(cloudAgain.remote.activate).toHaveBeenCalledWith(
+        expect.objectContaining({ pubkey: fresh }),
+      );
+      expect(entries(h.storage)).toEqual([]);
+    });
+
+    it("replays once when attest cannot find the agent, then follows the result", async () => {
+      const h = await unfinished();
+      h.remote.activate.mockRejectedValueOnce(new AgentNotFound());
+      h.remote.reregister
+        .mockResolvedValueOnce({ pubkey: hostedKey })
+        .mockRejectedValueOnce(new AdoptExistingAgent(winner));
+      await expect(resume(h)).rejects.toMatchObject({ pubkey: winner });
+      expect(h.remote.reregister).toHaveBeenCalledTimes(2);
+      expect(h.remote.activate).toHaveBeenCalledTimes(1);
+      expect(entries(h.storage)).toEqual([]);
+    });
+
+    it("gives up after one replay when the agent is still not found", async () => {
+      const h = await unfinished();
+      h.remote.activate.mockRejectedValue(new AgentNotFound());
+      await expect(resume(h)).rejects.toThrow(AgentNotFound);
+      expect(h.remote.reregister).toHaveBeenCalledTimes(2);
+      expect(h.remote.activate).toHaveBeenCalledTimes(1);
+      expect(entries(h.storage)).toHaveLength(1);
+    });
   });
 
   it("keeps the setup when the provider names the agent itself, or a malformed key, as the winner", async () => {

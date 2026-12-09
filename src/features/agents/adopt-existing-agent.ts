@@ -17,3 +17,12 @@ export function adoption(reason: unknown) {
     throw new Error("The provider returned an invalid existing agent");
   return reason;
 }
+
+/** A provider no longer has the agent being set up, such as a first agent it
+ * expired before its owner finished. */
+export class AgentNotFound extends Error {
+  constructor(message = "The provider no longer has this agent.") {
+    super(message);
+    this.name = "AgentNotFound";
+  }
+}

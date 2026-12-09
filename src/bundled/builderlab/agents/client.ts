@@ -4,7 +4,10 @@ import { retryRead } from "../../../features/relay/read-retry";
 import { invoke } from "@tauri-apps/api/core";
 import { nativeIdentityEnabled } from "../../../features/identity/service";
 import type { WelcomeClaim } from "../../../features/agents/service";
-import { AdoptExistingAgent } from "../../../features/agents/adopt-existing-agent";
+import {
+  AdoptExistingAgent,
+  AgentNotFound,
+} from "../../../features/agents/adopt-existing-agent";
 import type {
   HostResponse,
   NipOaAuthorization,
@@ -427,6 +430,13 @@ export function createAgentClient(
     );
     if (statusIs(result.status, FIRST_AGENT_TAKEN, "FIRST_AGENT_TAKEN"))
       throw existingAgent(result);
+    if (
+      typeof result.status === "string" &&
+      result.status.endsWith("NOT_FOUND")
+    )
+      throw new AgentNotFound(
+        `Agent setup was not confirmed (${result.status}). Retry setup in Agents.`,
+      );
     if (![1, "ACTIVE"].includes(resultStatus(result.status)))
       throw new Error(
         `Agent setup was not confirmed (${
@@ -773,6 +783,7 @@ export function createAgentClient(
         account.subject,
         agentName,
         picture,
+        first,
       );
       let result: Record<string, unknown>;
       try {

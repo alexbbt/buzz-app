@@ -474,6 +474,9 @@ it("offers Try again, never a second creation, while the adopted agent is missin
   expect(
     screen.queryByRole("button", { name: "Finish creation" }),
   ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: /^Create/ }),
+  ).not.toBeInTheDocument();
   expect(f.session.mainAgent?.write).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() =>
