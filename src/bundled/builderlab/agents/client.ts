@@ -139,6 +139,7 @@ const statusIs = (value: unknown, number: number, suffix: string) =>
 
 const USE_EXISTING = 7;
 const FIRST_AGENT_TAKEN = 12;
+const AGENT_NOT_FOUND = 3;
 
 /** The agent that already won a first agent's reservation, from a response
  * that names it. */
@@ -430,10 +431,7 @@ export function createAgentClient(
     );
     if (statusIs(result.status, FIRST_AGENT_TAKEN, "FIRST_AGENT_TAKEN"))
       throw existingAgent(result);
-    if (
-      typeof result.status === "string" &&
-      result.status.endsWith("NOT_FOUND")
-    )
+    if (statusIs(result.status, AGENT_NOT_FOUND, "AGENT_NOT_FOUND"))
       throw new AgentNotFound(
         `Agent setup was not confirmed (${result.status}). Retry setup in Agents.`,
       );

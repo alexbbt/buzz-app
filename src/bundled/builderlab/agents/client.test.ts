@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Host, HostResponse } from "../../../features/host/service";
 import { deferred, createTestSession } from "../test-helpers";
 import { createAgentClient } from "./client";
+import { AgentNotFound } from "../../../features/agents/adopt-existing-agent";
 
 beforeEach(() => {
   vi.stubEnv("VITE_BUZZ_BUILDERLAB_URL", "https://builderlab.example");
@@ -804,6 +805,21 @@ it.each([
     await expect(
       h.client.activate(row.agent_pubkey, proof, community, h.signal),
     ).rejects.toMatchObject({ pubkey: viewer });
+  },
+);
+it.each([
+  ["number", 3],
+  ["name", "ATTEST_AGENT_STATUS_AGENT_NOT_FOUND"],
+])(
+  "reports a missing agent when attestation answers AGENT_NOT_FOUND as a %s",
+  async (_, status) => {
+    const h = await fixture();
+    vi.mocked(h.host.request)
+      .mockResolvedValueOnce(bound())
+      .mockResolvedValueOnce(response({ status }));
+    await expect(
+      h.client.activate(row.agent_pubkey, proof, community, h.signal),
+    ).rejects.toBeInstanceOf(AgentNotFound);
   },
 );
 it.each([
