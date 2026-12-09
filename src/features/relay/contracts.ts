@@ -26,7 +26,10 @@ export type ChannelSummary = Readonly<{
   visibility?: "public" | "private" | undefined;
   /** Default for future participants; never an existing participant's role. */
   joinRole?: "member" | "guest" | undefined;
-  /** Viewer role from the relay-signed roster, independent of admission defaults. */
+  /** Viewer-scoped membership evidence; peer roster availability is independent.
+   * An explicit false outranks a retained peer roster. Cache freshness stays in cached. */
+  viewerMembership?: Readonly<{ pubkey: string; joined: boolean }>;
+  /** Viewer role from verified membership, independent of admission defaults. */
   viewerRole?: "owner" | "admin" | "member" | "guest" | "bot" | undefined;
   preview?: string | undefined;
   /** Newest verified user-visible activity for sidebar ordering, in Unix
@@ -158,6 +161,9 @@ export type ChannelMessage = Readonly<{
     notice?: string;
     verified: boolean;
   }>;
+  /** Signed `thread-title` tag on a top-level message: the signer's claim
+   * that it is only its thread's title. Display metadata, not authority. */
+  threadTitle?: true;
   /** Signed `buzz:request` tag: the agent's claim of the triggering message
    * this update belongs to, separate from its flattened reply link. */
   request?: string;
@@ -175,6 +181,11 @@ export type ChannelMessage = Readonly<{
   /** Signed `plugin-request` tag: an agent's plugin change request, by id.
    * Untrusted display metadata; the device that holds the request decides. */
   pluginRequest?: Readonly<{ id: string }>;
+  /** The single signed `message-data` tag of the event supplying the current
+   * body: structured display data. Untrusted; a renderer checks its signer.
+   * Absent when that event is an edit signed by a key other than the original
+   * event's, so `signerId ?? authorId` always names who signed it. */
+  messageData?: string;
   huddle?: Readonly<{
     room: string;
     state: "started" | "ended";
@@ -192,7 +203,12 @@ export type ChannelMessage = Readonly<{
   /** Signed two-field mention tags bind display only; never notification recipients. */
   mentionReferences?: readonly string[];
   /** Frozen display labels inside a forwarded copy; never notification intent. */
-  mentionLabels?: readonly { id: string; names: readonly string[] }[];
+  mentionLabels?: readonly {
+    id: string;
+    names: readonly string[];
+    /** Their verified username, which outranks a namesake's other names. */
+    handle?: string | undefined;
+  }[];
   /** Authorized edit supplying current imeta; absent when sourced from the original. */
   attachmentSourceId?: string;
   attachments: readonly Attachment[];
@@ -233,6 +249,8 @@ export type ChannelList = Readonly<{
   rosterAsOf?: number;
   /** Initial Recent ordering observation, independent of roster/access readiness. */
   activityStatus?: "idle" | "loading" | "ready" | "error" | "unavailable";
+  /** The activity failure is relay recovery's to retry, not the sidebar's. */
+  activityTransient?: true;
   channels: readonly ChannelSummary[];
   error?: string;
 }>;
@@ -301,6 +319,9 @@ export type ChannelReference =
  * Commands are idempotent requests; the store decides whether network work is needed. */
 export interface ChannelQueries {
   list(): ChannelList;
+  /** Changes when discovery publishes new access or metadata evidence.
+   * Message previews and activity do not change this revision. */
+  discoveryRevision?(): number;
   /** Bounded discovery lookup; never inserts public previews into list(). */
   get?(channelId: string): ChannelSummary | undefined;
   resolve?(
@@ -325,6 +346,9 @@ export interface ChannelQueries {
     query: Readonly<{ creator: string; label: string }>,
     options?: ChannelReadOptions,
   ): Promise<readonly ChannelSummary[]>;
+  /** Whether the connected relay advertises NIP-CL, so it can hold labeled
+   * and system channels; undefined while there is no connection. */
+  channelIdentity?(): boolean | undefined;
   /** Synchronous: the last `searchPublic` answer's channels, or its latest
    * `progress` rows while its read goes on, that still match `query` and are
    * still open previews. Keeps rows while the next search runs, even across

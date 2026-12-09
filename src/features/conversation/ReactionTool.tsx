@@ -1,18 +1,12 @@
 import { Button } from "../../shared/design-system/ui/Button";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { RelaySession } from "../relay/session";
 import type { EventData } from "../relay/events";
 import type { ComposerTool, ContributionReader } from "./contracts";
 import type { Contribution } from "../../plugins/contributions";
 import { ContributionBoundary, contributionKey } from "./ContributionBoundary";
 import { messageViewKey } from "../messages/view-key";
-import type { Outbox, OutgoingEvent } from "../relay/outbox";
+import type { OutgoingEvent } from "../relay/outbox";
 
 const toolOrder = (tool: ComposerTool) =>
   Number.isFinite(tool.order) ? (tool.order ?? 0) : 0;
@@ -177,11 +171,6 @@ async function retryReaction(session: RelaySession, item: OutgoingEvent) {
   await outbox.dismiss(id);
 }
 
-/** The relay already has this reaction, so nothing is left to deliver. */
-const alreadyThere = (item: OutgoingEvent) =>
-  item.delivery === "failed" &&
-  /reaction already exists/i.test(item.error ?? "");
-
 export function ReactionDelivery({
   session,
   messageId,
@@ -190,10 +179,21 @@ export function ReactionDelivery({
   messageId: string;
 }) {
   const outbox = session.outbox;
-  const operations = useSyncExternalStore(
+  const selectOperation = () => {
+    if (!outbox?.snapshot) return undefined;
+    for (const item of outbox.snapshot()) {
+      if (
+        (item.delivery === "failed" || item.delivery === "unknown") &&
+        session.messages.reactionTarget(item.event) === messageId
+      )
+        return item;
+    }
+    return undefined;
+  };
+  const operation = useSyncExternalStore(
     outbox?.subscribe ?? noSubscribe,
-    outbox?.snapshot ?? emptyOperations,
-    outbox?.snapshot ?? emptyOperations,
+    selectOperation,
+    selectOperation,
   );
   const [retrying, setRetrying] = useState(false);
   const inFlight = useRef(false);
@@ -216,17 +216,6 @@ export function ReactionDelivery({
       setRetrying(false);
     }
   };
-  const ours = operations.filter(
-    (item) => session.messages.reactionTarget(item.event) === messageId,
-  );
-  const duplicate = ours.find(alreadyThere)?.event.id;
-  useEffect(() => {
-    if (duplicate) outbox?.dismiss(duplicate).catch(() => {});
-  }, [duplicate, outbox]);
-  const operation = ours.find(
-    (item) =>
-      ["failed", "unknown"].includes(item.delivery) && !alreadyThere(item),
-  );
   if (!operation) return null;
   return (
     <>
@@ -250,5 +239,3 @@ export function ReactionDelivery({
 }
 
 const noSubscribe = () => () => {};
-const empty: ReturnType<Outbox["snapshot"]> = Object.freeze([]);
-const emptyOperations = () => empty;

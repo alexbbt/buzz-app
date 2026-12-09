@@ -367,14 +367,26 @@ impl SecureStore {
     /// is Buzz.app's: the first save copies it here).
     fn bundle(&self) -> Result<(Item, Bundle), &'static str> {
         let raw = items::read(&self.root, &self.account)?;
-        let seen = match self.borrowed() {
-            Some(_) => self.seen(&self.account)?,
-            None => raw.clone(),
+        let borrowed = self.borrowed().is_some();
+        let seen = match borrowed {
+            true => self.seen(&self.account)?,
+            false => raw.clone(),
         };
-        let bundle = match seen.as_deref() {
+        let mut bundle = match seen.as_deref() {
             Some(raw) => decode(raw)?,
             None => Bundle::default(),
         };
+        // A device-bound session's key is in Buzz.app's Keychain, so `me`
+        // signs in on its own instead: it never holds, ends or retires it.
+        if borrowed
+            && bundle
+                .session
+                .as_deref()
+                .is_some_and(|session| super::is_bound_record(session.as_bytes()))
+        {
+            bundle.session.zeroize();
+            bundle.session = None;
+        }
         Ok((raw, bundle))
     }
     /// Replaces the item read as `current` with `bundle`, deleting it once
@@ -610,7 +622,12 @@ impl Store for SecureStore {
         self.refuse(revision)?;
         let _transaction = self.lock()?;
         self.swap(Some(expected), None)?;
-        self.clear_refusal(revision)
+        // The record is gone, so the removal stands. A marker left behind
+        // only keeps refusing this removed revision if it is ever put back.
+        if let Err(error) = self.clear_refusal(revision) {
+            eprintln!("A removed sign-in's refusal marker was not cleared: {error}");
+        }
+        Ok(())
     }
     fn release_holds(&self, revision: &str) -> bool {
         let Some(release) = &self.release else {
@@ -681,8 +698,22 @@ pub(crate) fn remove_all(root: PathBuf) -> Result<(), String> {
             release: None,
         };
         let _transaction = store.lock()?;
+        // A bound session's device key is named only by its record, which the
+        // delete below removes, so retire the key first. This is best effort:
+        // a Keychain that refuses the delete must not stop Sign out of Buzz,
+        // and leaves an unused key. An unreadable slot still wipes; it needs
+        // neither its schema nor read permission.
+        let session = store
+            .bundle()
+            .ok()
+            .and_then(|(_, mut bundle)| bundle.session.take())
+            .map(Zeroizing::new);
+        if let Some(session) = session {
+            if let Err(error) = super::retire_stored_key(session.as_bytes()) {
+                eprintln!("A wiped sign-in's device key was not removed: {error}");
+            }
+        }
         // The boot owner's durable pending sign-out fences all app activity.
-        // Wiping an indexed slot needs neither its schema nor read permission.
         items::delete(&root, account)?;
         fs::remove_file(path).map_err(|_| "Federated session index removal failed")?;
     }
@@ -790,6 +821,36 @@ mod tests {
         remove_all(root.path().into()).unwrap();
         assert!(item(&store, &store.account).is_none());
         assert!(!store.index().exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_wipe_retires_the_device_key_its_record_names() {
+        let root = tempfile::tempdir().unwrap();
+        let store = secure(&root);
+        let key = super::super::dpop::DeviceKey::create(super::super::config::DpopMode::Software)
+            .unwrap();
+        key.retain();
+        let handle = key.handle().to_owned();
+        let record = super::super::Record {
+            version: 2,
+            device_key: Some(handle.clone()),
+            dpop_mode: Some(super::super::config::DpopMode::Software),
+            fingerprint: "fingerprint".into(),
+            revision: uuid::Uuid::new_v4().to_string(),
+            session_token: "fixture-session-token".into(),
+            expires_at: "2099-01-01T00:00:00Z".into(),
+            email: None,
+        };
+        let raw = serde_json::to_vec(&record).unwrap();
+        store.compare(None, Some(&raw)).unwrap();
+        remove_all(root.path().into()).unwrap();
+        assert!(item(&store, &store.account).is_none());
+        assert!(super::super::dpop::DeviceKey::load(
+            &handle,
+            super::super::config::DpopMode::Software
+        )
+        .is_err());
     }
 
     #[test]
@@ -1011,6 +1072,32 @@ mod tests {
         assert!(a.refused(&old.record.revision).unwrap().is_some());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_removal_stands_when_clearing_its_refusal_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let store = secure(&root);
+        let session = super::super::tests::record();
+        let revision = &session.record.revision;
+        store.compare(None, Some(&session.raw)).unwrap();
+        // The marker and the lock already exist, so only removing the marker
+        // needs the read-only directory's write permission.
+        store.refuse(revision).unwrap();
+        drop(store.lock().unwrap());
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        let writable = fs::File::create(root.path().join("probe")).is_ok();
+        let removed = store.remove(&session.raw, revision);
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        if writable {
+            // Permissions do not bind this user (root), so nothing failed.
+            return;
+        }
+        assert_eq!(removed, Ok(()));
+        assert!(store.read().unwrap().is_none());
+        assert!(store.refused(revision).unwrap().is_some());
+    }
+
     #[test]
     fn failed_removal_still_refuses_only_the_known_revision() {
         let root = tempfile::tempdir().unwrap();
@@ -1073,6 +1160,50 @@ mod tests {
             );
         }
         assert_ne!(SERVICE, RELEASE_SERVICE);
+    }
+
+    #[test]
+    fn me_never_borrows_a_device_bound_session() {
+        for bundled in [true, false] {
+            let release = tempfile::tempdir().unwrap();
+            let app = SecureStore {
+                bundled,
+                ..secure(&release)
+            };
+            let mut record: super::super::Record =
+                serde_json::from_slice(&super::super::tests::record().raw).unwrap();
+            record.version = 2;
+            record.device_key = Some(format!("xyz.buzz.native-dpop.{}", uuid::Uuid::new_v4()));
+            record.dpop_mode = Some(super::super::config::DpopMode::Software);
+            let session = serde_json::to_vec(&record).unwrap();
+            app.compare(None, Some(&session)).unwrap();
+            if bundled {
+                app.set_grant("cd", Some(b"app-grant")).unwrap();
+            }
+            let saved = item(&app, &app.account);
+            let debug = tempfile::tempdir().unwrap();
+            let me = SecureStore {
+                bundled,
+                release: Some(release.path().into()),
+                ..secure(&debug)
+            };
+            // Its key is Buzz.app's, so `me` reads no session and signs in itself.
+            assert_eq!(me.load().unwrap().0, None);
+            assert!(me.release_holds(&record.revision));
+            if bundled {
+                assert_eq!(
+                    me.grant("cd").unwrap().map(|raw| raw.to_vec()),
+                    Some(b"app-grant".to_vec())
+                );
+            }
+            let own = super::super::tests::record();
+            me.compare(None, Some(&own.raw)).unwrap();
+            assert_eq!(
+                me.read().unwrap().map(|raw| raw.to_vec()),
+                Some(own.raw.to_vec())
+            );
+            assert_eq!(item(&app, &app.account), saved);
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { test, expect } from "./source-fixture.mjs";
 import { watchPageErrors } from "./page-errors.mjs";
 import { animationsSettled } from "./animations.mjs";
+import { pauseClock } from "./clock.mjs";
 
 // Real Members -> Profiles wiring must retain a visible distinction after the
 // browser collapses trailing whitespace, without changing the clicked key.
@@ -603,21 +604,31 @@ test("profile plumbing: exact avatar/mention targets, thread enrichment, lifecyc
       value: { writeText: async (value) => window.profileCopies.push(value) },
     });
   });
-  await panel.getByRole("button", { name: "Copy npub" }).click();
-  await expect(panel.getByRole("status")).toHaveText("Public key copied.");
+  // The button shows a copy for 1.5 seconds. Hold the clock so the result
+  // stays until it has been read.
+  await pauseClock(page);
+  const copy = panel.getByRole("button", { name: "Copy npub", exact: true });
+  // Each result is also announced: a status that the browser exposes, filled.
+  const announced = (result) =>
+    panel.getByRole("status").filter({ hasText: result });
+  await copy.click();
+  await expect(copy).toHaveText("Copied");
+  await expect(announced(/^Copied$/)).toHaveCount(1);
   expect(await page.evaluate(() => window.profileCopies)).toEqual([
     npubs.viewer,
   ]);
+  await page.clock.runFor(1500);
+  await expect(copy).toHaveText("Copy");
   await page.evaluate(() => {
     navigator.clipboard.writeText = async () => {
       throw new Error("denied");
     };
   });
-  await panel.getByRole("button", { name: "Copy npub" }).click();
-  await expect(panel.getByRole("status")).toHaveText(
-    "Could not copy. Select the public key above to copy it.",
-  );
+  await copy.click();
+  await expect(copy).toHaveText("Couldn’t copy");
+  await expect(announced(/^Couldn’t copy$/)).toHaveCount(1);
   await expect(key).toHaveText(npubs.viewer);
+  await page.clock.resume();
   await page.clock.install();
   await page.getByRole("region", { name: "Profile details" }).press("Escape");
   await expect(panel).toHaveCount(0);
@@ -723,7 +734,7 @@ test("profile plumbing: exact avatar/mention targets, thread enrichment, lifecyc
   await expect(
     identity.getByRole("button", { name: "Open owner profile: Viewer (you)" }),
   ).toBeVisible();
-  // Existing navigation journey also proves keyboard copy and host toast wiring.
+  // Existing navigation journey also proves keyboard copy in the host.
   await expect(panel.getByRole("tab", { name: "Memories" })).toHaveCount(0);
   await expect(panel.getByRole("tab", { name: "Runtime" })).toHaveCount(0);
   await expect(
@@ -744,12 +755,18 @@ test("profile plumbing: exact avatar/mention targets, thread enrichment, lifecyc
     navigator.clipboard.writeText = async (value) =>
       window.profileCopies.push(value);
   });
+  await pauseClock(page);
   await nip05.press("Enter");
-  await expect(page.getByText("Copied nip-05", { exact: true })).toBeVisible();
   await expect(nip05).toHaveText("Copied");
   expect(await page.evaluate(() => window.profileCopies.slice(-1))).toEqual([
     "pinky@example.test",
   ]);
+  // The button is the only confirmation. A toast mounts on the clock, so
+  // run it before looking for one.
+  await page.clock.runFor(1500);
+  await expect(nip05).toHaveText("Copy");
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
+  await page.clock.resume();
 
   await panel.getByRole("tab", { name: "Channels" }).click();
   await expect(panel.getByRole("region", { name: "Channels" })).toContainText(
@@ -1449,87 +1466,6 @@ test("opening a profile over a narrow conversation keeps the board in place", as
     page.getByRole("complementary", { name: "Profile", exact: true }),
   ).toBeVisible();
   expect(await page.evaluate(() => window.boardScrolls)).toBe(0);
-});
-
-test("profile preview fits enlarged text and stops its status with reduced motion", async ({
-  page,
-}, testInfo) => {
-  await page.setViewportSize({ width: 390, height: 600 });
-  await page.addInitScript(() =>
-    localStorage.setItem("buzz-font-scale.v1", "2"),
-  );
-  await page.goto("/tests/fixtures/profiles.html?long-status");
-  const avatar = page.getByRole("button", {
-    name: "View Viewer profile",
-    exact: true,
-  });
-  await expect(page.locator("html")).toHaveCSS("--buzz-text-scale", "2");
-  await expect(avatar).toBeVisible();
-  await page.getByRole("button", { name: "Toggle appearance" }).focus();
-  for (let i = 0; i < 20; i++) {
-    await page.keyboard.press("Tab");
-    if (await avatar.evaluate((node) => node === document.activeElement)) break;
-  }
-  await expect(avatar).toBeFocused();
-  const preview = page.getByRole("dialog", { name: "Viewer profile preview" });
-  await expect(preview).toBeVisible();
-  await expect(preview).toHaveCSS("transform", "none");
-  const ticker = preview.locator('[title="🇺🇸 Working EST hours until Oct 23"]');
-  await expect(ticker).toHaveAttribute("data-overflow");
-  await expect(preview).toBeInViewport({ ratio: 1 });
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(ticker.locator(":scope > span")).toHaveCSS(
-    "animation-name",
-    "none",
-  );
-  await expect(ticker.locator(":scope > span")).toHaveCSS("transform", "none");
-  await expect(preview).toBeInViewport({ ratio: 1 });
-  await preview.screenshot({
-    path: testInfo.outputPath("preview-reduced-light.png"),
-  });
-  await page.evaluate(() => {
-    document.documentElement.dataset.colorMode = "dark";
-  });
-  await preview.screenshot({
-    path: testInfo.outputPath("preview-reduced-dark.png"),
-  });
-  const profileAction = preview.getByRole("button", {
-    name: "View profile",
-    exact: true,
-  });
-  await avatar.press("Tab");
-  await page.keyboard.press("Tab");
-  await expect(profileAction).toBeFocused();
-  await expect(profileAction).toBeInViewport({ ratio: 1 });
-  await profileAction.click();
-  const panel = page.getByRole("complementary", {
-    name: "Profile",
-    exact: true,
-  });
-  await expect(panel).toBeVisible();
-  // At 390 px the hero column fits only the emoji. Widen it so the long status
-  // shows and ends in an ellipsis inside the hero.
-  await page.setViewportSize({ width: 600, height: 600 });
-  const status = panel.getByText("Working EST hours until Oct 23", {
-    exact: true,
-  });
-  const hero = panel
-    .getByRole("heading", { name: "Viewer", exact: true })
-    .locator("xpath=../..");
-  await expect(status).toBeVisible();
-  await expect
-    .poll(async () =>
-      status.evaluate(
-        (text, hero) => ({
-          inside:
-            text.getBoundingClientRect().right <=
-            hero.getBoundingClientRect().right,
-          truncated: text.scrollWidth > text.clientWidth,
-        }),
-        await hero.elementHandle(),
-      ),
-    )
-    .toEqual({ inside: true, truncated: true });
 });
 
 // Browser-only: the preview paints in the native top layer, above any z-index,

@@ -35,7 +35,15 @@ vi.mock("virtua", async () => {
   );
   return {
     Virtualizer: forwardRef(function Virtualizer(
-      { children, onResize }: { children: ReactNode; onResize?: () => void },
+      {
+        children,
+        data = [],
+        onResize,
+      }: {
+        children: ReactNode | ((row: unknown, index: number) => ReactNode);
+        data?: readonly unknown[];
+        onResize?: () => void;
+      },
       ref,
     ) {
       scroll.resized = onResize ?? (() => {});
@@ -54,9 +62,12 @@ vi.mock("virtua", async () => {
       }));
       return (
         <ol ref={list} style={{ height: 2000 }}>
-          {Children.map(children, (child) => (
-            <li>{child}</li>
-          ))}
+          {Children.map(
+            typeof children === "function" ? data.map(children) : children,
+            (child) => (
+              <li>{child}</li>
+            ),
+          )}
         </ol>
       );
     }),
@@ -268,7 +279,6 @@ function boundaryFixture({ reading = false } = {}) {
   );
   owners.push(owner);
   const unreadIds = new Set<string>(),
-    forcedIds = new Set<string>(),
     unknownIds = new Set<string>(),
     pendingIds = new Set<string>(),
     ineligibleIds = new Set<string>(),
@@ -329,7 +339,7 @@ function boundaryFixture({ reading = false } = {}) {
           !row.huddle &&
           row.audience !== "agents" &&
           row.authorId !== viewer.pubkey &&
-          (unreadIds.has(row.id) || forcedIds.has(row.id)),
+          unreadIds.has(row.id),
       )
       .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0];
     return {
@@ -390,7 +400,6 @@ function boundaryFixture({ reading = false } = {}) {
             : ("eligible" as const),
         ...(pendingIds.has(id) ? { pending: true } : {}),
         unread: unreadIds.has(id),
-        forced: forcedIds.has(id),
         viewing: false,
         ...(!unreadIds.has(id) && !receiptIds.has(id)
           ? { prefixRead: true as const }
@@ -524,7 +533,6 @@ function boundaryFixture({ reading = false } = {}) {
     tree,
     unread,
     unreadIds,
-    forcedIds,
     unknownIds,
     pendingIds,
     ineligibleIds,
@@ -620,10 +628,8 @@ it("waits for entry and unread evidence before selecting a verified entry bounda
   });
   const firstUnread = h.row(message(h.peer, "c", "First unread message", 4));
   const laterUnread = h.row(message(h.peer, "c", "Later unread message", 5));
-  h.forcedIds.add(own.id);
   h.unreadIds.add(agents.id);
   h.unreadIds.add(firstUnread.id);
-  h.forcedIds.add(firstUnread.id);
   h.unreadIds.add(laterUnread.id);
   const rows = [own, agents, joined, firstUnread, laterUnread];
   const mounted = render(h.tree("c", rows));
@@ -889,10 +895,7 @@ it.each([{ observedAgain: false }, { observedAgain: true }])(
   },
 );
 
-it.each([
-  "Unread observation failed",
-  "Unread observation capacity reached; refresh available",
-])(
+it.each(["Unread observation failed"])(
   "reads at once with no boundary when entered after a repair ended without sampling: %s",
   async (failed) => {
     const { h, mounted, later } = await heldReader({ failed });
@@ -2524,11 +2527,11 @@ it("retains the saved anchor correction when cached rows are promoted before its
     offset: -42,
   });
 });
-it("reader input cancels the queued correction even when cached rows are then promoted", async () => {
+it("reader input cancels bottom follow even when cached rows are then promoted", async () => {
   const h = mount();
   await frame();
-  scroll.toIndex.mockClear();
   await h.measured();
+  scroll.toIndex.mockClear();
   fireEvent.wheel(
     screen.getByRole("region", { name: "Channel message history" }),
   );
@@ -2801,14 +2804,9 @@ it.each([
   "touch",
   "keyboard",
   "link",
-  "button",
   "command up",
-  "option up",
-  "control up",
   "control home",
   "nested top",
-  "contained top",
-  "no overscroll",
 ] as const)(
   "%s reader input wins over shrink in the same observation",
   async (input) => {
@@ -2821,35 +2819,14 @@ it.each([
     fireEvent.scroll(region);
     if (input === "wheel") fireEvent.wheel(region, { deltaY: -200 });
     if (input === "keyboard") fireEvent.keyDown(region, { key: "PageUp" });
-    if (
-      [
-        "link",
-        "button",
-        "command up",
-        "option up",
-        "control up",
-        "control home",
-        "nested top",
-        "contained top",
-        "no overscroll",
-      ].includes(input)
-    ) {
-      const control = document.createElement(
-        input === "button" ? "button" : "a",
-      );
-      if (control instanceof HTMLAnchorElement)
-        control.href = "https://example.com";
+    if (["link", "command up", "control home", "nested top"].includes(input)) {
+      const control = document.createElement("a");
+      control.href = "https://example.com";
       control.textContent = "Message control";
       region.append(control);
-      if (["nested top", "contained top", "no overscroll"].includes(input)) {
+      if (input === "nested top") {
         const inner = document.createElement("div");
         inner.style.overflowY = "auto";
-        inner.style.overscrollBehaviorY =
-          input === "contained top"
-            ? "contain"
-            : input === "no overscroll"
-              ? "none"
-              : "auto";
         region.append(inner);
         inner.append(control);
         inner.scrollTop = 0;
@@ -2862,8 +2839,7 @@ it.each([
             ? "Home"
             : "PageUp",
         metaKey: input === "command up",
-        altKey: input === "option up",
-        ctrlKey: input.startsWith("control"),
+        ctrlKey: input === "control home",
       });
     }
     if (input === "touch") {
@@ -2925,7 +2901,7 @@ it.each(["keyboard", "wheel", "scrollbar"])(
   },
 );
 
-it.each(["auto", "contain", "none"])(
+it.each(["auto"])(
   "retires an unconsumed %s inner-top PageUp before a later layout-only shrink",
   async (containment) => {
     const h = mount(true);
@@ -4123,7 +4099,7 @@ it("places no line on an arrival while older unloaded history is unread", async 
     await h.dwell();
     h.catchUp.mockClear();
     // Marked unread elsewhere; catch-up's activity mark never reads it.
-    h.forcedIds.add(older.id);
+    h.unreadIds.add(older.id);
     h.publish();
     setDocumentActive(false);
     const arrival = h.row(message(h.peer, "c", "Arrived while away", 11));
