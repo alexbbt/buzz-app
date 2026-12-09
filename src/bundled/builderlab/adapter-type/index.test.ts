@@ -221,6 +221,50 @@ it("replays a first agent's creation with its original key, and never swings bac
   });
 });
 
+it("signs in before reading a saved agent to resume its setup", async () => {
+  const h = await fixture();
+  h.request.mockResolvedValueOnce(response(registration));
+  await h.remote.provision(provision);
+  h.request.mockResolvedValue(
+    response({ ...registration, agent_id: "first-id", agent_pubkey: other }),
+  );
+  await h.remote.provision({ ...provision, name: "First", firstAgent: true });
+  h.session.signOut();
+  const acquire = vi
+    .spyOn(h.session, "ensureSignedIn")
+    .mockImplementation(async () => void (await h.session.signIn()));
+  expect(await h.remote.reregister?.({ ...provision, pubkey })).toEqual({
+    pubkey,
+  });
+  expect(
+    await h.remote.reregister?.({ ...provision, name: "First", pubkey: other }),
+  ).toEqual({ pubkey: other });
+  expect(acquire).toHaveBeenCalledTimes(2);
+});
+
+it("attests a first agent whose creation is too old to replay, never registering it under a new key", async () => {
+  const h = await fixture();
+  h.request.mockResolvedValueOnce(response(registration));
+  await h.remote.provision({ ...provision, firstAgent: true });
+  const later = vi
+    .spyOn(Date, "now")
+    .mockReturnValue(Date.now() + 7 * 86_400_000);
+  try {
+    h.request.mockClear();
+    const again = { ...provision, pubkey };
+    expect(await h.remote.reregister?.(again)).toEqual({ pubkey });
+    expect(await h.remote.reregister?.(again)).toEqual({ pubkey });
+    expect(h.request).not.toHaveBeenCalled();
+    h.request.mockResolvedValue(response({ status: 1 }));
+    await h.remote.activate({ ...provision, pubkey, auth: proof });
+    expect(h.request.mock.calls[0]?.[0].url).toMatch(/\/attest-agent$/);
+    expect(h.bodies()[0]).toMatchObject({ agent_pubkey: pubkey });
+    expect(pendingCreations()).toEqual([]);
+  } finally {
+    later.mockRestore();
+  }
+});
+
 it("adopts the winner when replaying a first agent's creation finds another device holds the reservation", async () => {
   const h = await fixture();
   h.request.mockResolvedValueOnce(response(registration));

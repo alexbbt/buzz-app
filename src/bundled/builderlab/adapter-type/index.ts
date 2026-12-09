@@ -15,6 +15,7 @@ import type { RelayData } from "../../../features/relay/service";
 import type { AgentClient } from "../agents/client";
 import {
   clearRegistration,
+  registrationExpired,
   type RegistrationIntent,
 } from "../agents/registration";
 import { sessionTarget, type BuilderlabSession } from "../session";
@@ -227,9 +228,14 @@ export function builderlabType(
         }),
       reregister: ({ pubkey, name, signal }) =>
         pinned(signal, async (signal) => {
-          const first = identity(pubkey)?.first;
-          if (!first) return { pubkey };
           await session.ensureSignedIn(signal);
+          const saved = identity(pubkey);
+          const first = saved?.first;
+          if (!first) return { pubkey };
+          // Past Beekeeper's replay window its key can't be replayed, and a
+          // new key could make a second agent: attest the one it made.
+          if (saved.registration && registrationExpired(saved.registration))
+            return { pubkey };
           const agent = await client.register(
             name,
             signal,

@@ -69,6 +69,20 @@ export function registrationIntent(
   return { storageKey, key, ...(picture ? { picture } : {}) };
 }
 
+/** Whether `intent` is still pending but too old for Beekeeper to replay. */
+export function registrationExpired(intent: RegistrationIntent) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(intent.storageKey) ?? "null");
+    return (
+      saved?.key === intent.key &&
+      Number.isFinite(saved.createdAt) &&
+      Date.now() - saved.createdAt >= RETRY_WINDOW
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function clearRegistration(intent: RegistrationIntent) {
   try {
     const saved = JSON.parse(localStorage.getItem(intent.storageKey) ?? "null");
