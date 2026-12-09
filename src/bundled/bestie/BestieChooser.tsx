@@ -8,10 +8,7 @@ import { matchPerson, peopleSearch } from "../../features/search/person-match";
 import { avatarMedia } from "../../shared/avatar-source";
 import { publicKeyLabels } from "../../shared/identity/public-key";
 import type { RelaySession } from "../../features/relay/session";
-import {
-  chooseDefaultAgent,
-  savedAgentStore,
-} from "../../features/solo/default-agent";
+import { chooseDefaultAgent } from "../../features/solo/default-agent";
 import { BestieIcon } from "../../shared/design-system/icons";
 import { Button } from "../../shared/design-system/ui/Button";
 import { EmptyState } from "../../shared/design-system/ui/EmptyState";
@@ -23,7 +20,7 @@ import { RemoteBestieConfirm, remoteAgent } from "../agents/BestieChoice";
 import { rememberFirstAgent } from "./FirstAgentWelcome";
 import { FIRST_AGENT_NAME, ONBOARDING_INSTRUCTIONS } from "./onboarding";
 import {
-  bestieUnchanged,
+  holdBestie,
   selectableAfterRefresh,
   WELCOME_TIMEOUT_MS,
 } from "./owner-welcome";
@@ -159,13 +156,12 @@ export function BestieChooser({
     reserve(winner, true);
     setRefreshing(true);
     setError("");
-    const bestie = savedAgentStore(session, scope).snapshot();
+    const unchanged = holdBestie(session, scope);
     try {
       if (!(await selectableAfterRefresh(session, winner)))
         setError(anotherDevice);
       // A Bestie chosen or removed meanwhile is newer, and stays.
-      else if (bestieUnchanged(session, scope, bestie))
-        await choose(winner, true, true);
+      else if (unchanged()) await choose(winner, true, true);
     } catch (reason) {
       setError(message(reason));
     } finally {

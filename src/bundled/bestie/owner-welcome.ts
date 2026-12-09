@@ -40,15 +40,20 @@ export async function selectableAfterRefresh(
   }
 }
 
-/** Whether the saved Bestie is still `agent`, or none when undefined, with
- * no newer choice or removal saving, so an automatic choice may replace it. */
-export function bestieUnchanged(
+/** Holds the saved Bestie, `agent` or else the current one: the check says
+ * whether it is still that one with no choice or removal made here since, so
+ * an automatic choice may replace it. */
+export function holdBestie(
   session: RelaySession,
   scope: string,
-  agent: string | undefined,
+  agent = savedAgentStore(session, scope).snapshot(),
 ) {
   const bestie = savedAgentStore(session, scope);
-  return bestie.snapshot() === agent && !bestie.saving();
+  const revision = bestie.revision();
+  return () =>
+    bestie.snapshot() === agent &&
+    bestie.revision() === revision &&
+    !bestie.saving();
 }
 
 /** Once the first hosted agent's verified DM `channel` is open, asks its
@@ -81,6 +86,7 @@ export function useOwnerWelcome({
     )
       return;
     attempted.add(id);
+    const unchanged = holdBestie(session, scope, agent);
     void (async () => {
       const { claimed, unclaimed } = await welcome
         .enqueue({
@@ -105,8 +111,7 @@ export function useOwnerWelcome({
         if (!(await selectableAfterRefresh(session, claimed)))
           throw new Error("The claimed agent isn't available yet.");
         // A Bestie chosen or removed meanwhile is newer, and stays.
-        if (!bestieUnchanged(session, scope, agent))
-          throw new Error("The Bestie changed.");
+        if (!unchanged()) throw new Error("The Bestie changed.");
         // Not greeted yet, so its own DM asks for the greeting.
         if (unclaimed) rememberFirstAgent(scope, claimed);
         await chooseDefaultAgent(session, scope, claimed);

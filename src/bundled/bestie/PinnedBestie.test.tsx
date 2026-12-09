@@ -786,6 +786,37 @@ describe("a first hosted agent", () => {
     },
   );
 
+  it("leaves a Bestie chosen again after another while the welcome was pending", async () => {
+    let record: string | null = null;
+    const f = await fixture({
+      hosted: true,
+      account: {
+        read: async () => record,
+        write: async (agent) => {
+          record = agent;
+        },
+      },
+    });
+    rememberFirstAgent(f.scope, pollen);
+    await chooseDefaultAgent(f.session, f.scope, pollen);
+    let answer!: (reason: unknown) => void;
+    f.enqueue.mockImplementation(
+      () => new Promise((_, reject) => (answer = reject)),
+    );
+    f.mount();
+    await waitFor(() => expect(f.enqueue).toHaveBeenCalledOnce());
+    await act(async () => {
+      await chooseDefaultAgent(f.session, f.scope, libraryOnly);
+      await chooseDefaultAgent(f.session, f.scope, pollen);
+    });
+    const refresh = vi.spyOn(f.session.agentChoices, "refresh");
+    await act(async () => answer(new AdoptExistingAgent(fizz)));
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(record).toBe(pollen);
+    expect(readView(f.scope, "solo:default-agent", null)).toBe(pollen);
+  });
+
   it("asks again on a later visit while the claimed agent is still missing", async () => {
     const f = await hostedFirst();
     f.hide(fizz);
