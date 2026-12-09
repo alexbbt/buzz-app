@@ -10,6 +10,8 @@ import {
   chooseDefaultAgent,
   clearDefaultAgent,
 } from "../../features/solo/default-agent";
+import { relayPartition } from "../../features/relay/partition";
+import { readView } from "../../shared/view-state";
 import { bestieFixture, cleanups, COMMUNITY } from "./testing";
 
 const native = vi.hoisted(() => ({ isTauri: () => true, invoke: vi.fn() }));
@@ -98,6 +100,47 @@ it("keeps the registered Bestie tab in sync with the account choice", async () =
   expect(tab?.when?.(agent)).toBe(true);
   await clearDefaultAgent(h.session(), h.session().scope);
   expect(tab?.when?.(agent)).toBe(false);
+});
+
+it("lets a first agent finished in Agents under a replacement key ask for its greeting", async () => {
+  const lost = "a1".repeat(32);
+  const replacement = "b2".repeat(32);
+  let made = lost;
+  let attests = 0;
+  const h = await bestieFixture(native.invoke, {
+    builderlab: (path) =>
+      path === "register-agent"
+        ? { status: 1, agent_id: `id-${made}`, agent_pubkey: made }
+        : path === "attest-agent"
+          ? { status: attests++ ? 1 : 99 }
+          : path === "update-agent"
+            ? {}
+            : undefined,
+  });
+  // The desktop app authorizes the agent with the owner's native key.
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const type = h.agents.types().find((item) => item.remote);
+  if (!type) throw new Error("Missing Builderlab type");
+  await expect(
+    h.agents.create({
+      type: type.key,
+      name: "My agent",
+      firstAgent: true,
+      config: {
+        instructions: "",
+        modelId: "model-a",
+        reasoningEffort: "low",
+        subject: "owner",
+      },
+    }),
+  ).rejects.toThrow("not confirmed");
+  const scope = relayPartition(COMMUNITY, h.viewer);
+  const receipt = (agent: string) =>
+    readView(scope, `bestie-first-agent.v1:${agent}`, null);
+  expect(receipt(lost)).toBeNull();
+  made = replacement;
+  expect((await h.agents.finish(lost)).pubkey).toBe(replacement);
+  expect(receipt(replacement)).toEqual({ channel: null });
 });
 
 it("opens the existing new-agent dialog from the chooser", async () => {

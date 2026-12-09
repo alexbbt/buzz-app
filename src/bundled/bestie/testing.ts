@@ -45,6 +45,8 @@ export async function bestieFixture(
       read(signal: AbortSignal): Promise<string | undefined>;
       write(agent: string | null, signal: AbortSignal): Promise<void>;
     };
+    /** Answers Builderlab agent endpoints, such as `register-agent`, by name. */
+    builderlab?: (path: string) => unknown;
   } = {},
 ) {
   const identity = keypair();
@@ -54,6 +56,8 @@ export async function bestieFixture(
     if (command === "identity_restore") return identity.pubkey;
     if (command === "nsec_backup_session" || command === "nsec_backup_retry")
       return;
+    if (command === "identity_prepare_remote_agent_authorization")
+      return ["auth", identity.pubkey, "", "f".repeat(128)];
     throw new Error(`Unexpected command ${command}`);
   });
   // An FI build: Builderlab signs in with the native NIP-FI session.
@@ -63,8 +67,10 @@ export async function bestieFixture(
   federated.request.mockImplementation(async ({ path: route }) => {
     const url = `https://builderlab.example${route}`;
     const path = route.split("/").at(-1) ?? "";
+    const answered = options.builderlab?.(path);
     let result: unknown;
-    if (path === "me")
+    if (answered !== undefined) result = answered;
+    else if (path === "me")
       result = {
         subject: "owner",
         email: "owner@example.com",
