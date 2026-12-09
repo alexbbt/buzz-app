@@ -1,4 +1,17 @@
-import { createContext, type ReactNode } from "react";
+import {
+  createContext,
+  type ComponentProps,
+  type PointerEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+
+export type PluginOverflowHandle = Pick<
+  ComponentProps<"button">,
+  "onClickCapture"
+> & {
+  onPointerDown(event: PointerEvent<HTMLButtonElement>, open: () => void): void;
+};
 
 export type PluginOverflowDrag = "idle" | "dragging" | "over";
 
@@ -8,5 +21,6 @@ export const PluginsSidebarContext = createContext<{
   fullList?: ReactNode;
   hasOverflow?: boolean | undefined;
   overflowDrag?: PluginOverflowDrag | undefined;
+  overflowHandle?: RefObject<PluginOverflowHandle | undefined>;
   setOverflowTarget?: ((node: HTMLButtonElement | null) => void) | undefined;
 }>({});

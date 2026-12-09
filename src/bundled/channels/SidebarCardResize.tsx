@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -10,6 +11,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { PluginsSidebarContext } from "../../features/sidebar/plugin-sidebar";
 import { readView, subscribeView, writeView } from "../../shared/view-state";
 import { EducationHint } from "../../shared/design-system/ui/EducationHint";
 import { NavigationItem } from "../../shared/design-system/ui/NavigationItem";
@@ -215,6 +217,7 @@ export function SidebarCardResize({
   away?: boolean;
   children: ReactNode;
 }) {
+  const { overflowHandle } = useContext(PluginsSidebarContext);
   const list = useRef<HTMLDivElement>(null);
   // While the rows are away the card keeps the height it had, and nothing
   // re-measures the empty rows.
@@ -263,6 +266,10 @@ export function SidebarCardResize({
   // unread was read elsewhere, or a new one arrived): focus moves to the grip
   // beside it, or the card's last row, or its heading, never onto the other
   // action, so Enter can't do something the person didn't choose.
+  const openSeeAll = (opener: HTMLButtonElement) => {
+    setHeldHeight(list.current?.offsetHeight ?? 0);
+    onSeeMore?.(opener);
+  };
   const rowFocused = useRef(false);
   const focusRow = {
     onFocus: () => {
@@ -486,10 +493,24 @@ export function SidebarCardResize({
                   </span>
                 }
                 {...focusRow}
-                onClick={(event) => {
-                  setHeldHeight(list.current?.offsetHeight ?? 0);
-                  onSeeMore?.(event.currentTarget);
-                }}
+                onPointerDown={
+                  overflowTargetRef
+                    ? (event) => {
+                        const opener = event.currentTarget;
+                        overflowHandle?.current?.onPointerDown(event, () =>
+                          openSeeAll(opener),
+                        );
+                      }
+                    : undefined
+                }
+                onClickCapture={
+                  overflowTargetRef
+                    ? (event) => {
+                        overflowHandle?.current?.onClickCapture?.(event);
+                      }
+                    : undefined
+                }
+                onClick={(event) => openSeeAll(event.currentTarget)}
               />
             )}
           </div>

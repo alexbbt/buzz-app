@@ -87,15 +87,18 @@ export function usePluginNavigation({
     [pins],
   );
   const unpinWithUndo = useCallback(
-    (id: string) => {
+    (ids: readonly string[]) => {
       const current = savedPluginPins() ?? pins ?? [];
-      const index = current.indexOf(id);
-      if (index < 0 || !savePluginPins(current.filter((pin) => pin !== id)))
+      const removed = new Set(ids);
+      const remaining = current.filter((id) => !removed.has(id));
+      if (remaining.length === current.length || !savePluginPins(remaining))
         return;
       return () => {
         const latest = [...(savedPluginPins() ?? [])];
-        if (latest.includes(id)) return;
-        latest.splice(index, 0, id);
+        current.forEach((id, index) => {
+          if (removed.has(id) && !latest.includes(id))
+            latest.splice(index, 0, id);
+        });
         savePluginPins(latest);
       };
     },

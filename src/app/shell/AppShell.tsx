@@ -1,6 +1,7 @@
 import {
   PluginsSidebarContext,
   type PluginOverflowDrag,
+  type PluginOverflowHandle,
 } from "../../features/sidebar/plugin-sidebar";
 import { useToastClearance } from "../../shared/design-system/ui/Toast";
 import { ActivityNavigationProvider } from "./ActivityNavigation";
@@ -128,7 +129,9 @@ function AppShellContent({
   pluginPins?: readonly string[] | undefined;
   reorderPluginPins?: ((ids: readonly string[]) => void) | undefined;
   changePluginPin?: ((id: string, pinned: boolean) => void) | undefined;
-  unpinPluginWithUndo?: ((id: string) => (() => void) | undefined) | undefined;
+  unpinPluginWithUndo?:
+    | ((ids: readonly string[]) => (() => void) | undefined)
+    | undefined;
   managePlugins?: (() => void) | undefined;
   sidebarAvailable?: boolean;
   communities: Communities;
@@ -283,6 +286,7 @@ function AppShellContent({
   const [overflowTarget, setOverflowTarget] =
     useState<HTMLButtonElement | null>(null);
   const [overflowDrag, setOverflowDrag] = useState<PluginOverflowDrag>("idle");
+  const overflowHandle = useRef<PluginOverflowHandle>(undefined);
   const overflowOrder = usePluginOverflowOrder();
   // Toggling the sidebar changes only this shell's own state. Keep the
   // navigation element stable across those renders so React skips the whole
@@ -321,6 +325,7 @@ function AppShellContent({
             !full && unpinPluginWithUndo
               ? {
                   target: overflowTarget,
+                  handle: overflowHandle,
                   onDrag: setOverflowDrag,
                 }
               : undefined
@@ -342,6 +347,7 @@ function AppShellContent({
             pluginPages.length > 0 && pageList([...pins, ...overflow], true),
           hasOverflow: pluginPages.length > sidebarPages.length,
           overflowDrag,
+          overflowHandle,
           setOverflowTarget,
         }}
       >

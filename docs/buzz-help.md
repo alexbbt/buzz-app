@@ -105,8 +105,9 @@ if that desktop app is up and running.
   drag a row or its ⋯ button to reorder it among pinned or unpinned pages,
   or use **Move up** or **Move down** from its menu. Drag an unpinned page
   above the divider to pin it, or drag a pinned page below the divider to
-  unpin it. You can also drop a pin from the card onto **See all**. Choose
-  **Undo** in the toast to restore its position. Then come **Solo**,
+  unpin it. In the card, drop a pin onto **See all**, or drag **See all** up
+  above pins to unpin them together. Choose **Undo** in the toast to restore
+  their positions. Drag **See all** down to open the full list. Then come **Solo**,
   **Favorites**, your workspaces (which organize groups of channels/chats/dms),
   **Team** and **Direct messages**, with "new" buttons for creating more of the
   same. Cards that plugins add, including extra Solo sections, start at the

@@ -107,6 +107,18 @@ test("pinned pages reorder by dragging and offer Unpin with the move actions", a
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(pinned).toHaveText(["Agents", "Reminders"]);
 
+  await dragBetween(page, seeAll, agents, async () => {
+    await expect(sidebar.locator('[data-edge="before"]')).toBeVisible();
+  });
+  const bulkNotice = page.locator("[data-sonner-toast]").filter({
+    has: page.getByText("Unpinned 2 plugins", { exact: true }),
+  });
+  await expect(bulkNotice).toBeVisible();
+  await expect(pinned).toHaveCount(0);
+  await page.clock.runFor(100);
+  await bulkNotice.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(pinned).toHaveText(["Agents", "Reminders"]);
+
   await expect(reminders).not.toHaveAttribute("aria-current", "page");
   const menuTrigger = sidebar.getByRole("button", {
     name: "More actions for Reminders",
@@ -202,7 +214,19 @@ test("See all becomes an unpin target when the entire list is pinned", async ({
   await expect(seeAll).toBeHidden();
   const grip = page.getByRole("separator", { name: /^Resize Plugins/ });
   await grip.press("ArrowUp");
-  await seeAll.click();
+  await expect(seeAll).toBeVisible();
+  const opener = await seeAll.boundingBox();
+  if (!opener) throw new Error("Expected a See all row");
+  const openerX = opener.x + opener.width / 2;
+  const openerY = opener.y + opener.height / 2;
+  await page.mouse.move(openerX, openerY);
+  await page.mouse.down();
+  await page.mouse.move(openerX, openerY + opener.height * 1.5, { steps: 8 });
+  await page.mouse.up();
+  await expect(
+    page.getByRole("button", { name: "Unpin Agents" }),
+  ).toBeAttached();
+  await page.clock.runFor(100);
   const divider = pages.getByRole("separator", {
     name: "Pinned and unpinned plugins",
   });
