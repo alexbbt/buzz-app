@@ -40,6 +40,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 async function fixture(subject = "account-a") {
@@ -236,8 +237,37 @@ it.each([401, 403])(
     expect(await h.remote.reregister?.(again)).toEqual({ pubkey });
     const keys = h.bodies().map((body) => body.idempotency_key);
     expect(keys).toEqual(Array(4).fill(keys[0]));
+    h.request.mockResolvedValueOnce(response({}, status));
+    await expect(h.remote.reregister?.(again)).rejects.toThrow();
+    // Past the replay window, it is attested as the agent it made.
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 7 * 86_400_000);
+    h.request.mockClear();
+    h.request.mockResolvedValue(response(registration));
+    expect(await h.remote.reregister?.(again)).toEqual({ pubkey });
+    expect(h.request).not.toHaveBeenCalled();
+    h.request.mockResolvedValue(response({ status: 1 }));
+    await h.remote.activate({ ...provision, pubkey, auth: proof });
+    expect(h.request.mock.calls[0]?.[0].url).toMatch(/\/attest-agent$/);
+    expect(h.bodies()[0]).toMatchObject({ agent_pubkey: pubkey });
   },
 );
+
+it("attests a first agent whose saved creation has no recorded age once its pending one is gone, never registering it again", async () => {
+  const h = await fixture();
+  h.request.mockResolvedValueOnce(response(registration));
+  await h.remote.provision({ ...provision, firstAgent: true });
+  // As an earlier build saved it.
+  const key = `buzz.builderlab.adapter-identity.v1:${pubkey}`;
+  const saved = JSON.parse(storage.get(key) ?? "{}");
+  delete saved.registration.createdAt;
+  storage.set(key, JSON.stringify(saved));
+  for (const pending of pendingCreations()) storage.delete(pending);
+  h.request.mockClear();
+  expect(await h.remote.reregister?.({ ...provision, pubkey })).toEqual({
+    pubkey,
+  });
+  expect(h.request).not.toHaveBeenCalled();
+});
 
 it("signs in before reading a saved agent to resume its setup", async () => {
   const h = await fixture();

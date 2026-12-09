@@ -4,11 +4,13 @@ const RETRY_WINDOW = 7 * 24 * 60 * 60 * 1000 - 5 * 60 * 1000;
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-/** A replay sends the picture it was first sent with; Beekeeper refuses a different one. */
+/** A replay sends the picture it was first sent with; Beekeeper refuses a
+ * different one. `createdAt` is absent from intents saved by older builds. */
 export type RegistrationIntent = Readonly<{
   storageKey: string;
   key: string;
   picture?: string;
+  createdAt?: number;
 }>;
 
 /** Persist only the intent, never the credential or owner proof. */
@@ -53,6 +55,7 @@ export function registrationIntent(
       storageKey,
       key: saved.key,
       ...(saved.picture ? { picture: saved.picture } : {}),
+      createdAt: saved.createdAt,
     };
   }
   const key = crypto.randomUUID();
@@ -66,21 +69,28 @@ export function registrationIntent(
       "Could not save the pending creation. No new agent was registered.",
     );
   }
-  return { storageKey, key, ...(picture ? { picture } : {}) };
+  return { storageKey, key, ...(picture ? { picture } : {}), createdAt: now };
 }
 
-/** Whether `intent` is still pending but too old for Beekeeper to replay. */
+/** Whether `intent` may be too old for Beekeeper to replay: by its own age,
+ * else, for an intent saved without one, by its pending creation's. An age
+ * neither records can't be shown to be inside the window. */
 export function registrationExpired(intent: RegistrationIntent) {
-  try {
-    const saved = JSON.parse(localStorage.getItem(intent.storageKey) ?? "null");
-    return (
-      saved?.key === intent.key &&
-      Number.isFinite(saved.createdAt) &&
-      Date.now() - saved.createdAt >= RETRY_WINDOW
-    );
-  } catch {
-    return false;
-  }
+  let createdAt = intent.createdAt;
+  if (createdAt === undefined)
+    try {
+      const saved = JSON.parse(
+        localStorage.getItem(intent.storageKey) ?? "null",
+      );
+      if (saved?.key === intent.key) createdAt = saved.createdAt;
+    } catch {
+      // Unreadable, so its age is unknown.
+    }
+  return (
+    typeof createdAt !== "number" ||
+    !Number.isFinite(createdAt) ||
+    Date.now() - createdAt >= RETRY_WINDOW
+  );
 }
 
 export function clearRegistration(intent: RegistrationIntent) {
