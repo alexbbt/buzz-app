@@ -47,6 +47,7 @@ import type {
   AgentUpdateRequest,
 } from "../../features/agents/service";
 import { compactAt } from "../../features/agents/compact-at";
+import { AdoptExistingAgent } from "../../features/agents/adopt-existing-agent";
 import { AgentSaveFooter } from "../../features/agents/AgentSaveButton";
 import {
   applySettingsProposal,
@@ -294,6 +295,8 @@ export function AgentCreateDialog({
   openSettings,
   hostedInstructions,
   hostedName,
+  firstAgent,
+  onAdopted,
 }: {
   agents: Agents;
   types: readonly RegisteredAgentType[];
@@ -312,6 +315,12 @@ export function AgentCreateDialog({
   /** A name a new agent starts with when the form opens on a remote (hosted)
    * harness and nothing else supplies one. */
   hostedName?: string | undefined;
+  /** Makes this the owner's first agent, which a hosted provider may reserve
+   * per owner and community; a local harness ignores it. */
+  firstAgent?: true | undefined;
+  /** Called, instead of showing an error, when the provider already has an
+   * agent for this first one, with its key. The dialog is then done. */
+  onAdopted?(pubkey: string): void;
   /** Edits `agent` instead, starting from its settings with the request's
    * changes. */
   update?: Readonly<{
@@ -673,6 +682,7 @@ export function AgentCreateDialog({
         type: type.key,
         name: name.trim(),
         ...(picture ? { picture } : {}),
+        ...(firstAgent && type.remote ? { firstAgent } : {}),
         ...(settings
           ? { config: settings.config }
           : config !== undefined
@@ -696,6 +706,8 @@ export function AgentCreateDialog({
         );
     } catch (reason) {
       setPending(false);
+      if (reason instanceof AdoptExistingAgent && onAdopted)
+        return onAdopted(reason.pubkey);
       if (settings) throw reason;
       setError(message(reason));
     }

@@ -155,6 +155,7 @@ import {
   type AgentReads,
 } from "./reads";
 import { providerNamed, subscribeProviderNamed } from "./provider-name";
+import { adoption } from "./adopt-existing-agent";
 import { type CancelTurnStatus, ControlUnanswered } from "./agent-control";
 import { AgentInbox } from "./inbox";
 import { createToolOperation, type AgentToolProvider } from "./tool-operation";
@@ -1587,20 +1588,26 @@ export type AgentType<Config = unknown> = {
  * must be safe to repeat. `community` is the agent's `wss://` community. */
 export type RemoteAgentType = Readonly<{
   /** Makes the agent and resolves with its pubkey and the picture it was
-   * made with, which a retried creation keeps. Not yet its owner's. */
+   * made with, which a retried creation keeps. Not yet its owner's. For a
+   * `firstAgent`, a provider that reserves one per owner and community may
+   * instead throw `AdoptExistingAgent` with the winner's key, having made
+   * nothing. */
   provision(
     input: Readonly<{
       name: string;
       /** An HTTPS image URL. */
       picture?: string;
       community: string;
+      firstAgent?: true;
       config?: unknown;
       signal: AbortSignal;
     }>,
   ): Promise<Readonly<{ pubkey: string; picture?: string }>>;
   /** Hands over the owner's attestation (NIP-OA), which the agent attaches to
    * what it signs. The provider publishes its profile with the name and
-   * picture it was made with, and starts it. */
+   * picture it was made with, and starts it. For a first agent that lost the
+   * reservation it throws `AdoptExistingAgent` with the winner's key instead,
+   * and leaves this agent for the provider to expire. */
   activate(
     input: Readonly<{
       pubkey: string;
@@ -1918,6 +1925,9 @@ export type NewAgent = Readonly<{
   /** Its starting config, from the type's `Create`; else the type's defaults.
    * Hosted setup retains it until the provider has applied it. */
   config?: unknown;
+  /** Onboarding an owner's first agent: a hosted provider may reserve it per
+   * owner and community, so a second device ends in `AdoptExistingAgent`. */
+  firstAgent?: true;
   /** The community the caller prepared it for, such as where `picture` was
    * uploaded. `create` writes nothing, with `CommunityChanged`, if another
    * one is selected. */
@@ -6126,7 +6136,14 @@ export class AgentsService extends Service implements Agents {
     return value;
   };
 
-  async create({ type, name, picture, config, community }: NewAgent) {
+  async create({
+    type,
+    name,
+    picture,
+    config,
+    community,
+    firstAgent,
+  }: NewAgent) {
     if (!name.trim()) throw new Error("Name the agent");
     // Checked against the store, not a rendered prop; every write below
     // reads the same selection in this same turn.
@@ -6163,7 +6180,14 @@ export class AgentsService extends Service implements Agents {
           );
         return this.finish(pending.pubkey);
       }
-      return this.provision(type, remote, name.trim(), listed, config);
+      return this.provision(
+        type,
+        remote,
+        name.trim(),
+        listed,
+        config,
+        firstAgent,
+      );
     }
     return this.add(
       type,
@@ -6585,16 +6609,22 @@ export class AgentsService extends Service implements Agents {
     name: string,
     picture: string | undefined,
     config?: unknown,
+    firstAgent?: true,
   ) {
     const binding = this.selectedBinding();
     const community = wssOf(binding.origin);
-    const { pubkey, picture: made } = await remote.provision({
-      name,
-      ...(picture ? { picture } : {}),
-      community,
-      ...(config !== undefined ? { config } : {}),
-      signal: binding.controller.signal,
-    });
+    const { pubkey, picture: made } = await remote
+      .provision({
+        name,
+        ...(picture ? { picture } : {}),
+        community,
+        ...(config !== undefined ? { config } : {}),
+        ...(firstAgent ? { firstAgent } : {}),
+        signal: binding.controller.signal,
+      })
+      .catch((reason) => {
+        throw adoption(reason) ?? reason;
+      });
     if (typeof pubkey !== "string" || !/^[0-9a-f]{64}$/.test(pubkey))
       throw new Error("The provider did not return the agent's key");
     if (
@@ -6640,14 +6670,25 @@ export class AgentsService extends Service implements Agents {
     const auth = await this.authorize(pubkey, signal);
     if (auth[1] !== setup.owner)
       throw new Error("Sign in as the agent's owner to finish its setup");
-    await remote.activate({
-      pubkey,
-      name: setup.name,
-      community: setup.relay,
-      auth,
-      ...(setup.config !== undefined ? { config: setup.config } : {}),
-      signal,
-    });
+    try {
+      await remote.activate({
+        pubkey,
+        name: setup.name,
+        community: setup.relay,
+        auth,
+        ...(setup.config !== undefined ? { config: setup.config } : {}),
+        signal,
+      });
+    } catch (reason) {
+      const winner = adoption(reason);
+      if (!winner) throw reason;
+      if (winner.pubkey === pubkey)
+        throw new Error("The provider named this agent as the existing one");
+      await this.writeUnfinished(
+        this.unfinished.filter((entry) => entry.pubkey !== pubkey),
+      );
+      throw winner;
+    }
     // Live at its provider, it no longer offers what a failed Delete did.
     this.strand(binding.scope, pubkey);
     const { picture } = setup;

@@ -20,21 +20,31 @@ import { FIRST_AGENT_NAME, ONBOARDING_INSTRUCTIONS } from "./onboarding";
 vi.mock("../agents/AgentCreateDialog", () => ({
   AgentCreateDialog: ({
     onCreated,
+    onAdopted,
     hostedInstructions,
     hostedName,
+    firstAgent,
   }: {
     onCreated(agent: { pubkey: string }): void;
+    onAdopted?(pubkey: string): void;
     hostedInstructions?: string;
     hostedName?: string;
+    firstAgent?: true;
   }) => (
-    <button
-      type="button"
-      data-hosted-instructions={hostedInstructions}
-      data-hosted-name={hostedName}
-      onClick={() => onCreated({ pubkey: pollen })}
-    >
-      Finish creation
-    </button>
+    <>
+      <button
+        type="button"
+        data-hosted-instructions={hostedInstructions}
+        data-hosted-name={hostedName}
+        data-first-agent={firstAgent}
+        onClick={() => onCreated({ pubkey: pollen })}
+      >
+        Finish creation
+      </button>
+      <button type="button" onClick={() => onAdopted?.(pollen)}>
+        Adopt existing
+      </button>
+    </>
   ),
 }));
 
@@ -306,6 +316,7 @@ it("warns after creating a hosted agent without automatically saving it as Besti
   // Only a first agent starts with onboarding instructions and a name.
   expect(finish).not.toHaveAttribute("data-hosted-instructions");
   expect(finish).not.toHaveAttribute("data-hosted-name");
+  expect(finish).not.toHaveAttribute("data-first-agent");
   expect(type.remote.welcome.claim).not.toHaveBeenCalled();
   await user.click(finish);
   await screen.findByRole("alertdialog", {
@@ -390,6 +401,7 @@ it("offers first-agent setup only after a complete successful inventory read", a
     ONBOARDING_INSTRUCTIONS,
   );
   expect(finish).toHaveAttribute("data-hosted-name", FIRST_AGENT_NAME);
+  expect(finish).toHaveAttribute("data-first-agent", "true");
   expect(f.session.mainAgent?.write).not.toHaveBeenCalled();
 });
 
@@ -424,6 +436,46 @@ it("opens the agent another device claimed, even if it appears only on a later r
     screen.queryByRole("button", { name: "Finish creation" }),
   ).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Use as bestie" }));
+  await waitFor(() =>
+    expect(f.session.mainAgent?.write).toHaveBeenCalledWith(pollen),
+  );
+});
+
+it("saves the agent another device won the first-agent reservation with, once it appears, without asking again", async () => {
+  const f = fixture(async () => {}, [], "hosted");
+  const reads = appearsOnRead(f, 2);
+  f.mount();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Create an agent" }));
+  await user.click(screen.getByRole("button", { name: "Adopt existing" }));
+  await waitFor(
+    () => expect(f.session.mainAgent?.write).toHaveBeenCalledWith(pollen),
+    slow,
+  );
+  expect(reads()).toBe(2);
+  expect(
+    screen.queryByRole("button", { name: "Adopt existing" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+});
+
+it("offers Try again, never a second creation, while the adopted agent is missing", async () => {
+  const f = fixture(async () => {}, [], "hosted");
+  const reads = appearsOnRead(f, 4);
+  f.mount();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Create an agent" }));
+  await user.click(screen.getByRole("button", { name: "Adopt existing" }));
+  expect(await screen.findByRole("alert", {}, slow)).toHaveTextContent(
+    "isn’t available yet",
+  );
+  expect(reads()).toBe(3);
+  expect(
+    screen.queryByRole("button", { name: "Finish creation" }),
+  ).not.toBeInTheDocument();
+  expect(f.session.mainAgent?.write).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() =>
     expect(f.session.mainAgent?.write).toHaveBeenCalledWith(pollen),
   );

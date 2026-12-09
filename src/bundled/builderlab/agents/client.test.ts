@@ -713,6 +713,99 @@ it("registers with a picture and replays it unchanged", async () => {
   // Beekeeper refuses a replay whose picture differs from the first request.
   expect(bodies[1]).toEqual(bodies[0]);
 });
+const community = "wss://community.example";
+const body = (h: Awaited<ReturnType<typeof fixture>>, call: number) =>
+  JSON.parse(vi.mocked(h.host.request).mock.calls[call]?.[0].body ?? "{}");
+it("asks for a first agent's reservation only when onboarding one", async () => {
+  const h = await fixture();
+  vi.mocked(h.host.request).mockResolvedValue(
+    response({
+      status: 1,
+      agent_id: row.agent_id,
+      agent_pubkey: row.agent_pubkey,
+    }),
+  );
+  await h.client.register("Helper", h.signal, h.retain);
+  await h.client.register("Second", h.signal, h.retain, undefined, {
+    community,
+  });
+  expect(body(h, 0)).not.toHaveProperty("first_agent");
+  expect(body(h, 0)).not.toHaveProperty("community_url");
+  expect(body(h, 1)).toMatchObject({
+    first_agent: true,
+    community_url: community,
+  });
+});
+it.each([
+  ["number", 7],
+  ["name", "REGISTER_AGENT_STATUS_USE_EXISTING"],
+])(
+  "adopts the winner's agent when registration answers USE_EXISTING as a %s",
+  async (_, status) => {
+    const h = await fixture();
+    vi.mocked(h.host.request)
+      .mockResolvedValueOnce(
+        response({ status, agent_id: "other", agent_pubkey: viewer }),
+      )
+      .mockResolvedValue(
+        response({
+          status: 1,
+          agent_id: row.agent_id,
+          agent_pubkey: row.agent_pubkey,
+        }),
+      );
+    await expect(
+      h.client.register("Helper", h.signal, h.retain, undefined, { community }),
+    ).rejects.toMatchObject({ pubkey: viewer });
+    expect(h.retain).not.toHaveBeenCalled();
+    // Nothing was made, so the same name registers afresh.
+    await h.client.register("Helper", h.signal, h.retain, undefined, {
+      community,
+    });
+    expect(body(h, 1).idempotency_key).not.toBe(body(h, 0).idempotency_key);
+  },
+);
+it("rejects an adopted agent without a valid key", async () => {
+  const h = await fixture();
+  vi.mocked(h.host.request).mockResolvedValue(
+    response({ status: 7, agent_id: "other", agent_pubkey: "short" }),
+  );
+  await expect(
+    h.client.register("Helper", h.signal, h.retain, undefined, { community }),
+  ).rejects.toThrow("invalid existing agent");
+  vi.mocked(h.host.request)
+    .mockResolvedValueOnce(bound())
+    .mockResolvedValueOnce(response({ status: 12, agent_id: "other" }));
+  await expect(
+    h.client.activate(row.agent_pubkey, proof, community, h.signal),
+  ).rejects.toThrow("invalid existing agent");
+});
+it("does not adopt an agent for an ordinary creation", async () => {
+  const h = await fixture();
+  vi.mocked(h.host.request).mockResolvedValue(
+    response({ status: 7, agent_id: "other", agent_pubkey: viewer }),
+  );
+  await expect(h.client.register("Helper", h.signal, h.retain)).rejects.toThrow(
+    "Creation was not confirmed",
+  );
+});
+it.each([
+  ["number", 12],
+  ["name", "ATTEST_AGENT_STATUS_FIRST_AGENT_TAKEN"],
+])(
+  "adopts the winner's agent when attestation answers FIRST_AGENT_TAKEN as a %s",
+  async (_, status) => {
+    const h = await fixture();
+    vi.mocked(h.host.request)
+      .mockResolvedValueOnce(bound())
+      .mockResolvedValueOnce(
+        response({ status, agent_id: "other", agent_pubkey: viewer }),
+      );
+    await expect(
+      h.client.activate(row.agent_pubkey, proof, community, h.signal),
+    ).rejects.toMatchObject({ pubkey: viewer });
+  },
+);
 it.each([
   ["https://a.example/1.png", "https://a.example/1.png"],
   [undefined, ""],

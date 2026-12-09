@@ -4,6 +4,7 @@ import { retryRead } from "../../../features/relay/read-retry";
 import { invoke } from "@tauri-apps/api/core";
 import { nativeIdentityEnabled } from "../../../features/identity/service";
 import type { WelcomeClaim } from "../../../features/agents/service";
+import { AdoptExistingAgent } from "../../../features/agents/adopt-existing-agent";
 import type {
   HostResponse,
   NipOaAuthorization,
@@ -127,6 +128,22 @@ function resultStatus(value: unknown) {
     : typeof value === "number"
       ? value
       : "";
+}
+
+/** Whether a protobuf status is `number` or a name ending in `suffix`. */
+const statusIs = (value: unknown, number: number, suffix: string) =>
+  value === number || (typeof value === "string" && value.endsWith(suffix));
+
+const USE_EXISTING = 7;
+const FIRST_AGENT_TAKEN = 12;
+
+/** The agent that already won a first agent's reservation, from a response
+ * that names it. */
+function existingAgent(result: Record<string, unknown>) {
+  const pubkey = result.agent_pubkey;
+  if (typeof pubkey !== "string" || !/^[0-9a-f]{64}$/.test(pubkey))
+    throw new Error("Builderlab returned an invalid existing agent.");
+  return new AdoptExistingAgent(pubkey);
 }
 
 function agentStatus(value: unknown): RemoteAgent["status"] {
@@ -408,6 +425,8 @@ export function createAgentClient(
       },
       signal,
     );
+    if (statusIs(result.status, FIRST_AGENT_TAKEN, "FIRST_AGENT_TAKEN"))
+      throw existingAgent(result);
     if (![1, "ACTIVE"].includes(resultStatus(result.status)))
       throw new Error(
         `Agent setup was not confirmed (${
@@ -738,6 +757,9 @@ export function createAgentClient(
         intent: RegistrationIntent,
       ) => void,
       picture?: string,
+      /** Onboarding an owner's first agent in `community`, which Builderlab
+       * may already have one for. */
+      first?: Readonly<{ community: string }>,
     ): Promise<RemoteAgent & Readonly<{ picture?: string }>> {
       signal.throwIfAborted();
       const agentName = name.trim();
@@ -759,6 +781,9 @@ export function createAgentClient(
           {
             agent_name: agentName,
             ...(intent.picture ? { agent_picture_url: intent.picture } : {}),
+            ...(first
+              ? { first_agent: true, community_url: first.community }
+              : {}),
             idempotency_key: intent.key,
           },
           signal,
@@ -776,6 +801,10 @@ export function createAgentClient(
           );
         }
         throw error;
+      }
+      if (first && statusIs(result.status, USE_EXISTING, "USE_EXISTING")) {
+        clearRegistration(intent);
+        throw existingAgent(result);
       }
       const status = resultStatus(result.status);
       const rejected = new Map<string | number, string>([

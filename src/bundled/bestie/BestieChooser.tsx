@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Agents } from "../../features/agents/service";
 import { useAgentChoices } from "../../features/agents/use-choices";
 import { useAgents } from "../../features/agents/react";
@@ -24,6 +24,8 @@ import { EmptyBestieAvatar } from "./EmptyBestieAvatar";
 
 const message = (reason: unknown) =>
   reason instanceof Error ? reason.message : String(reason);
+const anotherDevice =
+  "Your agent from another device isn’t available yet. Try again.";
 const chooseInstruction = "Choose an eligible agent or create a new one:";
 
 /** The one Bestie selection owner, shared by first setup and stale-choice recovery. */
@@ -50,6 +52,7 @@ export function BestieChooser({
   const [firstCreation, setFirstCreation] = useState(false);
   const [selected, setSelected] = useState("");
   const [created, setCreated] = useState("");
+  const adopted = useRef("");
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [claiming, setClaiming] = useState(false);
@@ -105,7 +108,7 @@ export function BestieChooser({
     setError("");
     try {
       await session.agentChoices.refresh(true, { fresh: true });
-      if (created) await choose(created, true);
+      if (created) await choose(created, true, created === adopted.current);
     } catch (reason) {
       setError(message(reason));
     } finally {
@@ -130,6 +133,26 @@ export function BestieChooser({
         };
     }
     return undefined;
+  };
+  /** Continues with the agent another device won the first-agent
+   * reservation with, once it is available here, as it is the owner's
+   * already-authorized first agent. */
+  const adopt = async (winner: string) => {
+    setCreating(false);
+    adopted.current = winner;
+    followProviderName(scope, winner);
+    setCreated(winner);
+    setRefreshing(true);
+    setError("");
+    try {
+      if (await selectableAfterRefresh(session, winner))
+        await choose(winner, true, true);
+      else setError(anotherDevice);
+    } catch (reason) {
+      setError(message(reason));
+    } finally {
+      setRefreshing(false);
+    }
   };
   const available = choices.selectable;
   const keys = available.map((agent) => agent.pubkey);
@@ -275,9 +298,7 @@ export function BestieChooser({
                     if (claimed?.here) return void choose(claimed.agent);
                     if (claimed) {
                       setCreated(claimed.agent);
-                      setError(
-                        "Your agent from another device isn’t available yet. Try again.",
-                      );
+                      setError(anotherDevice);
                       return;
                     }
                   }
@@ -325,6 +346,8 @@ export function BestieChooser({
             firstCreation ? ONBOARDING_INSTRUCTIONS : undefined
           }
           hostedName={firstCreation ? FIRST_AGENT_NAME : undefined}
+          firstAgent={firstCreation ? true : undefined}
+          onAdopted={(winner) => void adopt(winner)}
           onClose={() => setCreating(false)}
           onCreated={(agent) => {
             if (firstCreation) rememberFirstAgent(scope, agent.pubkey);

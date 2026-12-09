@@ -271,9 +271,13 @@ its inline error with **Try again** rather than the create form. If the
 provider keeps a claim for another agent after this device enqueued, that
 agent becomes Bestie and its DM opens, with no confirmation, once it is
 available; if it never appears, the DM stays and this device asks again on a
-later visit. This converges devices on one DM; it does not stop two devices
-that both read before either claims from each creating an agent. The one that
-lost the race is left as it is, and the owner can delete it.
+later visit. This converges devices on one DM. First-agent registration is
+reserved per owner and community when the provider supports it, so a second
+device adopts the first device's agent (shown as Bestie once available, else
+the inline error with **Try again**) instead of creating one; without provider
+support two devices that both read before either claims can still each create
+an agent. The one that lost the race is left as it is, and the owner can delete
+it.
 The agent the claim names is then shown, here and in Agents, under the name its
 provider publishes in its verified profile, so a rename by reply or later
 follows; this is its name only, kept on this device, nothing is written to its

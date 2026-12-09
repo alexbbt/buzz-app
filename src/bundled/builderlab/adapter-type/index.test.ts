@@ -139,6 +139,26 @@ it("rejects missing, unsupported, and different-account creation settings before
   expect(h.request).not.toHaveBeenCalled();
 });
 
+it("reserves a first agent for its community, and adopts the winner without configuring a loser", async () => {
+  const h = await fixture();
+  const winner = "cd".repeat(32);
+  h.request.mockResolvedValueOnce(response(registration));
+  await h.remote.provision({ ...provision, firstAgent: true });
+  expect(h.bodies()[0]).toMatchObject({
+    first_agent: true,
+    community_url: provision.community,
+  });
+  h.request.mockResolvedValueOnce(
+    response({ status: 12, agent_id: "other", agent_pubkey: winner }),
+  );
+  await expect(
+    h.remote.activate({ ...provision, pubkey, auth: proof }),
+  ).rejects.toMatchObject({ pubkey: winner });
+  expect(
+    h.request.mock.calls.map(([input]) => input.url.split("/").at(-1)),
+  ).toEqual(["register-agent", "attest-agent"]);
+});
+
 it("saves all creation settings only after attestation and propagates a failed save", async () => {
   const h = await fixture();
   h.request.mockResolvedValueOnce(response(registration));

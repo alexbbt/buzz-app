@@ -51,6 +51,7 @@ import {
   setModelRouters,
 } from "../../features/agents/model-routes";
 import { AgentCreateDialog } from "./AgentCreateDialog";
+import { AdoptExistingAgent } from "../../features/agents/adopt-existing-agent";
 import { Select } from "../../shared/design-system/ui/Select";
 
 vi.mock("../../features/profiles/avatar-upload", async (actual) => ({
@@ -197,6 +198,7 @@ function setup(
   community?: string,
   request?: AgentCreationRequest,
   hosted?: { instructions: string; name: string },
+  first?: { onAdopted(pubkey: string): void },
 ) {
   const agents = {
     ...noAvatarSources,
@@ -216,6 +218,7 @@ function setup(
       {...(request && { request })}
       hostedInstructions={hosted?.instructions}
       hostedName={hosted?.name}
+      {...(first && { firstAgent: true as const, onAdopted: first.onAdopted })}
     />,
   );
   const dialog = screen.getByRole("dialog", { name: "Create agent" });
@@ -2269,6 +2272,42 @@ it("fills an empty, untouched name when switching to a hosted harness, and keeps
   await third.user.clear(field);
   await pick(third.user, third.dialog, "Hosted");
   expect(field).toHaveValue("");
+});
+
+it("marks only a hosted creation as the first agent, and hands an adopted agent on without an error", async () => {
+  const onAdopted = vi.fn();
+  const winner = "9".repeat(64);
+  const hostedType = carrying("test/hosted", "Hosted", true);
+  const localType = carrying("test/local", "Local", false);
+  const hosted = { instructions: "Greet once.", name: "My agent" };
+  const adopted = setup(
+    [hostedType, localType],
+    async () => {
+      throw new AdoptExistingAgent(winner);
+    },
+    undefined,
+    undefined,
+    hosted,
+    { onAdopted },
+  );
+  await adopted.user.click(createButton());
+  await adopted.user.click(screen.getByRole("button", { name: "Let’s go" }));
+  await waitFor(() => expect(onAdopted).toHaveBeenCalledWith(winner));
+  expect(adopted.agents.create).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "test/hosted", firstAgent: true }),
+  );
+  expect(adopted.onCreated).not.toHaveBeenCalled();
+  expect(within(adopted.dialog).queryByRole("alert")).not.toBeInTheDocument();
+  cleanup();
+  const local = setup([localType], undefined, undefined, undefined, undefined, {
+    onAdopted,
+  });
+  await local.user.type(within(local.dialog).getByLabelText("Name"), "Nova");
+  await local.user.click(createButton());
+  await waitFor(() => expect(local.onCreated).toHaveBeenCalled());
+  expect(local.agents.create.mock.calls[0]?.[0]).not.toHaveProperty(
+    "firstAgent",
+  );
 });
 
 it("preserves the existing avatar and requested name when saving a proposed update", async () => {
