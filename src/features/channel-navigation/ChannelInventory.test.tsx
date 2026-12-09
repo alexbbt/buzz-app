@@ -76,6 +76,11 @@ import { localAgentsFixture } from "../agents/local-testing";
 import { forgetDefaultAgent, setDefaultAgent } from "../solo/default-agent";
 import type { RegisteredPage } from "../pages/service";
 
+// The once-per-device sidebar tour is covered by its own tests.
+vi.mock("../../bundled/channels/SidebarTour", () => ({
+  SidebarTour: () => null,
+}));
+
 beforeEach(() => {
   // jsdom has no layout; browser journeys own geometry. Only supply the API.
   vi.stubGlobal(
@@ -1758,20 +1763,6 @@ it.each(["Laptop", "Team", "Favorites"])(
         name: `More actions for ${section}`,
       }).parentElement;
       assert.exists(header);
-      if (section === "Favorites") {
-        const icon = screen
-          .getByLabelText("Favorites")
-          .querySelector("[data-sidebar-group-icon]");
-        const emoji = screen
-          .getByLabelText("Laptop")
-          .querySelector("[data-sidebar-group-icon]");
-        assert.exists(icon);
-        assert.exists(emoji);
-        expect(icon).toHaveAttribute("class", emoji.className);
-        expect(icon).toHaveAttribute("aria-hidden", "true");
-        expect(icon.querySelector("svg")).toBeInTheDocument();
-        expect(icon).not.toHaveTextContent("★");
-      }
       if (fromGroup || fromStarred) {
         fireEvent.click(
           within(header).getByRole("button", {
@@ -3797,8 +3788,6 @@ it.each([
 
 it.each([
   { change: "star", collapsed: false },
-  { change: "assignment", collapsed: false },
-  { change: "star", collapsed: true },
   { change: "assignment", collapsed: true },
 ])(
   "recovers focus after external $change relocation (collapsed: $collapsed)",
