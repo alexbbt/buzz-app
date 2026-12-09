@@ -85,7 +85,11 @@ import {
   bestieInlineRoute,
   bestieInlineTarget,
 } from "./routes";
-import { FirstAgentWelcome, useFirstAgentWelcome } from "./FirstAgentWelcome";
+import {
+  FirstAgentWelcome,
+  useFirstAgentWelcome,
+  useProviderGreets,
+} from "./FirstAgentWelcome";
 import { useOwnerWelcome } from "./owner-welcome";
 import styles from "./PinnedBestie.module.css";
 
@@ -117,7 +121,9 @@ export function BestieConversation({
 }) {
   const bestie = agent.name;
   const welcome = useFirstAgentWelcome(scope, agent.pubkey, channel.id);
-  const provider = useAgent(agents, agent.pubkey)?.type?.remote?.welcome;
+  const greets = useProviderGreets(scope, agent.pubkey);
+  const remote = useAgent(agents, agent.pubkey)?.type?.remote?.welcome;
+  const provider = greets ? remote : undefined;
   useOwnerWelcome({
     session,
     scope,

@@ -835,7 +835,7 @@ describe("a first hosted agent", () => {
   });
 });
 
-it("does not ask a provider to greet a local first agent or a hosted one not just created", async () => {
+it("does not ask a provider to greet a local first agent, a hosted one not just created, or one an older build welcomed", async () => {
   const local = await fixture();
   rememberFirstAgent(local.scope, pollen);
   local.choose(pollen);
@@ -850,6 +850,19 @@ it("does not ask a provider to greet a local first agent or a hosted one not jus
   hosted.mount();
   await screen.findByRole("textbox", { name: "Message Pollen" });
   expect(hosted.enqueue).not.toHaveBeenCalled();
+  cleanup();
+  // A build before provider welcomes kept only this receipt for a first
+  // agent of any harness, and showed it the local welcome.
+  const upgraded = await fixture({ hosted: true });
+  writeView(upgraded.scope, `bestie-first-agent.v1:${pollen}`, {
+    channel: null,
+  });
+  upgraded.choose(pollen);
+  upgraded.mount();
+  expect(
+    await screen.findByRole("article", { name: "Welcome to Buzz" }),
+  ).toBeVisible();
+  expect(upgraded.enqueue).not.toHaveBeenCalled();
 });
 
 it("reuses an existing DM and its ordinary draft after leaving and reopening Bestie", async () => {

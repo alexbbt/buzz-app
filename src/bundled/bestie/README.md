@@ -263,7 +263,9 @@ which asks for a name; the owner replies “Call yourself <name>” and the
 provider renames the agent and offers one setup step. Buzz sends no hello and
 parses no name, and shows no local welcome for such an agent. This needs
 provider support: without it, or if the call fails, nothing is shown and the
-DM simply opens. Before creating a first hosted agent, the chooser reads the
+DM simply opens. Only a first agent this setup made, or adopted from another
+device, is greeted so: one an older build made keeps its local welcome and is
+never sent to the provider. Before creating a first hosted agent, the chooser reads the
 owner's existing claim. If its agent is available it is offered as Bestie
 (with the usual remote-agent confirmation) instead of creating a new one; if
 it isn't in the inventory yet, the chooser reads again a few times, then shows

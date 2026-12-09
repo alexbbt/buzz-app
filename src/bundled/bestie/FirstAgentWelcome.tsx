@@ -16,11 +16,24 @@ import {
 import styles from "./PinnedBestie.module.css";
 
 const key = (agent: string) => `bestie-first-agent.v1:${agent}`;
+// Builds before provider welcomes kept only the receipt above, for a first
+// agent of any harness, so only this marks one its provider may greet.
+const greetingKey = (agent: string) => `bestie-provider-welcome.v1:${agent}`;
 
 /** Capture creation provenance before the saved choice can unmount its chooser.
  * Optional local decoration: storage failure must not block agent creation. */
 export function rememberFirstAgent(scope: string, agent: string) {
   writeView(scope, key(agent), { channel: null });
+  writeView(scope, greetingKey(agent), true);
+}
+
+/** Whether this build's first-agent setup made `agent`, so its provider, when
+ * it has one, greets it instead of the local welcome. */
+export function useProviderGreets(scope: string, agent: string) {
+  return useSyncExternalStore(
+    (listener) => subscribeView(scope, listener, greetingKey(agent)),
+    () => viewRevision(scope, greetingKey(agent)) === "true",
+  );
 }
 
 export function useFirstAgentWelcome(
