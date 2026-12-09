@@ -58,13 +58,44 @@ test("conversation shortcuts and row menus stay within the open card", async ({
   await expect(selected).toBeFocused();
 });
 
-test.describe("workspace card removal", () => {
+test.describe("workspace card", () => {
   test.use({
     largeSidebar: false,
     productionBroker: true,
     savedSidebar: true,
     sortingSidebar: true,
     savedSidebarAssignments: { cedar: "work", maple: "work", willow: "work" },
+  });
+
+  test("Show all opens filtered workspace conversations", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    const list = page.getByRole("navigation", { name: "Subscribed channels" });
+    const showAll = list.getByRole("button", { name: /Show all in Work/ });
+    const willow = list.locator('button[data-channel-id="willow"]');
+    await expect(willow).toBeVisible();
+    await expect(showAll).toHaveCount(0);
+
+    await list
+      .getByRole("button", { name: /More actions for Work/ })
+      .press("Enter");
+    await page.getByRole("menuitem", { name: "Filter" }).press("ArrowRight");
+    await page
+      .getByRole("menuitemradio", { name: "Unreads", exact: true })
+      .click();
+    await expect(willow).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await showAll.click();
+    const back = list.getByRole("button", { name: "Back from Work" });
+    await expect(back).toBeFocused();
+    await expect(willow).toBeVisible();
+
+    await back.click();
+    await expect(showAll).toBeFocused();
+    await expect(willow).toHaveCount(0);
   });
 
   test("removing a workspace from its page returns to a usable sidebar", async ({

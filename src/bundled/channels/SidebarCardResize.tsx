@@ -186,6 +186,7 @@ export function SidebarCardResize({
   onToggle,
   tidy,
   onSeeMore,
+  filteredCount = 0,
   onTrimRows,
   hasOverflow = false,
   overflowDropActive,
@@ -206,6 +207,7 @@ export function SidebarCardResize({
   tidy?: { key: string; keep(): void } | undefined;
   /** Show every conversation, from "See all" under the last one that shows. */
   onSeeMore?: ((opener: HTMLElement) => void) | undefined;
+  filteredCount?: number;
   /** A drag that crosses visible rows can remove them from the card. */
   onTrimRows?: ((rows: readonly HTMLElement[]) => boolean) | undefined;
   /** The full view also includes rows that don't appear in this card. */
@@ -256,36 +258,31 @@ export function SidebarCardResize({
   const committed = useRef(0);
   // Conversations past the edge that wait on you, and the lowest one's row.
   const [waiting, setWaiting] = useState<Waiting>(none);
-  // The card's last row: unreads past the edge take it from See all until
-  // they show.
-  const action =
-    waiting.count > 0
-      ? "unread"
-      : onSeeMore && (hasOverflow || shown < count)
-        ? "see-all"
-        : undefined;
-  const showAll = (opener: HTMLElement) => {
+  // Unreads past the edge take the usual See all slot, while filtered
+  // workspaces offer Show all after the unread action.
+  const showUnread = waiting.count > 0;
+  const showAll =
+    !!onSeeMore &&
+    (filteredCount > 0 || (!showUnread && (hasOverflow || shown < count)));
+  const allLabel = filteredCount > 0 ? "Show all" : "See all";
+  const openAll = (opener: HTMLElement) => {
     setHeldHeight(list.current?.offsetHeight ?? 0);
     onSeeMore?.(opener);
   };
-  // The last row had focus when its action changed or went away (its last
-  // unread was read elsewhere, or a new one arrived): focus moves to the grip
-  // beside it, or the card's last row, or its heading, never onto the other
-  // action, so Enter can't do something the person didn't choose.
-  const rowFocused = useRef(false);
+  const focusedAction = useRef<HTMLButtonElement | null>(null);
   const focusRow = {
-    onFocus: () => {
-      rowFocused.current = true;
+    onFocus: (event: FocusEvent<HTMLButtonElement>) => {
+      focusedAction.current = event.currentTarget;
     },
     onBlur: (event: FocusEvent) => {
       // Removal blurs without a next target; a move elsewhere has one.
-      if (event.relatedTarget) rowFocused.current = false;
+      if (event.relatedTarget) focusedAction.current = null;
     },
   };
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the row's action changes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when an action can disappear.
   useLayoutEffect(() => {
-    if (!rowFocused.current) return;
-    rowFocused.current = false;
+    if (!focusedAction.current || focusedAction.current.isConnected) return;
+    focusedAction.current = null;
     const lost = document.activeElement;
     if (lost && lost !== document.body && !lost.closest("[inert]")) return;
     const rows = list.current;
@@ -299,7 +296,7 @@ export function SidebarCardResize({
         ?.closest("[data-sidebar-section]")
         ?.querySelector<HTMLElement>("details > summary")
     )?.focus({ preventScroll: true });
-  }, [action]);
+  }, [showUnread, showAll]);
   const apply = useCallback(
     (rows: HTMLElement, size: number | undefined, glide = false) => {
       // A glide that leaves the open conversation past the edge pins it once
@@ -449,12 +446,10 @@ export function SidebarCardResize({
         >
           {away ? null : children}
         </div>
-        {/* Outside the clipped rows, so it follows the edge as the card
-            resizes and always ends the card while some don't show. Unreads
-            past the edge take this row instead of See all until they show. */}
-        {action && (
+        {/* These actions follow the edge outside the clipped rows. */}
+        {(showUnread || showAll) && (
           <div className={styles.cardSeeMore} data-card-see-more="">
-            {action === "unread" ? (
+            {showUnread && (
               <NavigationItem
                 key="unread"
                 data-card-waiting=""
@@ -478,16 +473,17 @@ export function SidebarCardResize({
                   if (event.detail === 0) handle.current?.focus();
                 }}
               />
-            ) : (
+            )}
+            {showAll && (
               <NavigationItem
                 key="see-all"
                 ref={overflowTargetRef}
                 highlighted={overflowDropActive ?? false}
-                label="See all"
+                label={allLabel}
                 aria-label={
                   hasOverflow
-                    ? `See all in ${label}`
-                    : `See all in ${label}, ${count} ${itemLabel}`
+                    ? `${allLabel} in ${label}`
+                    : `${allLabel} in ${label}, ${count + filteredCount} ${itemLabel}`
                 }
                 icon={
                   <span className="shell-page-icon" aria-hidden="true">
@@ -495,7 +491,7 @@ export function SidebarCardResize({
                   </span>
                 }
                 {...focusRow}
-                onClick={(event) => showAll(event.currentTarget)}
+                onClick={(event) => openAll(event.currentTarget)}
               />
             )}
           </div>
@@ -677,7 +673,7 @@ export function SidebarCardResize({
                   pulledEdge() >= max + openPullDistance
                 ) {
                   apply(rows, size);
-                  showAll(grip);
+                  openAll(grip);
                   return;
                 }
                 if (!settles) return apply(rows, size);

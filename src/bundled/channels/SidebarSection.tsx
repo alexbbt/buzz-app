@@ -160,7 +160,7 @@ export function SidebarSection({
   move?:
     | { up?: (() => void) | undefined; down?: (() => void) | undefined }
     | undefined;
-  children: ReactNode;
+  children: ReactNode | ((full: boolean) => ReactNode);
 }) {
   const id = useId();
   const cancelRemove = useRef<HTMLButtonElement>(null);
@@ -211,6 +211,10 @@ export function SidebarSection({
   };
   const subnav = useSidebarSubnav();
   const inSubnav = subnav?.card === sectionKey;
+  const rows = typeof children === "function" ? children(inSubnav) : children;
+  const filteredCount = sectionKey.startsWith("group:")
+    ? (hiddenChannels?.rows.length ?? 0)
+    : 0;
   const moveCard = isPluginsSection && inSubnav ? undefined : move;
   const titleLabel = (
     <span className={styles.sectionLabel}>
@@ -513,11 +517,12 @@ export function SidebarSection({
                   scope={heightScope}
                   card={sectionKey}
                   label={title}
+                  filteredCount={filteredCount}
                 >
-                  {children}
+                  {rows}
                 </ResizableRows>
               ) : (
-                children
+                rows
               )}
             </SidebarCardDisplayContext.Provider>
           </div>
@@ -526,6 +531,7 @@ export function SidebarSection({
             scope={heightScope}
             card={sectionKey}
             label={title}
+            filteredCount={filteredCount}
             hasOverflow={isPluginsSection && plugins.hasOverflow}
             overflowDragging={
               isPluginsSection &&
@@ -541,10 +547,10 @@ export function SidebarSection({
             unpinPlugins={isPluginsSection ? plugins.unpinPlugins : undefined}
             itemLabel={isPluginsSection ? "plugin pages" : undefined}
           >
-            {children}
+            {rows}
           </ResizableRows>
         ) : (
-          <div>{children}</div>
+          <div>{rows}</div>
         )}
       </div>
       {heightScope && open && (
@@ -560,11 +566,11 @@ export function SidebarSection({
           ) : display === "icons" ? (
             <div className={styles.cardTiles} data-card-display="icons">
               <SidebarCardDisplayContext.Provider value="icons">
-                {children}
+                {rows}
               </SidebarCardDisplayContext.Provider>
             </div>
           ) : (
-            children
+            rows
           )}
         </SidebarSectionSubnav>
       )}
@@ -576,6 +582,7 @@ function ResizableRows({
   scope,
   card,
   label,
+  filteredCount,
   hasOverflow,
   overflowDragging,
   overflowDropActive,
@@ -587,6 +594,7 @@ function ResizableRows({
   scope: string;
   card: string;
   label: string;
+  filteredCount: number;
   hasOverflow?: boolean | undefined;
   overflowDragging?: boolean | undefined;
   overflowDropActive?: boolean | undefined;
@@ -619,6 +627,7 @@ function ResizableRows({
   return (
     <SidebarCardResize
       label={label}
+      filteredCount={filteredCount}
       size={size}
       onResize={resize}
       onToggle={toggle}
