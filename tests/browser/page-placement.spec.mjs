@@ -178,10 +178,18 @@ test("See all fills the sidebar with pinned and unpinned plugin pages", async ({
   await expect(back).toBeVisible();
   const main = page.locator("#main-content");
   await expect(main).toBeFocused();
-  await row("Agents").click({ button: "right" });
+  const pin = pages.getByRole("button", { name: "Pin Agents", exact: true });
+  const unpin = pages.getByRole("button", {
+    name: "Unpin Agents",
+    exact: true,
+  });
+  await row("Agents").hover();
+  await pin.click();
+  await unpin.press("Enter");
+  await expect(pin).toBeFocused();
+  await pin.press("Enter");
+  await expect(unpin).toBeFocused();
   const actions = page.getByRole("menu", { name: "Actions for Agents" });
-  await page.getByRole("menuitem", { name: "Pin", exact: true }).click();
-  await expect(actions).toBeHidden();
   const agentsActions = page.getByRole("button", {
     name: "More actions for Agents",
   });

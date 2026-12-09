@@ -294,24 +294,21 @@ function AppShellContent({
             change: changePluginPin,
           }
         : undefined;
-    const pageList = (
-      entries: readonly RegisteredPage[],
-      previews: boolean,
-    ) => (
+    const pageList = (entries: readonly RegisteredPage[], full = false) => (
       <nav aria-label="Pages" className="shell-pages">
         <PageNavigation
           pages={entries}
           selected={selected}
           onSelect={onSelect}
-          previews={previews}
+          previews={!full}
+          showPinButtons={full}
           pinControls={pinControls}
         />
       </nav>
     );
     const content = sidebar
       ? sidebar(
-          (pluginPages.length > 0 || !!managePlugins) &&
-            pageList(sidebarPages, true),
+          (pluginPages.length > 0 || !!managePlugins) && pageList(sidebarPages),
           creationInNavigation ? <div ref={setCreationContainer} /> : null,
         )
       : null;
@@ -320,7 +317,7 @@ function AppShellContent({
         value={{
           manage: managePlugins,
           fullList:
-            pluginPages.length > 0 && pageList([...pins, ...overflow], false),
+            pluginPages.length > 0 && pageList([...pins, ...overflow], true),
           hasOverflow: pluginPages.length > sidebarPages.length,
         }}
       >

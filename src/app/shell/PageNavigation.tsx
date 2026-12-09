@@ -13,6 +13,7 @@ import {
   ArrowUpIcon,
   DotsThreeIcon,
   PinIcon,
+  PinOffIcon,
 } from "../../shared/design-system/icons";
 import { DropLine } from "../../shared/design-system/ui/DropLine";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
@@ -63,6 +64,7 @@ export function PageNavigation({
   selected,
   onSelect,
   previews = false,
+  showPinButtons = false,
   pinControls,
 }: {
   pages: readonly RegisteredPage[];
@@ -70,6 +72,7 @@ export function PageNavigation({
   onSelect(key: string, options?: Pick<NavigationOpenOptions, "focus">): void;
   /** Show inactive page previews in this navigation surface on hover-capable devices. */
   previews?: boolean;
+  showPinButtons?: boolean;
   pinControls?:
     | {
         order: readonly string[];
@@ -188,6 +191,7 @@ export function PageNavigation({
         key={page.key}
         id={page.key}
         pinned={index >= 0}
+        showPinButton={showPinButtons}
         label={label}
         edge={
           over === page.key && from !== -1 && from !== index && index >= 0
@@ -243,6 +247,7 @@ export function PageNavigation({
 function PluginPageRow({
   id,
   pinned,
+  showPinButton,
   label,
   edge,
   moveUp,
@@ -252,6 +257,7 @@ function PluginPageRow({
 }: {
   id: string;
   pinned: boolean;
+  showPinButton: boolean;
   label: string;
   edge: "before" | "after" | undefined;
   moveUp: (() => void) | undefined;
@@ -323,6 +329,7 @@ function PluginPageRow({
         ref={rowRef}
         className="shell-pinned-page"
         data-card-row=""
+        data-show-pin-button={showPinButton || undefined}
         data-dragging={drag.isDragging || undefined}
         onPointerDownCapture={(event) => {
           if (
@@ -347,6 +354,29 @@ function PluginPageRow({
       >
         {edge && <DropLine edge={edge} />}
         {children(pinned ? drag.listeners : undefined)}
+        {showPinButton && (
+          <IconButton
+            data-pin-actions=""
+            data-pin-toggle=""
+            variant="bare"
+            size="compact"
+            aria-label={`${pinned ? "Unpin" : "Pin"} ${label}`}
+            icon={pinned ? <PinOffIcon size={15} /> : <PinIcon size={15} />}
+            onClick={(event) => {
+              const button = event.currentTarget;
+              togglePin();
+              // Moving between the pinned and unpinned rows can blur the button.
+              if (event.detail === 0)
+                requestAnimationFrame(() => {
+                  if (
+                    button.isConnected &&
+                    document.activeElement === document.body
+                  )
+                    button.focus({ preventScroll: true });
+                });
+            }}
+          />
+        )}
         <MenuRoot>
           <MenuTrigger
             ref={menuTrigger}
@@ -354,6 +384,7 @@ function PluginPageRow({
               <IconButton
                 {...props}
                 data-pin-actions=""
+                data-keyboard-pin-menu={showPinButton || undefined}
                 variant="bare"
                 size="compact"
                 aria-label={`More actions for ${label}`}

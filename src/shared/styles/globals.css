@@ -321,7 +321,7 @@
       ),
     :where(html[data-keyboard-navigation])
       .shell-pinned-page:has(:focus-visible) {
-      & [data-pin-actions] {
+      & > [data-pin-actions]:not([data-keyboard-pin-menu]) {
         opacity: 1;
         pointer-events: auto;
       }
@@ -355,7 +355,29 @@
       &:dir(rtl) .navigation-item-trailing {
         transform: translateX(var(--sidebar-row-action-size, var(--space-7)));
       }
+      &[data-show-pin-button] .navigation-item-trailing {
+        opacity: 0;
+        transform: none;
+      }
     }
+  }
+  .shell-pinned-page > [data-keyboard-pin-menu] {
+    position: absolute;
+    inset-inline-end: var(--sidebar-row-action-end, var(--space-2));
+    opacity: 0;
+    pointer-events: none;
+  }
+  .shell-pinned-page
+    > [data-keyboard-pin-menu]:is(:focus-visible, [aria-expanded="true"]) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .shell-pinned-page[data-show-pin-button]:has(
+      > [data-keyboard-pin-menu]:is(:focus-visible, [aria-expanded="true"])
+    )
+    > [data-pin-toggle] {
+    opacity: 0;
+    pointer-events: none;
   }
   .shell-pages
     .navigation-item[data-variant="row"]:has(
