@@ -4457,15 +4457,11 @@ it("keeps the workspace-hosting Solo card active when moving built-ins after syn
     await clickMenu("More actions for Host", /^Move up$/);
   expect(topOrder()).toContain(hostKey);
   expect(topOrder()).toContain("dms");
-  expect(topOrder().indexOf(hostKey)).toBeLessThan(
-    topOrder().indexOf("dms"),
-  );
+  expect(topOrder().indexOf(hostKey)).toBeLessThan(topOrder().indexOf("dms"));
   await clickMenu("Actions for Second WS", /^Move down$/);
   expect(topOrder()).toContain(hostKey);
   expect(topOrder()).toContain("dms");
-  expect(topOrder().indexOf(hostKey)).toBeLessThan(
-    topOrder().indexOf("dms"),
-  );
+  expect(topOrder().indexOf(hostKey)).toBeLessThan(topOrder().indexOf("dms"));
 
   // Built-in Solo remains a top-level target while Host composes workspaces:
   // Host can move above Solo and stays there.
