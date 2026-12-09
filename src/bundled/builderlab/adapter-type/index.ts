@@ -246,6 +246,7 @@ export function builderlabType(
             ({ pubkey: made, id }, intent) => remember(made, id, intent, first),
             undefined,
             first,
+            saved.registration,
           );
           return { pubkey: agent.pubkey };
         }),

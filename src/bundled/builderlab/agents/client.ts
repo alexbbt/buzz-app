@@ -770,6 +770,9 @@ export function createAgentClient(
       /** Onboarding an owner's first agent in `community`, which Builderlab
        * may already have one for. */
       first?: Readonly<{ community: string }>,
+      /** The saved request to replay, kept by its agent after a failed
+       * replay clears the name's pending one. */
+      replay?: RegistrationIntent,
     ): Promise<RemoteAgent & Readonly<{ picture?: string }>> {
       signal.throwIfAborted();
       const agentName = name.trim();
@@ -778,13 +781,15 @@ export function createAgentClient(
       const { account } = credential;
       // The server this account is on, read with it.
       check(credential, signal);
-      const intent = registrationIntent(
-        sessionTarget(session),
-        account.subject,
-        agentName,
-        picture,
-        first,
-      );
+      const intent =
+        replay ??
+        registrationIntent(
+          sessionTarget(session),
+          account.subject,
+          agentName,
+          picture,
+          first,
+        );
       let result: Record<string, unknown>;
       try {
         result = await request(

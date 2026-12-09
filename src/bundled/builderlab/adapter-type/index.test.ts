@@ -18,8 +18,8 @@ const config = {
   reasoningEffort: "high",
   subject: "account-a",
 };
-const response = (value: unknown): HostResponse => ({
-  status: 200,
+const response = (value: unknown, status = 200): HostResponse => ({
+  status,
   headers: {},
   body: JSON.stringify(value),
 });
@@ -220,6 +220,24 @@ it("replays a first agent's creation with its original key, and never swings bac
     community_url: provision.community,
   });
 });
+
+it.each([401, 403])(
+  "replays a first agent's creation with its original key after a refused %s replay",
+  async (status) => {
+    const h = await fixture();
+    h.request.mockResolvedValueOnce(response(registration));
+    await h.remote.provision({ ...provision, firstAgent: true });
+    const again = { ...provision, pubkey };
+    for (let refused = 0; refused < 2; refused++) {
+      h.request.mockResolvedValueOnce(response({}, status));
+      await expect(h.remote.reregister?.(again)).rejects.toThrow();
+    }
+    h.request.mockResolvedValueOnce(response(registration));
+    expect(await h.remote.reregister?.(again)).toEqual({ pubkey });
+    const keys = h.bodies().map((body) => body.idempotency_key);
+    expect(keys).toEqual(Array(4).fill(keys[0]));
+  },
+);
 
 it("signs in before reading a saved agent to resume its setup", async () => {
   const h = await fixture();
