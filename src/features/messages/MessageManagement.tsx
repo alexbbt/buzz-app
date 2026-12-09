@@ -15,7 +15,6 @@ import {
   createContext,
   useContext,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -25,9 +24,6 @@ import {
 } from "react";
 import { Button } from "../../shared/design-system/ui/Button";
 import { AlertDialog } from "../../shared/design-system/ui/AlertDialog";
-import { Dialog } from "../../shared/design-system/ui/Dialog";
-import { Field } from "../../shared/design-system/ui/Field";
-import { Input } from "../../shared/design-system/ui/Input";
 import { MenuItem, MenuIcon } from "../../shared/design-system/ui/Menu";
 import { useConversationPresentation } from "../conversation/ConversationPresentation";
 import { plainText } from "../markdown/plain-text";
@@ -40,11 +36,11 @@ import type { MessageAttention } from "../relay/unread";
 import type { AgentOwnerAuthorization } from "../relay/messages";
 import type { OutgoingEvent } from "../relay/outbox";
 import { PIN_KIND, refusedPinCommand, UNPIN_KIND } from "../relay/pins";
-import { THREAD_BOOKMARK_TEXT_LIMIT } from "../relay/thread-bookmarks";
 import type {
   ThreadBookmarks,
   ThreadBookmarksState,
 } from "../relay/thread-bookmarks-store";
+import { BookmarkTitleDialog } from "./BookmarkTitleDialog";
 import { RefusedPin } from "./RefusedPin";
 import { followUpQueue } from "./follow-up-queue";
 import { usePinnedMessages } from "./use-pins";
@@ -733,27 +729,22 @@ function BookmarkThreadDialog({
   report(error: string | undefined): void;
   close(): void;
 }) {
-  const formId = useId();
-  const input = useRef<HTMLInputElement>(null);
-  const [title, setTitle] = useState(() =>
-    plainText(row.content, { limit: 80 }),
-  );
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
   // DM threads are always relevant to unread, so they have no follow.
   const dm = useListedChannel(
     session.channels,
     row.channelId,
     (channel) => channel?.channelType === "dm",
   );
-  const save = () => {
-    const name = title.trim();
-    if (!name || saving) return;
-    setSaving(true);
-    setError("");
-    bookmarks.add(row.channelId, row.id, name, row.threadRootId).then(
-      () => {
-        close();
+  return (
+    <BookmarkTitleDialog
+      heading="Bookmark thread"
+      submitLabel="Bookmark"
+      initialTitle={plainText(row.content, { limit: 80 })}
+      fallbackError="Could not save the bookmark. Try again."
+      save={(title) =>
+        bookmarks.add(row.channelId, row.id, title, row.threadRootId)
+      }
+      saved={() => {
         // A bookmarked reply's subthread lives in its thread, which unread
         // follows as a whole.
         if (!dm)
@@ -766,67 +757,9 @@ function BookmarkThreadDialog({
                   : "Could not save thread follow. Try again.",
               ),
             );
-      },
-      (cause: unknown) => {
-        setSaving(false);
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : "Could not save the bookmark. Try again.",
-        );
-      },
-    );
-  };
-  return (
-    <Dialog
-      size="compact"
-      open
-      dismissOnOutsideClick={false}
-      preventClose={saving}
-      onOpenChange={(open) => {
-        if (!open) close();
       }}
-      title="Bookmark thread"
-      initialFocus={input}
-      actions={
-        <>
-          <Button onClick={close} disabled={saving}>
-            Cancel
-          </Button>
-          <Button
-            variant="prominent"
-            type="submit"
-            form={formId}
-            disabled={saving || !title.trim()}
-          >
-            Bookmark
-          </Button>
-        </>
-      }
-    >
-      <form
-        id={formId}
-        onSubmit={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          save();
-        }}
-      >
-        <Field label="Title" error={error || undefined}>
-          <Input
-            ref={input}
-            value={title}
-            onValueChange={(value) => {
-              setTitle(value);
-              setError("");
-            }}
-            maxLength={THREAD_BOOKMARK_TEXT_LIMIT}
-            disabled={saving}
-            autoComplete="off"
-          />
-        </Field>
-      </form>
-    </Dialog>
+      close={close}
+    />
   );
 }
 
