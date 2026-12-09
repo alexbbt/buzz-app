@@ -87,7 +87,7 @@ export function usePluginNavigation({
     },
     [pins],
   );
-  const unpinFromOverflow = useCallback(
+  const unpinWithUndo = useCallback(
     (id: string) => {
       const current = savedPluginPins() ?? pins ?? [];
       const index = current.indexOf(id);
@@ -102,5 +102,5 @@ export function usePluginNavigation({
     },
     [pins],
   );
-  return { pins, pin, reorder, unpinFromOverflow };
+  return { pins, pin, reorder, unpinWithUndo };
 }

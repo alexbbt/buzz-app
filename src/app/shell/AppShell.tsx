@@ -108,7 +108,7 @@ function AppShellContent({
   pluginPins,
   reorderPluginPins,
   changePluginPin,
-  unpinPluginFromOverflow,
+  unpinPluginWithUndo,
   managePlugins,
   children,
 }: {
@@ -128,9 +128,7 @@ function AppShellContent({
   pluginPins?: readonly string[] | undefined;
   reorderPluginPins?: ((ids: readonly string[]) => void) | undefined;
   changePluginPin?: ((id: string, pinned: boolean) => void) | undefined;
-  unpinPluginFromOverflow?:
-    | ((id: string) => (() => void) | undefined)
-    | undefined;
+  unpinPluginWithUndo?: ((id: string) => (() => void) | undefined) | undefined;
   managePlugins?: (() => void) | undefined;
   sidebarAvailable?: boolean;
   communities: Communities;
@@ -318,12 +316,12 @@ function AppShellContent({
           showPinButtons={full}
           reorderOverflow={full ? savePluginOverflowOrder : undefined}
           pinControls={pinControls}
+          unpinWithUndo={unpinPluginWithUndo}
           overflowDrop={
-            !full && unpinPluginFromOverflow
+            !full && unpinPluginWithUndo
               ? {
                   target: overflowTarget,
                   onDrag: setOverflowDrag,
-                  unpin: unpinPluginFromOverflow,
                 }
               : undefined
           }
@@ -362,7 +360,7 @@ function AppShellContent({
     overflowTarget,
     overflowDrag,
     overflowOrder,
-    unpinPluginFromOverflow,
+    unpinPluginWithUndo,
     managePlugins,
   ]);
   return (

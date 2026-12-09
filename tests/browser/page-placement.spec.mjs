@@ -203,6 +203,28 @@ test("See all becomes an unpin target when the entire list is pinned", async ({
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(agents).toBeVisible();
   await expect(seeAll).toBeHidden();
+  const grip = page.getByRole("separator", { name: /^Resize Plugins/ });
+  await grip.press("ArrowUp");
+  await seeAll.click();
+  const divider = pages.getByRole("separator", {
+    name: "Pinned and unpinned plugins",
+  });
+  await expect(divider).toHaveCount(0);
+  await agents.click({ trial: true });
+  const pinned = await agents.boundingBox();
+  if (!pinned) throw new Error("Expected a pinned Agents row");
+  const rowX = pinned.x + pinned.width / 2;
+  const rowY = pinned.y + pinned.height / 2;
+  await page.mouse.move(rowX, rowY);
+  await page.mouse.down();
+  await page.mouse.move(rowX, rowY + 10);
+  await expect(divider).toBeVisible();
+  await divider.hover();
+  await expect(pages.locator('[data-edge="after"]')).toBeVisible();
+  await page.mouse.up();
+  await expect(
+    pages.getByRole("button", { name: "Pin Agents", exact: true }),
+  ).toBeAttached();
 });
 
 test("See all fills the sidebar with pinned and unpinned plugin pages", async ({
@@ -383,6 +405,15 @@ test("See all saves the order of unpinned pages without pinning them", async ({
   await expect(
     pages.getByRole("button", { name: "Unpin Reminders", exact: true }),
   ).toBeAttached();
+  const activity = pages.getByRole("button", { name: /^Activity/ });
+  await dragBetween(page, agents, activity, expectInsertion);
+  await expect(
+    pages.getByRole("button", { name: "Pin Agents", exact: true }),
+  ).toBeAttached();
+  await expect(order).toHaveText(["Drafts & sent", "Reminders", "Agents"]);
+  await page.clock.runFor(100);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(order).toHaveText(["Agents", "Drafts & sent", "Reminders"]);
 });
 
 test("the narrow full Plugins view returns focus to See all", async ({

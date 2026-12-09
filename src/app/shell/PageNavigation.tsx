@@ -72,6 +72,7 @@ export function PageNavigation({
   reorderOverflow,
   pinControls,
   overflowDrop,
+  unpinWithUndo,
 }: {
   pages: readonly RegisteredPage[];
   selected: string;
@@ -80,11 +81,11 @@ export function PageNavigation({
   previews?: boolean;
   showPinButtons?: boolean;
   reorderOverflow?: ((ids: readonly string[]) => void) | undefined;
+  unpinWithUndo?: ((id: string) => (() => void) | undefined) | undefined;
   overflowDrop?:
     | {
         target: HTMLButtonElement | null;
         onDrag(state: PluginOverflowDrag): void;
-        unpin(id: string): (() => void) | undefined;
       }
     | undefined;
   pinControls?:
@@ -139,6 +140,7 @@ export function PageNavigation({
     setOver(undefined);
     overflowDrop?.onDrag("idle");
   };
+  const draggedPlugin = pluginFor(dragging);
   const previewed = (page: RegisteredPage) =>
     previews && hover && !dragging && page.key !== selected;
   const rows = pages.map((page) => {
@@ -210,13 +212,9 @@ export function PageNavigation({
     if (!pinControls) return preview(item);
     const group = groupFor(page.pluginId);
     const index = group.indexOf(page.pluginId);
-    const draggingPlugin = pluginFor(dragging);
-    const from = draggingPlugin ? group.indexOf(draggingPlugin) : -1;
-    const pinning =
-      !!reorderOverflow &&
-      draggingPlugin &&
-      overflowIds.includes(draggingPlugin) &&
-      group === visiblePins;
+    const from = draggedPlugin ? group.indexOf(draggedPlugin) : -1;
+    const crossesBoundary =
+      reorderOverflow && draggedPlugin && groupFor(draggedPlugin) !== group;
     return (
       <PluginPageRow
         key={page.key}
@@ -227,8 +225,8 @@ export function PageNavigation({
         label={label}
         edge={
           over === page.key &&
-          (pinning || (from >= 0 && from !== index && index >= 0))
-            ? !pinning && from < index
+          (crossesBoundary || (from >= 0 && from !== index && index >= 0))
+            ? from >= 0 && from < index
               ? "after"
               : "before"
             : undefined
@@ -250,14 +248,23 @@ export function PageNavigation({
     );
   });
   if (!pinControls) return rows;
-  if (overflowIds.length > 0) {
+  if (reorderOverflow && (overflowIds.length > 0 || draggedPlugin)) {
     const boundary = pages.findIndex(
       ({ pluginId }) => !pinnedIds.has(pluginId),
     );
     rows.splice(
-      boundary,
+      boundary < 0 ? rows.length : boundary,
       0,
-      <PluginPinBoundary key={pinBoundaryId} over={over === pinBoundaryId} />,
+      <PluginPinBoundary
+        key={pinBoundaryId}
+        edge={
+          over === pinBoundaryId
+            ? draggedPlugin && pinnedIds.has(draggedPlugin)
+              ? "after"
+              : "before"
+            : undefined
+        }
+      />,
     );
   }
   return (
@@ -273,14 +280,11 @@ export function PageNavigation({
             ({ id, node }) => {
               if (node.current?.inert) return false;
               if (id === overflowDropId) return true;
-              const canPin = !!reorderOverflow && group === overflowIds;
-              if (id === pinBoundaryId) return canPin;
+              const canCross =
+                !!reorderOverflow && (group === overflowIds || !!unpinWithUndo);
+              if (id === pinBoundaryId) return canCross;
               const target = pluginFor(id);
-              return (
-                !!target &&
-                (groupFor(target) === group ||
-                  (canPin && pinnedIds.has(target)))
-              );
+              return !!target && (groupFor(target) === group || canCross);
             },
           ),
         });
@@ -299,20 +303,30 @@ export function PageNavigation({
         const from = pages.find(({ key }) => key === active.id);
         finishDrag();
         if (!from) return;
-        if (over?.id === overflowDropId) {
-          const undo = overflowDrop?.unpin(from.pluginId);
-          if (undo)
-            notify(`Unpinned ${presentation(from).label}`, "success", {
-              label: "Undo",
-              onClick: undo,
-            });
+        const target = pluginFor(over?.id);
+        const atBoundary = over?.id === pinBoundaryId;
+        const intoOverflow =
+          reorderOverflow &&
+          pinnedIds.has(from.pluginId) &&
+          (atBoundary || (target && !pinnedIds.has(target)));
+        if (over?.id === overflowDropId || intoOverflow) {
+          const undo = unpinWithUndo?.(from.pluginId);
+          if (!undo) return;
+          if (intoOverflow) {
+            const next = [...overflowIds];
+            next.splice(target ? next.indexOf(target) : 0, 0, from.pluginId);
+            reorderOverflow(next);
+          }
+          notify(`Unpinned ${presentation(from).label}`, "success", {
+            label: "Undo",
+            onClick: undo,
+          });
           return;
         }
-        const target = pluginFor(over?.id);
         if (
           reorderOverflow &&
           overflowIds.includes(from.pluginId) &&
-          (over?.id === pinBoundaryId || (target && pinnedIds.has(target)))
+          (atBoundary || (target && pinnedIds.has(target)))
         ) {
           const next = [...pinControls.order];
           const index = target ? next.indexOf(target) : -1;
@@ -332,12 +346,12 @@ export function PageNavigation({
 const overflowDropId = "plugin-overflow";
 const pinBoundaryId = "plugin-pin-boundary";
 
-function PluginPinBoundary({ over }: { over: boolean }) {
+function PluginPinBoundary({ edge }: { edge: "before" | "after" | undefined }) {
   const { setNodeRef } = useDroppable({ id: pinBoundaryId });
   return (
     <div ref={setNodeRef} className="shell-plugin-pin-boundary">
       <hr aria-label="Pinned and unpinned plugins" />
-      {over && <DropLine edge="before" />}
+      {edge && <DropLine edge={edge} />}
     </div>
   );
 }
