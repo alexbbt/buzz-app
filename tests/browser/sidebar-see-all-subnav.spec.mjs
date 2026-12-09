@@ -117,9 +117,15 @@ test.describe("workspace card", () => {
     let filter = await filterMenu();
     const first = filter.getByRole("menuitemradio", { name: "First 1 item" });
     await expect(first).toHaveAttribute("aria-checked", "true");
+    const day = filter.getByRole("menuitemradio", {
+      name: "1 day",
+      exact: true,
+    });
     await filter
-      .getByRole("menuitemradio", { name: "1 day", exact: true })
-      .click();
+      .getByRole("menuitemradio", { name: "Unreads", exact: true })
+      .press("ArrowDown");
+    await expect(day).toBeFocused();
+    await page.keyboard.press("Enter");
     await closeFilter();
     await expect(resize).toHaveCount(0);
     await expect(row("cedar")).toBeInViewport();

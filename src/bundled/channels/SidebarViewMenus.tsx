@@ -21,6 +21,7 @@ import {
   MenuSubmenuTrigger,
 } from "../../shared/design-system/ui/Menu";
 import { ChannelSidebarMenuItem } from "./ChannelSidebarMenuItem";
+import styles from "./Channels.module.css";
 
 export type SidebarViewSort = {
   value: SidebarSortMode;
@@ -153,8 +154,13 @@ export function SidebarViewMenuItems({
             </MenuIcon>
             Filter
           </MenuSubmenuTrigger>
-          <MenuSubmenuPopup aria-label={`Filter ${title}`} finalFocus={false}>
+          <MenuSubmenuPopup
+            aria-label={`Filter ${title}`}
+            finalFocus={false}
+            size={rowLimit ? "wide" : "default"}
+          >
             <MenuRadioGroup
+              className={rowLimit ? styles.workspaceFilterColumns : undefined}
               value={filterValue}
               onValueChange={(value) => {
                 // Custom opens its dialog from the item's click instead.
@@ -174,52 +180,56 @@ export function SidebarViewMenuItems({
                 ).catch(() => {});
               }}
             >
-              <MenuRadioItem
-                value="all"
-                selection="highlight"
-                disabled={filter.disabled && (!rowLimit || contentFiltered)}
-              >
-                All
-              </MenuRadioItem>
-              {rowLimit?.count !== undefined && (
+              <div>
                 <MenuRadioItem
-                  value="limit"
+                  value="all"
                   selection="highlight"
-                  disabled={filter.disabled && contentFiltered}
+                  disabled={filter.disabled && (!rowLimit || contentFiltered)}
                 >
-                  First {rowLimit.count}{" "}
-                  {rowLimit.count === 1 ? "item" : "items"}
+                  All
                 </MenuRadioItem>
-              )}
-              <MenuRadioItem
-                value="unreads"
-                selection="highlight"
-                disabled={filter.disabled}
-              >
-                Unreads
-              </MenuRadioItem>
-              {SIDEBAR_FILTER_DAYS.map((days) => (
+                {rowLimit?.count !== undefined && (
+                  <MenuRadioItem
+                    value="limit"
+                    selection="highlight"
+                    disabled={filter.disabled && contentFiltered}
+                  >
+                    First {rowLimit.count}{" "}
+                    {rowLimit.count === 1 ? "item" : "items"}
+                  </MenuRadioItem>
+                )}
                 <MenuRadioItem
-                  key={days}
-                  value={String(days)}
+                  value="unreads"
                   selection="highlight"
                   disabled={filter.disabled}
                 >
-                  {daysLabel(days)}
+                  Unreads
                 </MenuRadioItem>
-              ))}
-              {customFilter && (
-                <MenuRadioItem
-                  value="custom"
-                  selection="highlight"
-                  disabled={filter.disabled}
-                  onClick={customFilter}
-                >
-                  {preset || filter.days === undefined
-                    ? "Custom…"
-                    : `Custom (${daysLabel(filter.days)})`}
-                </MenuRadioItem>
-              )}
+              </div>
+              <div>
+                {SIDEBAR_FILTER_DAYS.map((days) => (
+                  <MenuRadioItem
+                    key={days}
+                    value={String(days)}
+                    selection="highlight"
+                    disabled={filter.disabled}
+                  >
+                    {daysLabel(days)}
+                  </MenuRadioItem>
+                ))}
+                {customFilter && (
+                  <MenuRadioItem
+                    value="custom"
+                    selection="highlight"
+                    disabled={filter.disabled}
+                    onClick={customFilter}
+                  >
+                    {preset || filter.days === undefined
+                      ? "Custom…"
+                      : `Custom (${daysLabel(filter.days)})`}
+                  </MenuRadioItem>
+                )}
+              </div>
             </MenuRadioGroup>
             {contentFiltered && hidden && hidden.rows.length > 0 && (
               <>

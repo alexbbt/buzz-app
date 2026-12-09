@@ -1240,6 +1240,14 @@ html[data-keyboard-navigation] .settingsTitleAction:focus-visible {
   }
 }
 
+/* Keep general workspace filters beside the day ranges when they both fit. */
+.workspaceFilterColumns {
+  display: grid;
+  width: min(23rem, calc(var(--available-width) - 2 * var(--floating-inset)));
+  grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr));
+  column-gap: var(--space-2);
+}
+
 /* See all sits after the last visible conversation. */
 .cardSeeMore {
   display: flow-root;
