@@ -283,6 +283,62 @@ it.each(["policy_changed", "checkpoint_expired"])(
     );
   },
 );
+it.each([1, 2, 3])(
+  "continues a pass from its cursor after %s busy refusals, up to two",
+  async (refusals) => {
+    vi.useFakeTimers();
+    try {
+      const h = setup(null);
+      const busy = new ArtifactIncrementalError(
+        "incremental_unavailable",
+        "Busy",
+      );
+      h.reader.delta.mockResolvedValueOnce({
+        ...h.page,
+        changes: [{ type: "upsert", artifactId: id, event }],
+        nextCursor: "second",
+        checkpoint: null,
+      });
+      for (let index = 0; index < refusals; index++)
+        h.reader.delta.mockRejectedValueOnce(busy);
+      const pass = h.delta();
+      const settled = pass.then(
+        () => "done",
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(5_000);
+      const positions = h.reader.delta.mock.calls.map(
+        ([, position]) => position,
+      );
+      if (refusals <= 2) {
+        expect(await settled).toBe("done");
+        expect(positions).toEqual([
+          {},
+          ...Array(refusals + 1).fill({ cursor: "second" }),
+        ]);
+        expect(h.collection.completeRefresh).toHaveBeenCalledOnce();
+      } else {
+        expect(await settled).toBe(busy);
+        expect(positions).toEqual([{}, ...Array(3).fill({ cursor: "second" })]);
+        expect(h.collection.completeRefresh).not.toHaveBeenCalled();
+      }
+      // Rows the pass applied stay saved either way.
+      expect(h.rows.has(id)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+it("does not repeat a busy refusal of a saved checkpoint in place", async () => {
+  const h = setup();
+  h.reader.delta.mockRejectedValueOnce(
+    new ArtifactIncrementalError("incremental_unavailable", "Busy"),
+  );
+  await expect(h.delta()).rejects.toMatchObject({
+    code: "incremental_unavailable",
+  });
+  expect(h.reader.delta).toHaveBeenCalledOnce();
+});
 it("checks only the saved IDs that the full pass after a reset did not return", async () => {
   const h = setup();
   const ids = Array.from(

@@ -49,6 +49,22 @@ export function receivedArtifact(
   };
 }
 
+/** Waits before a pass sends its cursor again after a transient refusal. */
+const RESUME_DELAYS_MS = [1_000, 4_000];
+function wait(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    signal.throwIfAborted();
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
 const queryFor = (type: string) => ({
   artifact: "current" as const,
   kinds: [45010] as const,
@@ -292,15 +308,31 @@ export async function reconcileArtifactDelta(
         let startedAt: string | undefined;
         const cursors = new Set<string>();
         while (true) {
-          const page = await reader.delta(
-            queryFor(type),
+          const position =
             cursor !== undefined
               ? { cursor }
               : checkpoint !== undefined
                 ? { checkpoint }
-                : {},
-            signal,
-          );
+                : {};
+          let page: Awaited<ReturnType<ArtifactIncrementalReader["delta"]>>;
+          for (let attempt = 0; ; attempt++) {
+            try {
+              page = await reader.delta(queryFor(type), position, signal);
+              break;
+            } catch (error) {
+              // A cursor stays valid after a busy relay refuses it, so the
+              // pass continues from it rather than from its first page.
+              const delay = RESUME_DELAYS_MS[attempt];
+              if (
+                cursor === undefined ||
+                delay === undefined ||
+                !(error instanceof ArtifactIncrementalError) ||
+                error.code !== "incremental_unavailable"
+              )
+                throw error;
+              await wait(delay, signal);
+            }
+          }
           signal.throwIfAborted();
           if (startedAt !== undefined && page.startedAt !== startedAt)
             throw new Error("Artifact sync capture changes between pages");
