@@ -50,6 +50,10 @@ import {
   resetModelRoutesForTests,
   setModelRouters,
 } from "../../features/agents/model-routes";
+import type { RelayData } from "../../features/relay/service";
+import { builderlabType } from "../builderlab/adapter-type";
+import { createAgentClient } from "../builderlab/agents/client";
+import { createTestSession } from "../builderlab/test-helpers";
 import { AgentCreateDialog } from "./AgentCreateDialog";
 import { AdoptExistingAgent } from "../../features/agents/adopt-existing-agent";
 import { Select } from "../../shared/design-system/ui/Select";
@@ -114,6 +118,7 @@ afterEach(() => {
   Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   Reflect.deleteProperty(Element.prototype, "animate");
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   motion.reduced = false;
 });
 
@@ -2240,25 +2245,47 @@ it("starts a hosted agent with a temporary name and instructions, keeping an own
   );
 });
 
-it("restores untouched hosted instructions after a harness switch when the hosted type carries nothing", async () => {
-  // As Builderlab's: it adopts instructions but has no carry.
-  const { carry: _, ...hosted } = carrying("test/hosted", "Hosted", true);
+it("keeps Builderlab's instructions untouched, edited or cleared across a switch to a local harness and back", async () => {
+  vi.stubEnv("VITE_BUZZ_BUILDERLAB_URL", "https://builderlab.example");
+  const session = createTestSession(async () => {
+    throw new Error("Not signed in");
+  });
+  const relay = {
+    snapshot: () => ({ status: "disconnected", generation: 0 }),
+    subscribe: () => () => {},
+  } as unknown as RelayData;
+  const builderlab: RegisteredAgentType = {
+    ...builderlabType(createAgentClient(session), session, relay),
+    key: "builderlab/builderlab",
+    pluginId: "builderlab",
+    revision: "test",
+  };
   const { dialog, user } = setup(
-    [hosted, carrying("test/local", "Local", false)],
+    [builderlab, carrying("test/local", "Local", false)],
     undefined,
     undefined,
     undefined,
     { instructions: "Greet once.", name: "My agent" },
   );
-  const pick = async (name: string) => {
-    await user.click(within(dialog).getByRole("combobox", { name: "Harness" }));
-    await user.click(await screen.findByRole("option", { name }));
+  const instructions = () =>
+    within(dialog).getByRole("textbox", { name: /^Instructions/ });
+  const roundTrip = async () => {
+    for (const name of ["Local", "Builderlab"]) {
+      await user.click(
+        within(dialog).getByRole("combobox", { name: "Harness" }),
+      );
+      await user.click(await screen.findByRole("option", { name }));
+    }
   };
-  await pick("Local");
-  await pick("Hosted");
-  expect(within(dialog).getByLabelText("Instructions")).toHaveValue(
-    "Greet once.",
-  );
+  await roundTrip();
+  expect(instructions()).toHaveValue("Greet once.");
+  await user.clear(instructions());
+  await user.type(instructions(), "Be brief.");
+  await roundTrip();
+  expect(instructions()).toHaveValue("Be brief.");
+  await user.clear(instructions());
+  await roundTrip();
+  expect(instructions()).toHaveValue("");
 });
 
 it("fills an empty, untouched name when switching to a hosted harness, and keeps a typed one", async () => {

@@ -153,11 +153,15 @@ export function builderlabType(
     icon: BuilderlabLogoIcon,
     description: "Sign in to Builderlab when creating an agent.",
     defaults: () => ({ config: { ...EMPTY_CREATION } }),
-    // Instructions brought to a new agent, as from an agent card.
+    // Instructions brought to a new agent, as from an agent card, and taken
+    // along when its creation moves to another harness.
     adopt: (carry, saved) => ({
       ...(saved as CreationConfig),
       instructions:
         carry.instructions ?? (saved as CreationConfig).instructions,
+    }),
+    carry: (config) => ({
+      instructions: (config as CreationConfig).instructions,
     }),
     ...createCreationFields(client, session),
     CreateAction: createCreationAction(session),
