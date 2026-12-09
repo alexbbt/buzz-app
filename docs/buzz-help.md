@@ -65,9 +65,10 @@ if that desktop app is up and running.
   Anyone can make one and becomes its owner. Owners and admins add and remove
   people and rename the group; owners can make others owners too. Anyone in a
   group can leave it, except its only owner. Everyone in the community can see
-  who's in it, and the group page names whom to ask to join. Groups hold
-  people. In communities that support shared agents, open an existing group
-  and choose **New shared agent** to create a hosted agent the group owns.
+  who's in it, and the group page names whom to ask to join. The relay must
+  support Groups. The Members list is for people. In communities that support
+  shared agents, open an existing group and choose **New shared agent** to
+  create a hosted agent the group owns.
   Use **Invite** beside the agent to pick a destination channel where you
   can add members. The agent appears under **Shared agents** on its owning
   group's page. Groups never appear in the channel list.

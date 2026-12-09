@@ -411,7 +411,8 @@ function usePicked(session: RelaySession) {
   return { picked, setPicked, labels };
 }
 
-/** Attempts to add each person as a member and reports any failures. */
+/** Adds each person as a plain member, one fresh roster read at a time.
+ * Tries everyone; returns who wasn't added and why, if anyone. */
 export async function addPeople(
   session: RelaySession,
   group: string,
@@ -863,7 +864,6 @@ function GroupDetail({
                       const role = authority.roles[pubkey] ?? "unknown";
                       const profile = profileMap.get(pubkey);
                       const shown = nameOf(pubkey);
-                      const badge = roleLabel[role];
                       const next = role === "admin" ? "member" : "admin";
                       const canPromote = canSetMemberRole(
                         authority,
@@ -897,7 +897,9 @@ function GroupDetail({
                           trailing={
                             canPromote || canOwn || canRemove ? (
                               <span className={styles.trailing}>
-                                {badge && <Badge>{badge}</Badge>}
+                                {roleLabel[role] && (
+                                  <Badge>{roleLabel[role]}</Badge>
+                                )}
                                 <MenuRoot>
                                   <MenuTrigger
                                     render={
@@ -959,8 +961,8 @@ function GroupDetail({
                                   </MenuPopup>
                                 </MenuRoot>
                               </span>
-                            ) : badge ? (
-                              <Badge>{badge}</Badge>
+                            ) : roleLabel[role] ? (
+                              <Badge>{roleLabel[role]}</Badge>
                             ) : undefined
                           }
                         />

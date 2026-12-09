@@ -588,7 +588,9 @@ it("keeps the members shown and clears added people when an add is unconfirmed",
   setup(design);
   await user.click(await screen.findByRole("button", { name: /Add people/ }));
   const dialog = await screen.findByRole("dialog", { name: "Add people" });
-  const picker = within(dialog).getByRole("combobox");
+  // The picker uses the same label as the dialog.
+  expect(within(dialog).queryByText("To:")).toBeNull();
+  const picker = within(dialog).getByRole("combobox", { name: "People" });
   await user.type(picker, "Jordan");
   await user.click(await chooseable("Jordan Park"));
   // The relay accepts the add, but the readback never shows it.
@@ -1131,7 +1133,6 @@ it("keeps the unconfirmed warning when some adds fail and others are unconfirmed
   const failed = jordan.pubkey;
   let operation: unknown;
   const memberAdministration = {
-    boundAgents: async () => new Set(),
     refresh: async () => {},
     snapshot: () => ({
       status: "ready",
