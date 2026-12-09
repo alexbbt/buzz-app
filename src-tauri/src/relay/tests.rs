@@ -1445,7 +1445,7 @@ async fn thread_bookmarks_sign_round_trip_and_reject_malformed_entries() {
             .extend(extra.as_object().unwrap().clone());
         serde_json::json!({"version":1,"bookmarks":{root.clone(): value}})
     };
-    let payload = entry(serde_json::json!({"workspace":"w1"}));
+    let payload = entry(serde_json::json!({"workspace":"w1","thread":"b".repeat(64)}));
     let event = host
         .sign_sidebar("thread-bookmarks".into(), payload.clone(), 1)
         .await
@@ -1463,6 +1463,7 @@ async fn thread_bookmarks_sign_round_trip_and_reject_malformed_entries() {
         entry(serde_json::json!({"workspace":""})),
         entry(serde_json::json!({"updatedAt":-1})),
         entry(serde_json::json!({"pinned":true})),
+        entry(serde_json::json!({"thread":"not-a-root"})),
         serde_json::json!({"version":1,"bookmarks":{"not-a-root":{"channel":"c","title":"t","createdAt":1,"updatedAt":1}}}),
         serde_json::json!({"version":1,"bookmarks":{},"extra":1}),
         serde_json::json!({"version":2,"bookmarks":{}}),

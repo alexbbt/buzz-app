@@ -12,10 +12,19 @@ export type ThreadBookmark = Readonly<{
   updatedAt: number;
   /** The workspace it is filed in; absent when unfiled. */
   workspace?: string;
+  /** When the bookmarked message is itself a reply: the root of the thread
+   * it replies in. Its subthread's replies are posted in that thread. */
+  threadRootId?: string;
 }>;
 
 export type ThreadBookmarkEdit =
-  | Readonly<{ kind: "add"; channelId: string; rootId: string; title: string }>
+  | Readonly<{
+      kind: "add";
+      channelId: string;
+      rootId: string;
+      title: string;
+      threadRootId?: string | undefined;
+    }>
   | Readonly<{ kind: "rename"; rootId: string; title: string }>
   | Readonly<{ kind: "remove"; rootId: string }>
   | Readonly<{ kind: "file"; rootId: string; workspace: string | null }>;
@@ -33,6 +42,7 @@ const fields = new Set([
   "createdAt",
   "updatedAt",
   "workspace",
+  "thread",
 ]);
 
 /** Parse a decoded record. Throws on anything the host signer would reject. */
@@ -60,7 +70,9 @@ export function parseThreadBookmarks(value: unknown): ThreadBookmark[] {
       !text(entry.title) ||
       !time(entry.createdAt) ||
       !time(entry.updatedAt) ||
-      (entry.workspace !== undefined && !text(entry.workspace))
+      (entry.workspace !== undefined && !text(entry.workspace)) ||
+      (entry.thread !== undefined &&
+        (typeof entry.thread !== "string" || !hex64.test(entry.thread)))
     )
       throw invalid();
     return Object.freeze({
@@ -72,6 +84,9 @@ export function parseThreadBookmarks(value: unknown): ThreadBookmark[] {
       ...(entry.workspace !== undefined
         ? { workspace: entry.workspace as string }
         : {}),
+      ...(entry.thread !== undefined
+        ? { threadRootId: entry.thread as string }
+        : {}),
     });
   });
 }
@@ -80,7 +95,12 @@ export function validThreadBookmarkEdit(edit: ThreadBookmarkEdit): boolean {
   if (!hex64.test(edit.rootId)) return false;
   switch (edit.kind) {
     case "add":
-      return text(edit.channelId) && text(edit.title.trim());
+      return (
+        text(edit.channelId) &&
+        text(edit.title.trim()) &&
+        (edit.threadRootId === undefined ||
+          (hex64.test(edit.threadRootId) && edit.threadRootId !== edit.rootId))
+      );
     case "rename":
       return text(edit.title.trim());
     case "remove":
@@ -125,6 +145,7 @@ export function editThreadBookmarks(
         title: edit.title.trim(),
         createdAt: now,
         updatedAt,
+        ...(edit.threadRootId ? { thread: edit.threadRootId } : {}),
       });
     case "rename": {
       const title = edit.title.trim();

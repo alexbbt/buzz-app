@@ -13,7 +13,13 @@ export type ThreadBookmarks = Readonly<{
   ensure(): void;
   /** Read again, for example after another device changed them. */
   invalidate(): void;
-  add(channelId: string, rootId: string, title: string): Promise<void>;
+  /** `threadRootId` is the thread a reply is in, when bookmarking a reply. */
+  add(
+    channelId: string,
+    rootId: string,
+    title: string,
+    threadRootId?: string,
+  ): Promise<void>;
   rename(rootId: string, title: string): Promise<void>;
   remove(rootId: string): Promise<void>;
   /** File into a workspace, or unfile with null. */
@@ -80,8 +86,12 @@ export function createThreadBookmarks(options: {
     invalidate() {
       if (state.status !== "idle") load();
     },
-    add: (channelId: string, rootId: string, title: string) =>
-      change({ kind: "add", channelId, rootId, title }),
+    add: (
+      channelId: string,
+      rootId: string,
+      title: string,
+      threadRootId?: string,
+    ) => change({ kind: "add", channelId, rootId, title, threadRootId }),
     rename: (rootId: string, title: string) =>
       change({ kind: "rename", rootId, title }),
     remove: (rootId: string) => change({ kind: "remove", rootId }),

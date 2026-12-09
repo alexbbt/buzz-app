@@ -785,7 +785,12 @@ fn validate_sidebar_payload(coordinate: &str, value: &serde_json::Value) -> Resu
                     || entry.keys().any(|key| {
                         !matches!(
                             key.as_str(),
-                            "channel" | "title" | "createdAt" | "updatedAt" | "workspace"
+                            "channel"
+                                | "title"
+                                | "createdAt"
+                                | "updatedAt"
+                                | "workspace"
+                                | "thread"
                         )
                     })
                     || !entry.get("channel").is_some_and(|v| text(v, 256))
@@ -793,6 +798,9 @@ fn validate_sidebar_payload(coordinate: &str, value: &serde_json::Value) -> Resu
                     || !time(entry.get("createdAt"))
                     || !time(entry.get("updatedAt"))
                     || entry.get("workspace").is_some_and(|v| !text(v, 256))
+                    || entry
+                        .get("thread")
+                        .is_some_and(|v| !v.as_str().is_some_and(hex64))
                 {
                     return Err(invalid());
                 }

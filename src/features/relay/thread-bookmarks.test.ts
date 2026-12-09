@@ -15,7 +15,13 @@ describe("thread bookmarks record", () => {
   it("round-trips an added, filed and renamed bookmark", () => {
     const added = editThreadBookmarks(
       empty,
-      { kind: "add", channelId: "c1", rootId: root, title: "  Launch  " },
+      {
+        kind: "add",
+        channelId: "c1",
+        rootId: root,
+        title: "  Launch  ",
+        threadRootId: other,
+      },
       100,
     );
     const filed = editThreadBookmarks(
@@ -36,6 +42,7 @@ describe("thread bookmarks record", () => {
         createdAt: 100,
         updatedAt: 102,
         workspace: "w1",
+        threadRootId: other,
       },
     ]);
     const unfiled = editThreadBookmarks(
@@ -104,6 +111,7 @@ describe("thread bookmarks record", () => {
       { version: 1, bookmarks: { [root]: { ...entry, workspace: "" } } },
       { version: 1, bookmarks: { [root]: { ...entry, updatedAt: -1 } } },
       { version: 1, bookmarks: { [root]: { ...entry, unknown: true } } },
+      { version: 1, bookmarks: { [root]: { ...entry, thread: "short" } } },
     ])
       expect(() => parseThreadBookmarks(value)).toThrow();
     expect(
