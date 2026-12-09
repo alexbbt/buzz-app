@@ -60,6 +60,15 @@ test.describe("opened again over a main-pane tab", () => {
       exact: true,
     });
     await expect(threadTab).toHaveAttribute("aria-selected", "true");
+    // Back on the plain DM, the thread is chosen again from the tab strip:
+    // no address names it, so only the reopen brings the conversation forward.
+    await bestieRow(page).click();
+    await expect(conversationTab(page)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await threadTab.click();
+    await expect(threadTab).toHaveAttribute("aria-selected", "true");
     const reply = page.getByRole("textbox", { name: "Reply to thread" });
     await reply.fill("Reply draft");
     await expect(composer).not.toBeVisible();
