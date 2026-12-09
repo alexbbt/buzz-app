@@ -1474,6 +1474,10 @@ function Composer({
   useEffect(() => {
     const editor = input.current;
     if (!focusRequest || !editor) return;
+    // A request can come from a commit before a dialog opened: the dialog
+    // keeps the keyboard.
+    const modal = document.querySelector('dialog[open], [aria-modal="true"]');
+    if (modal && !modal.contains(editor)) return;
     // A new editor starts after its saved draft; a retained editor owns its caret.
     if (!hasFocused.current)
       editor.setSelectionRange(editor.value.length, editor.value.length);

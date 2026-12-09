@@ -22,6 +22,7 @@ import {
   type ComponentProps,
   type ReactNode,
   type Ref,
+  type SetStateAction,
 } from "react";
 import { isApplePlatform } from "../../features/shortcuts/format";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
@@ -238,10 +239,18 @@ function AppShellContent({
     hasNavigation && (narrow ? navigationOpen : sidebarOpen);
   const shown = useRef({ sidebarOpen, navigationOpen, narrow });
   shown.current = { sidebarOpen, navigationOpen, narrow };
-  // Counts every other change to the wide sidebar and to the narrow drawer
-  // apart, so a reveal's restore can tell whether something has changed the
-  // one it showed since.
+  // Every change to the wide sidebar or the narrow drawer other than a reveal
+  // goes through these, counted apart, so a reveal's restore can tell whether
+  // something has changed the one it showed since.
   const sidebarChanges = useRef({ sidebar: 0, navigation: 0 });
+  const changeSidebar = useCallback((open: SetStateAction<boolean>) => {
+    sidebarChanges.current.sidebar += 1;
+    setSidebarOpen(open);
+  }, []);
+  const changeNavigation = useCallback((open: SetStateAction<boolean>) => {
+    sidebarChanges.current.navigation += 1;
+    setNavigationOpen(open);
+  }, []);
   const revealSidebar = useCallback(() => {
     // Only the current layout's state changes: a narrow window shows the
     // drawer, and the wide sidebar keeps its own choice.
@@ -274,14 +283,19 @@ function AppShellContent({
           (isApplePlatform(navigator.platform) ||
             !document.activeElement?.closest(".xterm")),
         run: () => {
-          sidebarChanges.current.sidebar += 1;
-          sidebarChanges.current.navigation += 1;
-          setSidebarOpen(true);
-          setNavigationOpen(true);
+          changeSidebar(true);
+          changeNavigation(true);
           setCreationOpen(true);
         },
       }),
-    [searchServices, creationAction, creationContainer, hasNavigation],
+    [
+      searchServices,
+      creationAction,
+      creationContainer,
+      hasNavigation,
+      changeSidebar,
+      changeNavigation,
+    ],
   );
   const toggleLabel = narrow
     ? navigationOpen
@@ -301,8 +315,7 @@ function AppShellContent({
     ) {
       document.getElementById("main-content")?.focus({ preventScroll: true });
     }
-    sidebarChanges.current.navigation += 1;
-    setNavigationOpen(false);
+    changeNavigation(false);
   }, [navigationAttempt]);
   // Toggling the sidebar changes only this shell's own state. Keep the
   // navigation element stable across those renders so React skips the whole
@@ -323,7 +336,7 @@ function AppShellContent({
     const content = sidebar
       ? sidebar(
           (sidebarPages.length > 0 || !!allPlugins) && (
-            <nav aria-label="Pages" className="shell-pages">
+            <nav aria-label="Pages" className="shell-pages" data-plugin-list="">
               <PageNavigation
                 pages={sidebarPages}
                 selected={selected}
@@ -403,11 +416,9 @@ function AppShellContent({
               aria-expanded={visibleSidebar}
               aria-controls="shell-navigation"
               title={toggleLabel}
-              onClick={() => {
-                sidebarChanges.current[narrow ? "navigation" : "sidebar"] += 1;
-                if (narrow) setNavigationOpen((open) => !open);
-                else setSidebarOpen((open) => !open);
-              }}
+              onClick={() =>
+                (narrow ? changeNavigation : changeSidebar)((open) => !open)
+              }
               icon={<SidebarIcon aria-hidden="true" size={16} />}
             />
           )}
@@ -490,8 +501,7 @@ function AppShellContent({
                   ) {
                     // Closing the drawer consumes Escape, so it marks nothing read.
                     event.preventDefault();
-                    sidebarChanges.current.navigation += 1;
-                    setNavigationOpen(false);
+                    changeNavigation(false);
                     navigationToggle.current?.focus();
                   }
                 }}

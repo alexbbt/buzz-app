@@ -90,16 +90,17 @@ function armPending(
 }
 
 /** The sidebar renders a Plugins list, shown or not. A contributed sidebar
- * can leave it out. */
-const pluginListRendered = () => !!document.querySelector("nav.shell-pages");
+ * can leave it out. The list and its rows are marked by data attributes, not
+ * found by their styling. */
+const pluginListRendered = () => !!document.querySelector("[data-plugin-list]");
 /** The sidebar's Plugins list, when it is rendered and shown. */
 const pluginList = () => {
-  const list = document.querySelector<HTMLElement>("nav.shell-pages");
+  const list = document.querySelector<HTMLElement>("[data-plugin-list]");
   return list && !unavailable(list) ? list : null;
 };
 /** Every row the arrows step through, the All plugins row included. */
 const listRows = (list: HTMLElement) =>
-  [...list.querySelectorAll<HTMLElement>(".navigation-item")].filter(
+  [...list.querySelectorAll<HTMLElement>("[data-plugin-row]")].filter(
     (row) => !unavailable(row),
   );
 const rowKey = (element: Element | null | undefined) =>
@@ -108,7 +109,7 @@ const rowKey = (element: Element | null | undefined) =>
  * such as a sidebar card's header, when it can be used now. */
 const collapsedControl = () => {
   const region = document
-    .querySelector("nav.shell-pages")
+    .querySelector("[data-plugin-list]")
     ?.closest<HTMLElement>("[hidden]");
   if (!region?.id) return null;
   const control = document.querySelector<HTMLElement>(
@@ -117,10 +118,25 @@ const collapsedControl = () => {
   return control && !unavailable(control) ? control : null;
 };
 const mainContent = () => document.getElementById("main-content");
+/** Can't take focus now. A sidebar just shown is still invisible for a frame
+ * of its transition, though it already has a box. */
 const unavailable = (element: Element) =>
   !element.isConnected ||
   !!element.closest("[hidden], [inert]") ||
-  !element.getClientRects().length;
+  !element.getClientRects().length ||
+  getComputedStyle(element).visibility === "hidden";
+/** Both restores, the earlier press's last: while its own still applies, it
+ * puts back what was there before either press. */
+const restoreBoth = (
+  later: (() => void) | undefined,
+  earlier: (() => void) | undefined,
+) =>
+  later && earlier
+    ? () => {
+        later();
+        earlier();
+      }
+    : (later ?? earlier);
 
 /** The press-time viewer, community and relay session still apply. */
 function pressScope(communities: Communities) {
@@ -230,8 +246,8 @@ function listenWhileOn(list: HTMLElement, keys: ListKeys) {
   const blurred = () => keys.end();
   // WebKit sends no focusout when the focused row is removed, such as by
   // unpinning its plugin, or when the whole list is, as a community switch
-  // renders a new one. The document is watched so the list's own removal is
-  // seen too.
+  // renders a new one. The sidebar holding the list stays across a switch, so
+  // watching it sees the list's own removal too, and nothing else in the app.
   const removed = new MutationObserver(() => {
     if (
       !list.isConnected ||
@@ -240,7 +256,10 @@ function listenWhileOn(list: HTMLElement, keys: ListKeys) {
     )
       keys.end();
   });
-  removed.observe(document.body, { childList: true, subtree: true });
+  removed.observe(list.closest("#shell-navigation") ?? document.body, {
+    childList: true,
+    subtree: true,
+  });
   // A session can change under the same rows, with nothing removed.
   const unwatch = keys.watchScope(() => {
     if (!keys.inScope()) keys.end();
@@ -337,13 +356,16 @@ export function usePluginKeys({
       frames = SHOW_FRAMES,
       shown: Shown = { revealed: false, expanded: false },
     ) {
+      // A press that gives up hides the sidebar it showed.
+      const abandon = () => {
+        actions.current?.stopShowing();
+        shown.restore?.();
+        shown.restore = undefined;
+      };
       const pending = shown.pending;
       const list = pluginList();
       if (pending?.stale() || (!list && frames <= 0)) {
-        actions.current?.stopShowing();
-        // A press that gives up hides the sidebar it showed.
-        shown.restore?.();
-        shown.restore = undefined;
+        abandon();
         return;
       }
       if (!list) {
@@ -368,10 +390,12 @@ export function usePluginKeys({
           shown.revealed = true;
           const restore = latest.current.reveal?.();
           if (!restore) {
-            actions.current?.stopShowing();
+            abandon();
             return;
           }
-          shown.restore = restore;
+          // A stale press may have shown it already, so this reveal found it
+          // shown: the stale press's restore still hides it.
+          shown.restore = restoreBoth(restore, shown.restore);
         }
         shown.frame = requestAnimationFrame(() => {
           shown.frame = undefined;
@@ -385,14 +409,20 @@ export function usePluginKeys({
         rows.find((row) => rowKey(row) === BESTIE_PAGE) ??
         rows.find((row) => rowKey(row) !== undefined) ??
         rows[0];
-      if (!target) return;
+      if (!target) {
+        abandon();
+        return;
+      }
       const inScope = pressScope(communities);
       // Refocusing an already-focused row can blur it first. Start the mode
       // only after, so a previous mode's focusout cannot end this one.
       focusWithKeyboard(target);
       // The list can sit below the sidebar's scrolled view.
       target.scrollIntoView?.({ block: "nearest" });
-      if (!list.contains(document.activeElement)) return;
+      if (!list.contains(document.activeElement)) {
+        abandon();
+        return;
+      }
       const detach = listenWhileOn(list, {
         open: (key) => actions.current?.open(key),
         leave: () => actions.current?.leave(),

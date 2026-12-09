@@ -1,13 +1,13 @@
 // Go to Plugins into the real Bestie DM through the app's own navigation: the
-// shell binds each page request after the page renders, and the DM can load
-// later still. Real Plugins rows and keys, in a minimal shell with
-// #main-content. Options: ?bestie starts on the DM, ?delay-dm holds the DM
-// behind a loading notice until bestieFixture.finishLoadingDM(), ?no-bestie
-// leaves Bestie out of the Plugins rows, ?account shows the registered Bestie
-// page, which reads the saved choice until bestieFixture.finishReadingBestie().
+// shell binds each page request after the page renders, and the Bestie page
+// can read its saved choice later still. Real Plugins rows and keys, in a
+// minimal shell with #main-content. Options: ?bestie starts on the DM,
+// ?account shows the registered Bestie page, which reads the saved choice
+// until bestieFixture.finishReadingBestie(), ?collapsible gives the sidebar the
+// shell's Hide sidebar control and its collapsing track, transition included.
 // bestieFixture.switchCommunity() selects another community; the sidebar is
 // keyed by community, as the app's is, so its Plugins list is rendered anew.
-import { StrictMode, useState, useSyncExternalStore } from "react";
+import { StrictMode, useRef, useState, useSyncExternalStore } from "react";
 import { apply as applyBestie } from "../../src/bundled/bestie";
 import { Context } from "@deepseek-ai/cordis";
 import { createShortcutBindings } from "../../src/features/shortcuts/preferences";
@@ -279,9 +279,10 @@ const page = (key: string, title: string): RegisteredPage => {
     component: () => null,
   };
 };
-const pages = search.has("no-bestie")
-  ? [page("example.tasks/tasks", "Tasks"), page("example.notes/notes", "Notes")]
-  : [page(BESTIE_PAGE, "Bestie"), page("example.notes/notes", "Notes")];
+const pages = [
+  page(BESTIE_PAGE, "Bestie"),
+  page("example.notes/notes", "Notes"),
+];
 const targetFor = (key: string) => {
   const [pluginId, pageId] = key.split("/") as [string, string];
   return { version: 1, kind: "page", pluginId, pageId } as const;
@@ -344,10 +345,12 @@ Object.assign(window.bestieFixture, {
   finishReadingBestie: () => finishReadingBestie(agent.pubkey),
 });
 function Shell() {
-  const [dmReady, setDmReady] = useState(!search.has("delay-dm"));
   const [searchShown, setSearchShown] = useState(true);
+  const collapsible = search.has("collapsible");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const shown = useRef(sidebarOpen);
+  shown.current = sidebarOpen;
   Object.assign(window.bestieFixture, {
-    finishLoadingDM: () => setDmReady(true),
     dismissSidebarSearch: () => setSearchShown(false),
   });
   const { entry } = useSyncExternalStore(
@@ -367,6 +370,14 @@ function Shell() {
     communities,
     pages,
     desktop: true,
+    // As the shell's: show the sidebar, and put it back as it was.
+    reveal: collapsible
+      ? () => {
+          const before = shown.current;
+          setSidebarOpen(true);
+          return () => setSidebarOpen(before);
+        }
+      : undefined,
   });
   const route = useAppNavigation(navigationServices);
   const presentation = useSyncExternalStore(
@@ -384,35 +395,53 @@ function Shell() {
           color: "var(--text-standard)",
         }}
       >
-        <aside
-          key={community}
-          aria-label="Sidebar"
-          style={{ width: 220, padding: 8 }}
+        <div
+          id="shell-navigation"
+          className="shell-navigation"
+          data-sidebar-collapsible={collapsible || undefined}
+          data-sidebar-open={sidebarOpen || undefined}
+          aria-hidden={!sidebarOpen}
+          inert={!sidebarOpen}
         >
-          {searchShown && <input aria-label="Sidebar search" />}
-          <nav aria-label="Pages" className="shell-pages">
-            <PageRows
-              pages={pages}
-              selected={selected}
-              onSelect={(key) => void navigator.open(targetFor(key))}
-              pluginKeys={pluginKeys}
-            />
-            {pluginKeys.active && (
-              <span id={PLUGIN_KEYS_HINT_ID} hidden>
-                {PLUGIN_KEYS_HINT}
-              </span>
-            )}
-          </nav>
-        </aside>
+          <div className="shell-navigation-content">
+            <aside
+              key={community}
+              aria-label="Sidebar"
+              style={{ width: 220, padding: 8 }}
+            >
+              {searchShown && <input aria-label="Sidebar search" />}
+              <nav
+                aria-label="Pages"
+                className="shell-pages"
+                data-plugin-list=""
+              >
+                <PageRows
+                  pages={pages}
+                  selected={selected}
+                  onSelect={(key) => void navigator.open(targetFor(key))}
+                  pluginKeys={pluginKeys}
+                />
+                {pluginKeys.active && (
+                  <span id={PLUGIN_KEYS_HINT_ID} hidden>
+                    {PLUGIN_KEYS_HINT}
+                  </span>
+                )}
+              </nav>
+            </aside>
+          </div>
+        </div>
         <main
           id="main-content"
           tabIndex={-1}
           style={{ flex: 1, overflow: "hidden" }}
         >
+          {collapsible && (
+            <button type="button" onClick={() => setSidebarOpen((o) => !o)}>
+              {sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+            </button>
+          )}
           {selected === BESTIE_PAGE && search.has("account") ? (
             <BestiePage navigation={pageNavigation} />
-          ) : selected === BESTIE_PAGE && !dmReady ? (
-            <p>Loading your Bestie…</p>
           ) : selected === BESTIE_PAGE ? (
             <BestieConversation
               session={owner.session}
@@ -426,10 +455,6 @@ function Shell() {
               navigation={pageNavigation}
               visitFocus={visitFocus}
             />
-          ) : selected === "example.tasks/tasks" ? (
-            <section aria-label="Tasks">
-              <h1>Tasks</h1>
-            </section>
           ) : (
             <section aria-label="Notes">
               <h1>Notes</h1>

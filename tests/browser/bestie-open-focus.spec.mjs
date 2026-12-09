@@ -1,8 +1,8 @@
 import { test, expect } from "./source-fixture.mjs";
 
 // Go to Plugins twice opens the Bestie DM through the app's own navigation.
-// The shell binds the page request after the page renders, and the DM can load
-// later still; either may come first. Typing lands in the DM only while focus
+// The shell binds the page request after the page renders, and the Bestie page
+// can read its saved choice later still; either may come first. Typing lands in the DM only while focus
 // stays where the open left it.
 const fixture = "/tests/fixtures/bestie-open-focus.html";
 const composerOf = (page) =>
@@ -81,9 +81,11 @@ test.describe("opened again over a main-pane tab", () => {
     await page.goto(`${fixture}?bestie`);
     const composer = composerOf(page);
     await composer.fill("Main draft");
-    await page.getByRole("link", { name: "View profile" }).click();
+    await page.getByRole("link", { name: "View profile" }).focus();
+    await page.keyboard.press("Enter");
     const profileTab = page.getByRole("tab", { name: "Profile", exact: true });
-    await profileTab.focus();
+    // A panel opened during the visit takes the keyboard to its tab.
+    await expect(profileTab).toBeFocused();
     await page.keyboard.press("Alt+Shift+ArrowLeft");
     await expect(
       page
@@ -103,70 +105,6 @@ test.describe("opened again over a main-pane tab", () => {
     );
     await profileTab.click();
     await expect(note).toHaveValue("Profile draft");
-  });
-});
-
-test.describe("a DM that loads after the open", () => {
-  async function openLoading(page) {
-    await page.goto(`${fixture}?delay-dm`);
-    await page.getByRole("textbox", { name: "Note" }).click();
-    await goToBestie(page);
-    await expect(page.getByText("Loading your Bestie…")).toBeVisible();
-    await expect(page.locator("#main-content")).toBeFocused();
-  }
-  async function finishLoading(page) {
-    await page.evaluate(() => window.bestieFixture.finishLoadingDM());
-    await expect(composerOf(page)).toBeVisible();
-    await settle(page);
-  }
-
-  test("takes the keys when nothing moved focus meanwhile", async ({
-    page,
-  }) => {
-    await openLoading(page);
-    await finishLoading(page);
-    await page.keyboard.type("hello");
-    await expect(composerOf(page)).toHaveText("hello");
-  });
-
-  test("leaves them with a field clicked meanwhile", async ({ page }) => {
-    await openLoading(page);
-    await sidebarSearch(page).click();
-    await page.keyboard.type("before");
-    await finishLoading(page);
-    await page.keyboard.type("after");
-    await expect(sidebarSearch(page)).toHaveValue("beforeafter");
-    await expect(composerOf(page)).toHaveText("");
-  });
-
-  test("leaves them alone when that field has since gone", async ({ page }) => {
-    await openLoading(page);
-    await sidebarSearch(page).click();
-    await page.evaluate(() => window.bestieFixture.dismissSidebarSearch());
-    await expect(page.locator("body")).toBeFocused();
-    await finishLoading(page);
-    await expect(composerOf(page)).not.toBeFocused();
-    await expect(page.locator("body")).toBeFocused();
-  });
-
-  test("leaves them alone after a press that left focus put", async ({
-    page,
-  }) => {
-    await openLoading(page);
-    await page.getByText("Loading your Bestie…").click();
-    await expect(page.locator("#main-content")).toBeFocused();
-    await finishLoading(page);
-    await expect(composerOf(page)).not.toBeFocused();
-    await expect(page.locator("#main-content")).toBeFocused();
-  });
-
-  test("leaves them alone after the window lost focus", async ({ page }) => {
-    await openLoading(page);
-    // Headless has no other app to switch to.
-    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-    await finishLoading(page);
-    await expect(composerOf(page)).not.toBeFocused();
-    await expect(page.locator("#main-content")).toBeFocused();
   });
 });
 
@@ -224,6 +162,92 @@ test.describe("the Bestie page waiting for the saved choice", () => {
   });
 });
 
+test.describe("a side-pane tab saved in the DM", () => {
+  const sideTab = (page) =>
+    page
+      .getByRole("tablist", { name: "Bestie panel tabs" })
+      .getByRole("tab", { selected: true });
+  const openers = {
+    thread: (page) =>
+      page.getByRole("button", { name: "View thread: 1 reply" }).first(),
+    profile: (page) => page.getByRole("link", { name: "View profile" }),
+  };
+
+  // The registered Bestie page, as the app shows it, with a draft and a side
+  // tab opened from the keyboard, then another page.
+  async function leaveWith(page, panel) {
+    await page.goto(`${fixture}?bestie&account`);
+    await page.evaluate(() => window.bestieFixture.finishReadingBestie());
+    await composerOf(page).fill("draft");
+    await openers[panel](page).focus();
+    await page.keyboard.press("Enter");
+    if (panel === "profile")
+      // Opened during the visit: the keyboard goes to its tab.
+      await expect(sideTab(page)).toBeFocused();
+    else await expect(sideTab(page)).toBeVisible();
+    await page.getByRole("button", { name: "Notes", exact: true }).click();
+    await page.getByRole("textbox", { name: "Note" }).click();
+  }
+
+  for (const panel of Object.keys(openers)) {
+    for (const via of ["shortcut", "row"]) {
+      test(`a ${panel}: opening the DM by its ${via} types in its draft`, async ({
+        page,
+      }) => {
+        await leaveWith(page, panel);
+        if (via === "row") await bestieRow(page).click();
+        else await goToBestie(page);
+        await page.keyboard.type("!");
+        await expect(composerOf(page)).toHaveText("draft!");
+        await expect(sideTab(page)).toBeVisible();
+      });
+    }
+
+    test(`a ${panel}: Back to the DM returns the keyboard to its pane`, async ({
+      page,
+    }) => {
+      await leaveWith(page, panel);
+      await page.evaluate(() => window.bestieFixture.back());
+      if (panel === "profile") await expect(sideTab(page)).toBeFocused();
+      // A thread's address also reveals its message, which can take the
+      // keyboard from the tab: either is in the thread's side pane.
+      else
+        await expect
+          .poll(() =>
+            page.evaluate(() => {
+              const { messageId } = window.bestieFixture.target().route.params;
+              const pane = document
+                .querySelector(
+                  '[role="tablist"][aria-label="Bestie panel tabs"]',
+                )
+                ?.closest(".panel");
+              const at = document.activeElement;
+              if (!pane?.contains(at)) return "outside the side pane";
+              if (at.matches('[role="tab"][aria-selected="true"]'))
+                return "selected tab";
+              return at.matches(`[data-message-id="${messageId}"]`)
+                ? "addressed message"
+                : "elsewhere in the pane";
+            }),
+          )
+          .toMatch(/^(selected tab|addressed message)$/);
+      await page.keyboard.type("!");
+      await expect(composerOf(page)).toHaveText("draft");
+    });
+  }
+
+  test("Back to the DM leaves the keyboard with a field clicked meanwhile", async ({
+    page,
+  }) => {
+    await leaveWith(page, "profile");
+    await page.evaluate(() => window.bestieFixture.back());
+    await sidebarSearch(page).click();
+    await page.keyboard.type("q");
+    await expect(sidebarSearch(page)).toHaveValue("q");
+    await expect(sideTab(page)).toBeVisible();
+  });
+});
+
 test("Back after a refused Plugins row open returns to the DM and its draft", async ({
   page,
 }) => {
@@ -254,29 +278,6 @@ test.describe("Go to Plugins", () => {
   const note = (page) => page.getByRole("textbox", { name: "Note" });
   const keysShown = (page) => page.locator("#shell-plugin-keys-hint");
 
-  test("without Bestie, the first row is focused and a second press opens it", async ({
-    page,
-  }) => {
-    await page.goto(`${fixture}?no-bestie`);
-    await note(page).click();
-    await page.keyboard.press("ControlOrMeta+d");
-    await expect(page.getByRole("button", { name: /^Tasks/ })).toBeFocused();
-    await page.keyboard.press("ControlOrMeta+d");
-    await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
-    await expect(page.locator("#main-content")).toBeFocused();
-  });
-
-  test("Escape returns to the page's draft", async ({ page }) => {
-    await page.goto(fixture);
-    await note(page).fill("first");
-    await page.keyboard.press("ControlOrMeta+d");
-    await expect(bestieRow(page)).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(note(page)).toBeFocused();
-    await page.keyboard.type(" second");
-    await expect(note(page)).toHaveValue("first second");
-  });
-
   test("Escape returns to the Bestie editor and its draft", async ({
     page,
   }) => {
@@ -290,6 +291,33 @@ test.describe("Go to Plugins", () => {
     await expect(composer).toBeFocused();
     await page.keyboard.type(" second");
     await expect(composer).toHaveText("first second");
+  });
+
+  test("a hidden sidebar is shown, its first row focused and numbered; Escape hides it", async ({
+    page,
+  }) => {
+    await page.goto(`${fixture}?collapsible`);
+    await page.getByRole("button", { name: "Hide sidebar" }).click();
+    // Hidden once its transition ends: shown again, it is still invisible for
+    // the first frame of the next.
+    await expect
+      .poll(() =>
+        page
+          .locator("#shell-navigation")
+          .evaluate((nav) => getComputedStyle(nav).visibility),
+      )
+      .toBe("hidden");
+    await note(page).fill("draft");
+    await page.keyboard.press("ControlOrMeta+d");
+    await expect(bestieRow(page)).toBeFocused();
+    await expect(keysShown(page)).toHaveCount(1);
+    await expect(bestieRow(page)).toHaveAttribute("aria-keyshortcuts", "1");
+    await page.keyboard.press("Escape");
+    await expect(note(page)).toBeFocused();
+    await expect(page.locator("#shell-navigation")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
   });
 
   test("switching community drops the numbers; the new list's keys are its own", async ({

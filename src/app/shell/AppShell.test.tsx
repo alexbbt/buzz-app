@@ -1269,3 +1269,23 @@ it("Back before Go to Plugins enters hides the wide sidebar the press showed", a
   await waitFor(() => expect(nav).toHaveAttribute("aria-hidden", "true"));
   expect(screen.getByRole("button", { name: "Show sidebar" })).toBeVisible();
 });
+
+it("the narrow drawer closing on a navigation leaves focus the page already took", () => {
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    media,
+    matches: media.includes("max-width"),
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  const current = createServices();
+  services = current;
+  const { rerender } = render(laterSidebarShell(current));
+  fireEvent.click(screen.getByRole("button", { name: "Show navigation" }));
+  const nav = document.getElementById("shell-navigation");
+  expect(nav).toHaveAttribute("aria-hidden", "false");
+  const draft = screen.getByRole("textbox", { name: "Draft" });
+  draft.focus();
+  rerender(laterSidebarShell(current, "back"));
+  expect(nav).toHaveAttribute("aria-hidden", "true");
+  expect(draft).toHaveFocus();
+});

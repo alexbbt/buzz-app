@@ -9,6 +9,7 @@ import type { RegisteredPage } from "../../features/pages/service";
 import { createShortcutBindings } from "../../features/shortcuts/preferences";
 import { ShortcutsService } from "../../features/shortcuts/service";
 import { BESTIE_PAGE, BestieConversationContext } from "./bestie-context";
+import { AllPlugins } from "./AllPlugins";
 import { PageNavigation } from "./PageNavigation";
 import {
   PLUGIN_KEYS_HINT,
@@ -53,6 +54,7 @@ function setup({
   hidden = false,
   collapsed = false,
   list = true,
+  fades = false,
   extra,
 }: {
   pages?: readonly RegisteredPage[];
@@ -64,6 +66,9 @@ function setup({
   collapsed?: boolean;
   /** The sidebar has a Plugins list; a contributed one can leave it out. */
   list?: boolean;
+  /** A shown sidebar stays invisible for its first frame, as the app's
+   * transition keeps it. */
+  fades?: boolean;
   extra?: ReactNode;
 } = {}) {
   const ctx = new Context();
@@ -95,15 +100,28 @@ function setup({
   } as unknown as Communities;
   // The shell opens the page; the row then puts focus in the main content.
   const onSelect = vi.fn((_key: string) => {});
+  // As the shell's: the restore puts back what the reveal found.
+  let shownNow = !hidden;
   const reveal = vi.fn(() => {
+    const before = shownNow;
     setShown(true);
-    return () => setShown(false);
+    return () => setShown(before);
   });
   const allPlugins = vi.fn();
   let setShown: (shown: boolean) => void = () => {};
   function Harness() {
     const [shown, show] = useState(!hidden);
-    setShown = show;
+    const [fading, setFading] = useState(false);
+    setShown = (next) => {
+      if (next && !shownNow && fades) setFading(true);
+      shownNow = next;
+      show(next);
+    };
+    useEffect(() => {
+      if (!fading) return;
+      const frame = requestAnimationFrame(() => setFading(false));
+      return () => cancelAnimationFrame(frame);
+    }, [fading]);
     // The sidebar is keyed by community, so a switch renders a new list, and
     // each community keeps its own card open or collapsed.
     const [community, setCommunity] = useState(client.selected);
@@ -124,7 +142,12 @@ function setup({
     return (
       <>
         <input aria-label="Draft" />
-        <div data-testid="sidebar" hidden={!shown}>
+        <div
+          id="shell-navigation"
+          data-testid="sidebar"
+          hidden={!shown}
+          style={fading ? { visibility: "hidden" } : undefined}
+        >
           {/* The card header controls the region holding the list. */}
           <button
             type="button"
@@ -137,7 +160,11 @@ function setup({
           </button>
           <div id="plugins-card" hidden={!open} key={community}>
             {list && (
-              <nav aria-label="Pages" className="shell-pages">
+              <nav
+                aria-label="Pages"
+                className="shell-pages"
+                data-plugin-list=""
+              >
                 {/* The DM's unread badge needs a real session; the keys don't. */}
                 <BestieConversationContext value={undefined}>
                   <PageNavigation
@@ -148,13 +175,12 @@ function setup({
                     pluginKeys={pluginKeys}
                   />
                 </BestieConversationContext>
-                <button
-                  type="button"
-                  className="navigation-item"
-                  onClick={allPlugins}
-                >
-                  All plugins
-                </button>
+                <AllPlugins
+                  plugins={[]}
+                  onOpen={allPlugins}
+                  onPinnedChange={() => {}}
+                  onPinnedOrderChange={() => {}}
+                />
                 {pluginKeys.active && (
                   <span id={PLUGIN_KEYS_HINT_ID} hidden>
                     {PLUGIN_KEYS_HINT}
@@ -253,6 +279,15 @@ beforeEach(() => {
     this: Element,
   ) {
     return (this.closest("[hidden]") ? [] : [{}]) as unknown as DOMRectList;
+  });
+  // A browser gives no focus to an invisible element; jsdom would.
+  const focus = HTMLElement.prototype.focus;
+  vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+    this: HTMLElement,
+    options?: FocusOptions,
+  ) {
+    if (getComputedStyle(this).visibility === "hidden") return;
+    focus.call(this, options);
   });
 });
 afterEach(async () => {
@@ -382,14 +417,15 @@ it("the first key or blur right after ⌘D already belongs to the keys", () => {
   expect(press("1").defaultPrevented).toBe(false);
 });
 
-it("a second ⌘D on All plugins does what Return does there", () => {
-  const { draft, onSelect, allPlugins, row } = setup();
+it("a second ⌘D on All plugins does what Return does there", async () => {
+  const { draft, onSelect, row } = setup();
   draft.focus();
   ctrlD();
   press("ArrowUp");
   expect(row("All plugins")).toHaveFocus();
   ctrlD();
-  expect(allPlugins).toHaveBeenCalledOnce();
+  // Its click opens the list of every plugin.
+  expect(await screen.findByRole("dialog")).toBeInTheDocument();
   expect(onSelect).not.toHaveBeenCalled();
   expect(numbers()).toEqual([]);
 });
@@ -563,18 +599,24 @@ const frames = async (count: number) => {
     );
 };
 
-it("a hidden sidebar is shown, its Bestie row focused, and Escape hides it again", async () => {
-  const { row, draft, reveal } = setup({ hidden: true });
-  draft.focus();
-  expect(ctrlD().defaultPrevented).toBe(true);
-  expect(reveal).toHaveBeenCalledOnce();
-  await frames(2);
-  expect(row("Bestie")).toHaveFocus();
-  expect(numbers()).toHaveLength(3);
-  press("Escape", { code: "Escape" });
-  expect(screen.getByTestId("sidebar")).not.toBeVisible();
-  expect(draft).toHaveFocus();
-});
+it.each([
+  ["at once", false],
+  ["after its first, invisible frame", true],
+])(
+  "a hidden sidebar is shown %s, its Bestie row focused, and Escape hides it again",
+  async (_, fades) => {
+    const { row, draft, reveal } = setup({ hidden: true, fades });
+    draft.focus();
+    expect(ctrlD().defaultPrevented).toBe(true);
+    expect(reveal).toHaveBeenCalledOnce();
+    await frames(3);
+    expect(row("Bestie")).toHaveFocus();
+    expect(numbers()).toHaveLength(3);
+    press("Escape", { code: "Escape" });
+    expect(screen.getByTestId("sidebar")).not.toBeVisible();
+    expect(draft).toHaveFocus();
+  },
+);
 
 it("a second ⌘D while a hidden sidebar shows joins the first: Escape hides it and goes back", async () => {
   const { row, draft, reveal, onSelect } = setup({ hidden: true });
@@ -590,23 +632,30 @@ it("a second ⌘D while a hidden sidebar shows joins the first: Escape hides it 
   expect(draft).toHaveFocus();
 });
 
-it("a fresh ⌘D after the scope changed takes over the sidebar the stale press showed: Escape hides it and goes back to the fresh press's field", async () => {
-  const { row, draft, replaceSession } = setup({
-    hidden: true,
-    extra: <input aria-label="Other" />,
-  });
-  const other = screen.getByRole("textbox", { name: "Other" });
-  draft.focus();
-  ctrlD();
-  replaceSession();
-  act(() => other.focus());
-  ctrlD();
-  await frames(2);
-  expect(row("Bestie")).toHaveFocus();
-  press("Escape", { code: "Escape" });
-  expect(screen.getByTestId("sidebar")).not.toBeVisible();
-  expect(other).toHaveFocus();
-});
+it.each([
+  ["", false],
+  [", while it is still invisible", true],
+])(
+  "a fresh ⌘D after the scope changed takes over the sidebar the stale press showed%s: Escape hides it and goes back to the fresh press's field",
+  async (_, fades) => {
+    const { row, draft, replaceSession } = setup({
+      hidden: true,
+      fades,
+      extra: <input aria-label="Other" />,
+    });
+    const other = screen.getByRole("textbox", { name: "Other" });
+    draft.focus();
+    ctrlD();
+    replaceSession();
+    act(() => other.focus());
+    ctrlD();
+    await frames(3);
+    expect(row("Bestie")).toHaveFocus();
+    press("Escape", { code: "Escape" });
+    expect(screen.getByTestId("sidebar")).not.toBeVisible();
+    expect(other).toHaveFocus();
+  },
+);
 
 it("a fresh ⌘D after the sidebar was hidden again shows it again; Escape hides it", async () => {
   const { row, draft, reveal, hideSidebar } = setup({ hidden: true });
@@ -633,6 +682,22 @@ it("a fresh ⌘D in another community expands that community's collapsed card", 
   await frames(4);
   expect(row("Bestie")).toHaveFocus();
   expect(numbers()).toHaveLength(3);
+});
+
+it("a row that can't keep focus leaves the keys off and hides the sidebar the press showed", async () => {
+  const { draft } = setup({ hidden: true });
+  // Something else claims focus back, as a focus trap does.
+  const bounce = (event: FocusEvent) => {
+    if (event.target !== draft) draft.focus();
+  };
+  document.addEventListener("focusin", bounce);
+  draft.focus();
+  ctrlD();
+  await frames(3);
+  document.removeEventListener("focusin", bounce);
+  expect(draft).toHaveFocus();
+  expect(numbers()).toEqual([]);
+  expect(screen.getByTestId("sidebar")).not.toBeVisible();
 });
 
 it("Escape before the list shows hides the sidebar the press showed and keeps its release", async () => {
@@ -830,12 +895,8 @@ it("a press still showing the list lets go when the shell unmounts: the next vie
   env.unmount();
   // The next view has a Plugins list of its own and leaves focus alone.
   render(
-    <nav aria-label="Pages" className="shell-pages">
-      <button
-        type="button"
-        className="navigation-item"
-        data-page-key={BESTIE_PAGE}
-      >
+    <nav aria-label="Pages" className="shell-pages" data-plugin-list="">
+      <button type="button" data-plugin-row="" data-page-key={BESTIE_PAGE}>
         Bestie
       </button>
     </nav>,

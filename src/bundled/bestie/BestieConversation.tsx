@@ -98,8 +98,11 @@ export function useVisitFocus(navigation: PageNavigation | undefined) {
   useLayoutEffect(() => {
     claim.current = null;
     const at = document.activeElement;
+    // A window already in the background when the visit starts gets no blur
+    // to end the claim, so it makes none.
     if (
       !navigation ||
+      !document.hasFocus() ||
       !(at instanceof HTMLElement) ||
       (at !== document.body && at.id !== "main-content")
     )
@@ -187,6 +190,7 @@ export function BestieConversation({
   );
   const trigger = useRef<HTMLElement | null>(null);
   const main = useRef<HTMLElement>(null);
+  const sidePane = useRef<HTMLElement>(null);
   const dismissedTo = useRef<{
     from: string;
     target: string;
@@ -402,38 +406,80 @@ export function BestieConversation({
   // Opening the DM itself, as from its row, starts in its conversation ready
   // to type. History, a thread or detail address, an open that keeps focus
   // where it is, or a pinned Bestie keeps its own place.
-  const opensConversation =
+  const takesFocus =
     !!navigation &&
-    !navigation.traversal &&
-    (navigation.focus ?? navigator.snapshot().attempt.focus) !== "preserve" &&
-    !addressed;
+    (navigation.focus ?? navigator.snapshot().attempt.focus) !== "preserve";
+  const opensConversation = takesFocus && !navigation.traversal && !addressed;
+  // History back to the DM, or to a detail in it, finds its side pane as it
+  // was left, with the keyboard on its tab.
+  const returnsToPane = takesFocus && !!navigation.traversal;
   // The visit's request and this conversation can each arrive first: the
   // shell binds the request after the page renders, and the DM can load long
   // after the request. Whichever comes second uses the visit's claim, once,
   // returning to the conversation (its tabs and drafts stay) ready to type.
   // A dialog, a later click or an embedded view keeps its own keyboard.
   const handled = useRef<PageNavigation | undefined>(undefined);
+  // A history visit keeps its claim until the side pane's tab is there to take
+  // the keyboard: the pane's tabs can show a commit or more after the visit.
+  const paneReturn = useRef<VisitFocus | null>(null);
   useEffect(() => {
     if (!navigation || handled.current === navigation) return;
     handled.current = navigation;
+    paneReturn.current = null;
     const claim = visitFocus.current;
-    visitFocus.current = null;
+    if (!returnsToPane) visitFocus.current = null;
     if (
-      !opensConversation ||
       !ownsCurrentVisit() ||
       claim?.navigation !== navigation ||
-      document.activeElement !== claim.at
+      document.activeElement !== claim.at ||
+      !document.hasFocus()
     )
       return;
-    state.selectMain(undefined);
-    focusComposer((value) => value + 1);
+    if (opensConversation) {
+      state.selectMain(undefined);
+      focusComposer((value) => value + 1);
+    } else if (returnsToPane) paneReturn.current = claim;
   }, [
     navigation,
     opensConversation,
+    returnsToPane,
     ownsCurrentVisit,
     state.selectMain,
     visitFocus,
   ]);
+  useEffect(() => {
+    const claim = paneReturn.current;
+    if (!claim) return;
+    // A later press, focus move or window blur ended the claim.
+    if (visitFocus.current !== claim) {
+      paneReturn.current = null;
+      return;
+    }
+    const tab = sidePane.current?.querySelector<HTMLElement>(
+      '[role="tab"][aria-selected="true"]',
+    );
+    if (
+      !tab?.getClientRects().length ||
+      document.activeElement !== claim.at ||
+      !document.hasFocus() ||
+      !ownsCurrentVisit()
+    )
+      return;
+    paneReturn.current = null;
+    visitFocus.current = null;
+    tab.focus({ preventScroll: true });
+  });
+  // The panels mount again when the DM does: only one that mounts while
+  // this conversation is shown was opened during the visit.
+  const committedVisit = useRef<{ channelId: string; session: RelaySession }>(
+    undefined,
+  );
+  const continuingVisit =
+    committedVisit.current?.channelId === channel.id &&
+    committedVisit.current.session === session;
+  useLayoutEffect(() => {
+    committedVisit.current = { channelId: channel.id, session };
+  }, [channel.id, session]);
   const appliedVisit = useRef<string>(undefined);
   useLayoutEffect(() => {
     if (!navigation) return;
@@ -892,9 +938,14 @@ export function BestieConversation({
                 resizeHandle={split.handle}
               >
                 {sideItems.length > 0 && (
-                  <Panel flat joined>
+                  <Panel ref={sidePane} flat joined>
                     <PanelWorkspace
                       label="Bestie panel tabs"
+                      // A panel opened while the DM is shown, or by a visit
+                      // to a thread or detail, takes the keyboard to its tab.
+                      // A saved panel shown again with the DM leaves it to
+                      // the visit (see returnsToPane).
+                      focusOnMount={continuingVisit || !!addressed}
                       items={sideItems}
                       value={secondary.selectedTab}
                       select={secondary.selectPanelTab}

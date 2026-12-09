@@ -95,6 +95,7 @@ export function PageNavigation({
         label={label}
         variant="row"
         data-page-key={page.key}
+        data-plugin-row=""
         aria-keyshortcuts={numbered}
         aria-describedby={numbered && PLUGIN_KEYS_HINT_ID}
         trailing={
