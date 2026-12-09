@@ -3078,7 +3078,7 @@ it.each([
   );
 });
 
-it("preserves interleaved file order and counts unavailable images but not unsafe URLs", () => {
+it("keeps the image runs a file splits, moves the file to the rail, and counts unavailable images but not unsafe URLs", () => {
   const html = renderToStaticMarkup(
     <MessageRow
       row={{
@@ -3110,15 +3110,15 @@ it("preserves interleaved file order and counts unavailable images but not unsaf
   expect(text).not.toContain("1 image");
   expect(html).toContain("Image unavailable");
   expect(html).not.toContain("javascript:");
-  expect(html.indexOf('href="https://image.test/first.png"')).toBeLessThan(
-    html.indexOf('href="https://files.test/notes.md"'),
-  );
+  const rail = html.indexOf('aria-label="Attachments"');
+  expect(rail).toBeGreaterThan(-1);
+  expect(rail).toBeLessThan(html.indexOf('href="https://files.test/notes.md"'));
   expect(html.indexOf('href="https://files.test/notes.md"')).toBeLessThan(
-    html.indexOf('href="https://image.test/last.png"'),
+    html.indexOf('href="https://image.test/first.png"'),
   );
 });
 
-it("keeps audio and video players between their original image runs", () => {
+it("keeps video between its image runs and moves audio to the rail", () => {
   const html = renderToStaticMarkup(
     <MessageRow
       row={{
@@ -3155,8 +3155,11 @@ it("keeps audio and video players between their original image runs", () => {
     'href="/api/relay/media?url=https%3A%2F%2Fimage.test%2Flast.png"',
   );
   expect(first).toBeGreaterThan(-1);
-  expect(first).toBeLessThan(html.indexOf("<audio"));
-  expect(html.indexOf("<audio")).toBeLessThan(html.indexOf("<video"));
+  expect(html.indexOf('aria-label="Attachments"')).toBeLessThan(
+    html.indexOf("<audio"),
+  );
+  expect(html.indexOf("<audio")).toBeLessThan(first);
+  expect(first).toBeLessThan(html.indexOf("<video"));
   expect(html.indexOf("<video")).toBeLessThan(last);
 });
 
@@ -4219,9 +4222,7 @@ it.each(["image", "file"] as const)(
         />,
       );
       const bubble = container.querySelector("[class*=messageBubble]");
-      const attachments = container.querySelector(
-        "[class*=messageAttachments]",
-      );
+      const attachments = container.querySelector("[data-message-attachments]");
       expect(bubble).toHaveTextContent("Photo caption");
       expect(attachments).not.toBeNull();
       expect(bubble?.contains(attachments)).toBe(false);

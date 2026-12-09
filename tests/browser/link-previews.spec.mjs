@@ -265,6 +265,24 @@ test("link previews draw web cards below messages and let a plugin claim its own
     expect(shown).toEqual([false, true]);
     expect((await launch.boundingBox()).height).toBe(58);
 
+    // A message's files join its link cards in one rail, after them, in the
+    // same slot.
+    const attached = rows.nth(9);
+    await expect(attached).toHaveAttribute(
+      "aria-label",
+      "Link previews and attachments",
+    );
+    const note = attached.getByRole("link", { name: /notes\.example\.org/ });
+    const report = attached.getByRole("link", { name: "Open report.pdf" });
+    await expect(note).toBeVisible();
+    const [noteBox, reportBox] = [
+      await note.boundingBox(),
+      await report.boundingBox(),
+    ];
+    expect([noteBox.height, reportBox.height]).toEqual([58, 58]);
+    expect(reportBox.y).toBe(noteBox.y);
+    expect(reportBox.x).toBeGreaterThan(noteBox.x);
+
     await launch.click();
     await expect(page.getByRole("status", { name: "Opened link" })).toHaveText(
       "https://news.example.com/launch",
@@ -289,6 +307,11 @@ test("link previews draw web cards below messages and let a plugin claim its own
     ).toBeVisible();
     await page.getByRole("button", { name: "Disable link previews" }).click();
     await expect(page.locator("[data-link-previews]")).toHaveCount(0);
+    await expect(
+      page
+        .getByRole("group", { name: "Attachments" })
+        .getByRole("link", { name: "Open report.pdf" }),
+    ).toBeVisible();
     const launchReads = () =>
       page.evaluate(
         () =>
