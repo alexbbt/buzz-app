@@ -161,7 +161,8 @@ export function ForwardMessageProvider({
   // one provider holds the source, the pending guard and the retry notice.
   const owned = useContext(ForwardOwnerContext);
   const ownerForward = useContext(ForwardMessageContext);
-  const delegate = owned && !renderDialog;
+  const ownsDialog = renderDialog && !owned;
+  const delegate = owned || (!ownsDialog && !!ownerForward);
   const operations = useSyncExternalStore(
     session.outbox?.subscribe ?? noSubscribe,
     session.outbox?.snapshot ?? noOperations,
@@ -174,13 +175,28 @@ export function ForwardMessageProvider({
   );
   const target = snapshot?.entry.target;
   const parts = splitPartition(scope);
-  const requested =
+  const navigated =
     target?.kind === "conversation" &&
     target.forward &&
     target.scope.viewer === session.viewer &&
     target.scope.communityOrigin === parts?.communityOrigin
       ? (target as Source)
       : undefined;
+  // Non-conversation pages (such as Activity) cannot carry `?forward=` on their
+  // route target, so a dialog owner mounted on one keeps the dialog local to
+  // that visit instead of navigating the user away to Channels.
+  const [local, setLocal] = useState<{
+    source: Source;
+    entryId: string | undefined;
+  }>();
+  const requested =
+    navigated ??
+    (local &&
+    local.entryId === snapshot?.entry.id &&
+    local.source.scope.viewer === session.viewer &&
+    local.source.scope.communityOrigin === parts?.communityOrigin
+      ? local.source
+      : undefined);
   const locked = useRef(false);
   const [source, setSource] = useState(requested);
   if (
@@ -197,13 +213,27 @@ export function ForwardMessageProvider({
     (channelId: string, id: string) => {
       const scopeParts = splitPartition(scope);
       if (!navigation || !scopeParts) return;
-      const current = navigation.snapshot().entry.target;
+      const entry = navigation.snapshot?.()?.entry;
+      const current = entry?.target;
       trigger.current =
         document.activeElement instanceof HTMLElement
           ? document.activeElement
           : null;
+      if (ownsDialog && current?.kind !== "conversation") {
+        setLocal({
+          source: {
+            version: 1,
+            kind: "conversation",
+            scope: scopeParts,
+            channelId,
+            forward: id,
+          },
+          entryId: entry?.id,
+        });
+        return;
+      }
       void navigation.open({
-        ...(current.kind === "conversation" && current.channelId === channelId
+        ...(current?.kind === "conversation" && current.channelId === channelId
           ? current
           : {}),
         version: 1,
@@ -213,11 +243,11 @@ export function ForwardMessageProvider({
         forward: id,
       });
     },
-    [navigation, scope],
+    [navigation, ownsDialog, scope],
   );
   const forward = useCallback(
     (row: ChannelMessage) => {
-      if (!active || !session.directMessages.available) return;
+      if (!active || !session.directMessages?.available) return;
       const target = { channelId: row.channelId, forward: row.id };
       if (
         (locked.current &&
@@ -233,6 +263,14 @@ export function ForwardMessageProvider({
     [active, open, pending, session, source],
   );
   const close = (source: Source) => {
+    if (
+      local &&
+      local.source.forward === source.forward &&
+      local.source.channelId === source.channelId
+    ) {
+      setLocal(undefined);
+      return;
+    }
     if (!navigation) return;
     const { forward: _forward, ...fallback } = source;
     navigation.dismiss(
@@ -246,18 +284,18 @@ export function ForwardMessageProvider({
     );
   };
   return (
-    <ForwardOwnerContext value={owned || renderDialog}>
+    <ForwardOwnerContext value={owned || ownsDialog}>
       <ForwardMessageContext
         value={
           delegate
             ? ownerForward
-            : navigation && session.directMessages.available
+            : navigation && session.directMessages?.available
               ? forward
               : undefined
         }
       >
         {children}
-        {renderDialog && source && navigation && (
+        {ownsDialog && source && navigation && (
           <ForwardMessageDialog
             key={`${source.channelId}:${source.forward}`}
             session={session}

@@ -31,6 +31,12 @@ import {
 import type { JsonValue } from "../navigation/targets";
 import { removeSessionPrompts } from "./session-prompts";
 import { removeStandaloneSessions } from "./standalone-sessions";
+import {
+  type AttentionSpend,
+  attentionSpend,
+  attentionWakes,
+  removeAttentionWakes,
+} from "./attention-spend";
 import { appClient, readFile } from "../../buzz-mcp/app-client";
 import { respond } from "../../buzz-mcp/rpc";
 import { respondExternal } from "../../buzz-mcp/external";
@@ -281,6 +287,9 @@ import {
 import type {
   ClassifierAvailability,
   Shown,
+  WakeFilter,
+  WakeList,
+  WakeSummary,
   WatchFilter,
   WatchSummary,
   WriteOptions,
@@ -977,6 +986,15 @@ export type AgentAttention = Readonly<{
   show(slug: string, interest?: string): Promise<Shown>;
   interests(search?: string): readonly string[];
   watches(filter?: WatchFilter): readonly WatchSummary[];
+  /** The wakes its watches and timers have running, queued or held now:
+   * running first, then queued oldest first, then held. One its watch's
+   * change, removal or pause voided is left out. They live in memory, in this
+   * copy of the app. */
+  wakes(filter?: WakeFilter): WakeList;
+  /** Drops one queued or held event wake, or skips a due timer occurrence,
+   * which counts as used. Returns the wake as it was; throws an
+   * AttentionError when refused. */
+  cancelWake(id: string, interest?: string): WakeSummary;
   /** Replaces, or with `null` removes, one object; returns it as shown after
    * the write, and whether an object was at `slug` in the record the write
    * was applied to. Throws an AttentionError when refused. */
@@ -987,6 +1005,10 @@ export type AgentAttention = Readonly<{
     /** Rechecked when the queued mutation is applied, including after token calculation. */
     check?: () => void,
   ): Promise<Shown & Readonly<{ existed: boolean }>>;
+  /** What each watch spent over the last week on this device: its wakes, and
+   * the cost of those it ran on its own when Usage kept which watch ran
+   * them. Rejects only when the run ends. */
+  spend?(): Promise<AttentionSpend>;
 }>;
 export type { ClassifierOutcome } from "./classifier";
 export type {
@@ -3383,6 +3405,16 @@ export class AgentsService extends Service implements Agents {
         return true;
       },
       agent: (key) => this.agent(key),
+      spend: (key, signal) => {
+        const agent = this.agent(key);
+        return attentionSpend(
+          this.storage,
+          key,
+          agent,
+          agent && this.types().find((type) => type.key === agent.type),
+          signal,
+        );
+      },
       savedAttention: (key) => this.records[key]?.attention ?? EMPTY,
       member: (agent, event) => this.member(agent, event),
       reads: (agent, event) => this.reads(agent, event),
@@ -4186,6 +4218,7 @@ export class AgentsService extends Service implements Agents {
       remembered: (key, slug, body) => this.coreMemory.wrote(key, slug, body),
       woke: (key, object, events) => {
         const at = Math.floor(Date.now() / 1000);
+        void attentionWakes(this.storage, key).add(object.slug);
         this.history(
           key,
           object,
@@ -9776,6 +9809,7 @@ export class AgentsService extends Service implements Agents {
         await removeRecord(this.storage, key);
       await removeSessionPrompts(this.storage, key);
       await removeStandaloneSessions(this.storage, key);
+      await removeAttentionWakes(this.storage, key);
     }
     const { [key]: _, ...others } = this.records;
     this.records = next ? { ...others, [key]: next } : others;
