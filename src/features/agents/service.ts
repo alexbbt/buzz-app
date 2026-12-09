@@ -6658,7 +6658,7 @@ export class AgentsService extends Service implements Agents {
         ...(config !== undefined ? { config } : {}),
       },
     ]);
-    return this.exclusive(pubkey, () => this.setUp(pubkey));
+    return this.exclusive(pubkey, (hold) => this.setUp(pubkey, hold));
   }
 
   private assertNewKey(pubkey: unknown, binding: Pick<Binding, "viewer">) {
@@ -6673,12 +6673,16 @@ export class AgentsService extends Service implements Agents {
   }
 
   finish(pubkey: string) {
-    return this.exclusive(pubkey, () => this.setUp(pubkey, true));
+    return this.exclusive(pubkey, (hold) => this.setUp(pubkey, hold, true));
   }
   /** Sets up the unfinished agent. A `resumed` one is first asked about
    * again at its provider, which may by now name another agent for it, or
    * another device's agent, in place of the one this device made. */
-  private async setUp(pubkey: string, resumed = false) {
+  private async setUp(
+    pubkey: string,
+    hold: (pubkey: string) => void,
+    resumed = false,
+  ) {
     let setup = this.unfinished.find((entry) => entry.pubkey === pubkey);
     if (!setup) throw new Error("That agent has no setup to finish");
     const remote = this.types().find(
@@ -6713,6 +6717,7 @@ export class AgentsService extends Service implements Agents {
         .catch(abandon);
       if (found.pubkey === lost) return;
       this.assertNewKey(found.pubkey, binding);
+      hold(found.pubkey);
       setup = { ...setup, pubkey: found.pubkey };
       const replaced = setup;
       await this.writeUnfinished([
@@ -8984,14 +8989,25 @@ export class AgentsService extends Service implements Agents {
       );
     }
   }
-  private async exclusive<T>(pubkey: string, step: () => Promise<T>) {
-    if (this.busy.has(pubkey))
-      throw new Error("Wait for the agent's last change to finish");
-    this.busy.add(pubkey);
+  /** Runs `step` while no other change to the agent runs. `hold` extends
+   * that to an agent the step comes to stand for, until it ends. */
+  private async exclusive<T>(
+    pubkey: string,
+    step: (hold: (pubkey: string) => void) => Promise<T>,
+  ) {
+    const held: string[] = [];
+    const hold = (key: string) => {
+      if (held.includes(key)) return;
+      if (this.busy.has(key))
+        throw new Error("Wait for the agent's last change to finish");
+      this.busy.add(key);
+      held.push(key);
+    };
+    hold(pubkey);
     try {
-      return await step();
+      return await step(hold);
     } finally {
-      this.busy.delete(pubkey);
+      for (const key of held) this.busy.delete(key);
     }
   }
 

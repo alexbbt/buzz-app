@@ -16641,6 +16641,30 @@ describe("first-agent adoption", () => {
       expect(entries(h.storage)).toEqual([]);
     });
 
+    it("refuses Finish setup and Delete for the replayed agent until its setup completes", async () => {
+      const h = await unfinished();
+      h.remote.reregister.mockResolvedValueOnce({ pubkey: fresh });
+      let attested!: () => void;
+      h.remote.activate.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (attested = resolve)),
+      );
+      const resumed = resume(h);
+      await vi.waitFor(() => expect(h.remote.activate).toHaveBeenCalledOnce());
+      expect(h.service.find(fresh)?.unfinished).toBe(true);
+      await expect(h.service.finish(fresh)).rejects.toThrow(
+        "Wait for the agent's last change",
+      );
+      await expect(h.service.remove(fresh)).rejects.toThrow(
+        "Wait for the agent's last change",
+      );
+      attested();
+      expect((await resumed).pubkey).toBe(fresh);
+      expect(h.remote.activate).toHaveBeenCalledOnce();
+      expect(h.remote.remove).not.toHaveBeenCalled();
+      await h.service.remove(fresh);
+      expect(h.remote.remove).toHaveBeenCalledOnce();
+    });
+
     it("lands on the replayed agent after a crash before its attest, never on the lost one", async () => {
       const h = await unfinished();
       h.remote.reregister.mockResolvedValueOnce({ pubkey: fresh });
