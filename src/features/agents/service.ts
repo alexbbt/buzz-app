@@ -2353,7 +2353,9 @@ export type Agents = {
     id: string,
     input: Pick<Team, "name" | "instructions">,
   ): Promise<void>;
-  /** Continues an unfinished hosted agent's setup. */
+  /** Continues an unfinished hosted agent's setup. When another device's
+   * agent is its owner's first one, it ends in `AdoptExistingAgent` once that
+   * agent is a choice here; until then its setup stays to try again. */
   finish(pubkey: string): Promise<Agent>;
   /** Identities earlier agent systems saved on this machine that are not
    * Agents yet, old Buzz's teams with all their members, and which of those
@@ -6699,6 +6701,20 @@ export class AgentsService extends Service implements Agents {
       const lost = setup?.pubkey;
       if (winner.pubkey === lost)
         throw new Error("The provider named this agent as the existing one");
+      // A resumed setup is what's left to try again with until the winner
+      // can be chosen here.
+      if (resumed) {
+        const choices = binding.session.agentChoices;
+        await choices.refresh(true, { fresh: true });
+        if (
+          !choices
+            .snapshot()
+            .selectable.some((choice) => choice.pubkey === winner.pubkey)
+        )
+          throw new Error(
+            "Your agent from another device isn’t available yet. Try again.",
+          );
+      }
       await this.writeUnfinished(
         this.unfinished.filter((entry) => entry.pubkey !== lost),
       );

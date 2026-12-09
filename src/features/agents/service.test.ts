@@ -511,6 +511,7 @@ async function setup({
     opened: fake.opened,
     pending: fake.pending,
     memories: fake.memories,
+    choosable: fake.choosable,
     archives: fake.archives,
     session: fake.session,
     history: fake.history,
@@ -16589,6 +16590,7 @@ describe("first-agent adoption", () => {
         }),
       ).rejects.toThrow("offline");
       cloudType.remote.activate.mockClear();
+      h.choosable.push(winner);
       return { ...h, ...cloudType, storage };
     };
     const resume = (h: Awaited<ReturnType<typeof unfinished>>) =>
@@ -16606,6 +16608,25 @@ describe("first-agent adoption", () => {
       expect(h.remote.activate).not.toHaveBeenCalled();
       expect(records.publish).not.toHaveBeenCalled();
       expect(entries(h.storage)).toEqual([]);
+    });
+
+    it("keeps the setup to finish again until the winner is a choice here", async () => {
+      const h = await unfinished();
+      h.choosable.length = 0;
+      h.remote.reregister.mockRejectedValue(new AdoptExistingAgent(winner));
+      await expect(h.service.finish(hostedKey)).rejects.toThrow(
+        "isn’t available yet",
+      );
+      expect(entries(h.storage)).toEqual([
+        expect.objectContaining({ pubkey: hostedKey }),
+      ]);
+      expect(h.service.find(hostedKey)?.unfinished).toBe(true);
+      h.choosable.push(winner);
+      await expect(h.service.finish(hostedKey)).rejects.toMatchObject({
+        pubkey: winner,
+      });
+      expect(entries(h.storage)).toEqual([]);
+      expect(h.remote.activate).not.toHaveBeenCalled();
     });
 
     it("adopts the winner when it changes between the replay and the attest", async () => {

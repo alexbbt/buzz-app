@@ -3,6 +3,7 @@ import {
   splitChecked,
   useCheckedAtOpen,
 } from "../../features/search/checked-first";
+import { AdoptExistingAgent } from "../../features/agents/adopt-existing-agent";
 import { candidatesFor, onAutomatic } from "../../features/agents/recommended";
 import { visibleTeams } from "../../features/agents/visible-teams";
 import { profileKey } from "../../features/profiles/target";
@@ -750,6 +751,9 @@ export function AgentsPage({
         channels={channels}
         onClose={closePanel}
         onRemoved={() => removed(selected.pubkey)}
+        onFinished={(pubkey) =>
+          setSelectedKey((key) => (key === selected.pubkey ? pubkey : key))
+        }
         openSettings={openSettings}
       />
     ) : (
@@ -1669,6 +1673,7 @@ function AgentPeek({
   channels,
   onClose,
   onRemoved,
+  onFinished,
   openSettings,
 }: {
   agents: Agents;
@@ -1677,6 +1682,9 @@ function AgentPeek({
   channels: readonly ChannelChoice[];
   onClose(): void;
   onRemoved(): void;
+  /** Shows the agent setup ended on: this one, its replacement, or the
+   * owner's first agent from another device. */
+  onFinished(pubkey: string): void;
   openSettings: ((section: string) => void) | undefined;
 }) {
   const [finishing, setFinishing] = useState(false);
@@ -1685,9 +1693,10 @@ function AgentPeek({
     setFinishing(true);
     setError("");
     try {
-      await agents.finish(agent.pubkey);
+      onFinished((await agents.finish(agent.pubkey)).pubkey);
     } catch (reason) {
-      setError(message(reason));
+      if (reason instanceof AdoptExistingAgent) onFinished(reason.pubkey);
+      else setError(message(reason));
     }
     setFinishing(false);
   };

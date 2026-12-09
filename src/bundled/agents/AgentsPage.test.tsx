@@ -1,3 +1,4 @@
+import { AdoptExistingAgent } from "../../features/agents/adopt-existing-agent";
 import { ProfilePanel } from "../profiles/ProfilePanel";
 import { createAgentMemories } from "../../features/agents/memory";
 import {
@@ -3651,23 +3652,27 @@ it("shows an agent on another device read-only, and offers only Finish setup and
   expect(screen.getByRole("grid")).toBeInTheDocument();
 });
 
-it("moves focus from Finish setup to the first tab once the setup finishes", async () => {
-  const user = userEvent.setup();
-  const finished: Agent = {
-    ...agent("Sky", 4),
-    place: "hosted",
-    attention: {},
-  };
-  const { agents, show } = setup([{ ...finished, unfinished: true }]);
-  agents.finish.mockImplementationOnce(async () => {
-    show([finished]);
-    return finished;
-  });
-  await user.click(screen.getByText("Sky"));
-  screen.getByRole("button", { name: "Finish setup" }).focus();
-  await user.keyboard("{Enter}");
-  expect(await screen.findByRole("tab", { name: "Reply" })).toHaveFocus();
-});
+it.each(["itself", "its replacement", "another device's first agent"])(
+  "moves focus from Finish setup to the first tab of the agent it ends on: %s",
+  async (outcome) => {
+    const user = userEvent.setup();
+    const sky: Agent = { ...agent("Sky", 4), place: "hosted", attention: {} };
+    const finished: Agent =
+      outcome === "itself" ? sky : { ...agent("Sea", 5), place: "hosted" };
+    const { agents, show } = setup([{ ...sky, unfinished: true }]);
+    agents.finish.mockImplementationOnce(async () => {
+      show([finished]);
+      if (outcome === "another device's first agent")
+        throw new AdoptExistingAgent(finished.pubkey);
+      return finished;
+    });
+    await user.click(screen.getByText("Sky"));
+    screen.getByRole("button", { name: "Finish setup" }).focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("tab", { name: "Reply" })).toHaveFocus();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  },
+);
 
 it("keeps a failed Delete's agent and its warning on screen", async () => {
   const user = userEvent.setup();
