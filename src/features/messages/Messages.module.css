@@ -2347,10 +2347,11 @@ html[data-keyboard-navigation] .replyBranchCollapse:focus-visible {
 }
 /* What a reply shows beside its avatar, which a hook from the other side
    stops short of: a message's byline (since the avatar sits top-aligned beside
-   it), a bubble or attachment when no byline is shown, or an agents line. The
-   outermost box counts, so agents lines inside a bubble leave the edge to the
-   bubble. An agents line that is open, or shows its time, spans its whole
-   entry.
+   it), a bubble, link preview, or attachment when no byline is shown, or an
+   agents line. The outermost box counts, so agents lines inside a bubble leave
+   the edge to the bubble. An agents line that is open, or shows its time, spans
+   its whole entry. A preview card's wrapper draws no box, so the name goes to
+   what it holds.
    A relayed line has no avatar for the hook to turn at, so its open body is
    left out and the row shows only the line, open or closed. */
 :where(
@@ -2404,6 +2405,18 @@ html[data-keyboard-navigation] .replyBranchCollapse:focus-visible {
       :has(> .messageBubble)
     )
     > :is([data-link-previews], .messageAttachments)
+    > :first-child:not([data-link-preview-card]),
+  .replyItem
+    .messageContent:not(:has(> .messageHeader > .byline))
+    > .messagePayload:not(
+      [data-message-activity] *,
+      .messageBubble *,
+      .audienceRow *,
+      .relayedRow *,
+      :has(> .messageBubble)
+    )
+    > [data-link-previews]
+    > [data-link-preview-card]:first-child
     > :first-child,
   .replyItem
     .messageContent:not(:has(> .messageHeader > .byline))
