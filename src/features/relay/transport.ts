@@ -408,10 +408,13 @@ export async function parseEvents(
 }
 
 /** Development metrics: one record per finite read, never per event.
- * `sized` passes the decoded response body through and records its length. */
+ * `sized` passes the decoded response body through and records its length.
+ * `request` names the read (a reader job's ID or a fixed endpoint label) and
+ * its event kinds, so a performance snapshot can rank reads without payload. */
 async function measureQuery<T>(
   session: string,
   priority: "foreground" | "background",
+  request: { id: string; filters?: readonly ReadFilter[] },
   read: (sized: (text: string) => string) => Promise<T>,
 ): Promise<T> {
   const started = performance.now();
@@ -430,9 +433,15 @@ async function measureQuery<T>(
       bytes,
       priority,
       ok,
+      id: request.id,
+      ...(request.filters && { kinds: readKinds(request.filters) }),
     });
   }
 }
+const readKinds = (filters: readonly ReadFilter[]) =>
+  [...new Set(filters.flatMap((filter) => filter.kinds ?? []))].sort(
+    (a, b) => a - b,
+  );
 /** Report live route state to development metrics before the session sees it. */
 function measuredLive(
   session: string,
@@ -1270,31 +1279,36 @@ export async function connectBrokerTransport(
             requestId: string,
             priority: "foreground" | "background",
           ) {
-            return measureQuery(endpoint, priority, async (sized) => {
-              const response = await fetch(`${endpoint}/query`, {
-                method: "POST",
-                credentials: "same-origin",
-                headers: {
-                  "Content-Type": "application/json",
-                  "X-Buzz-Read-Priority": priority,
-                },
-                body: JSON.stringify(
-                  readSnapshotFilter(session.viewer as string),
-                ),
-                signal,
-              });
-              if (!response.ok)
-                throw new Error(
-                  `Read-state snapshot failed (${response.status})`,
+            return measureQuery(
+              endpoint,
+              priority,
+              { id: requestId },
+              async (sized) => {
+                const response = await fetch(`${endpoint}/query`, {
+                  method: "POST",
+                  credentials: "same-origin",
+                  headers: {
+                    "Content-Type": "application/json",
+                    "X-Buzz-Read-Priority": priority,
+                  },
+                  body: JSON.stringify(
+                    readSnapshotFilter(session.viewer as string),
+                  ),
+                  signal,
+                });
+                if (!response.ok)
+                  throw new Error(
+                    `Read-state snapshot failed (${response.status})`,
+                  );
+                recordServerTiming(response, profiling, requestId);
+                return parseReadSnapshot(
+                  JSON.parse(sized(await readSnapshotText(response))),
+                  session.viewer as string,
+                  session.readStateCommunity as string,
+                  signal,
                 );
-              recordServerTiming(response, profiling, requestId);
-              return parseReadSnapshot(
-                JSON.parse(sized(await readSnapshotText(response))),
-                session.viewer as string,
-                session.readStateCommunity as string,
-                signal,
-              );
-            });
+              },
+            );
           },
         }
       : {}),
@@ -1595,52 +1609,62 @@ export async function connectBrokerTransport(
     ...(session.channelActivity
       ? {
           async channelActivity(channelIds, signal) {
-            return measureQuery(endpoint, "background", async (sized) => {
-              const result = await fetch(`${endpoint}/channel-activity`, {
-                method: "POST",
-                credentials: "same-origin",
-                headers: {
-                  "Content-Type": "application/json",
-                  "X-Buzz-Read-Priority": "background",
-                },
-                body: JSON.stringify(
-                  channelIds.map((channelId) => ({
-                    kinds: [9, 40002, 40008, 45001, 45003],
-                    "#h": [channelId],
-                    limit: 1,
-                  })),
-                ),
-                signal,
-              });
-              if (!result.ok) throw await relayReadError(result);
-              return parseEvents(
-                parseJsonResponse(sized(await result.text())),
-                verify,
-                signal,
-              );
-            });
+            return measureQuery(
+              endpoint,
+              "background",
+              { id: "channel-activity" },
+              async (sized) => {
+                const result = await fetch(`${endpoint}/channel-activity`, {
+                  method: "POST",
+                  credentials: "same-origin",
+                  headers: {
+                    "Content-Type": "application/json",
+                    "X-Buzz-Read-Priority": "background",
+                  },
+                  body: JSON.stringify(
+                    channelIds.map((channelId) => ({
+                      kinds: [9, 40002, 40008, 45001, 45003],
+                      "#h": [channelId],
+                      limit: 1,
+                    })),
+                  ),
+                  signal,
+                });
+                if (!result.ok) throw await relayReadError(result);
+                return parseEvents(
+                  parseJsonResponse(sized(await result.text())),
+                  verify,
+                  signal,
+                );
+              },
+            );
           },
         }
       : {}),
     searchProfiles: (query, limit, page, signal, priority) =>
-      measureQuery(endpoint, priority, async (sized) => {
-        const result = await fetch(`${endpoint}/profile-search`, {
-          method: "POST",
-          credentials: "same-origin",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Buzz-Read-Priority": priority,
-          },
-          body: JSON.stringify({ query, limit, page }),
-          signal,
-        });
-        if (!result.ok) throw await readResponseError(result);
-        return parseEvents(
-          parseJsonResponse(sized(await result.text())),
-          verify,
-          signal,
-        );
-      }),
+      measureQuery(
+        endpoint,
+        priority,
+        { id: "profile-search" },
+        async (sized) => {
+          const result = await fetch(`${endpoint}/profile-search`, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Buzz-Read-Priority": priority,
+            },
+            body: JSON.stringify({ query, limit, page }),
+            signal,
+          });
+          if (!result.ok) throw await readResponseError(result);
+          return parseEvents(
+            parseJsonResponse(sized(await result.text())),
+            verify,
+            signal,
+          );
+        },
+      ),
     media: (url, size, channel) =>
       mediaUrl(
         url,
@@ -1650,27 +1674,32 @@ export async function connectBrokerTransport(
         size,
       ),
     query: (filters, signal, requestId = "read", priority = "foreground") =>
-      measureQuery(endpoint, priority, async (sized) => {
-        const result = await fetch(`${endpoint}/query`, {
-          method: "POST",
-          credentials: "same-origin",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Buzz-Read-Priority": priority,
-          },
-          body: JSON.stringify(filters),
-          signal: signal ?? null,
-        });
-        if (!result.ok) throw await relayReadError(result);
-        recordServerTiming(result, profiling, requestId);
-        return profiling.measureAsync("read.verify", requestId, async () =>
-          parseEvents(
-            parseJsonResponse(sized(await result.text())),
-            verify,
-            signal,
-          ),
-        );
-      }),
+      measureQuery(
+        endpoint,
+        priority,
+        { id: requestId, filters },
+        async (sized) => {
+          const result = await fetch(`${endpoint}/query`, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Buzz-Read-Priority": priority,
+            },
+            body: JSON.stringify(filters),
+            signal: signal ?? null,
+          });
+          if (!result.ok) throw await relayReadError(result);
+          recordServerTiming(result, profiling, requestId);
+          return profiling.measureAsync("read.verify", requestId, async () =>
+            parseEvents(
+              parseJsonResponse(sized(await result.text())),
+              verify,
+              signal,
+            ),
+          );
+        },
+      ),
   };
 }
 
@@ -1837,46 +1866,56 @@ export async function connectSignedTransport(
       },
     },
     searchProfiles: (query, limit, page, signal, priority) =>
-      measureQuery(httpOrigin, priority, async (sized) => {
-        const result = await signedPost(
-          signer,
-          `${httpOrigin}/profiles/search`,
-          { query, limit, page },
-          signal,
-          profiling,
-          "profile-search",
-          principal().api,
-          priority,
-        );
-        if (!result.ok) throw await readResponseError(result);
-        return parseEvents(
-          parseJsonResponse(sized(await result.text())),
-          verify,
-          signal,
-        );
-      }),
-    query: (filters, signal, requestId = "read", priority = "foreground") =>
-      measureQuery(httpOrigin, priority, async (sized) => {
-        const result = await signedPost(
-          signer,
-          `${httpOrigin}/query`,
-          filters,
-          signal,
-          profiling,
-          requestId,
-          principal().api,
-          priority,
-        );
-        if (!result.ok) throw await relayReadError(result);
-        recordServerTiming(result, profiling, requestId);
-        return profiling.measureAsync("read.verify", requestId, async () =>
-          parseEvents(
+      measureQuery(
+        httpOrigin,
+        priority,
+        { id: "profile-search" },
+        async (sized) => {
+          const result = await signedPost(
+            signer,
+            `${httpOrigin}/profiles/search`,
+            { query, limit, page },
+            signal,
+            profiling,
+            "profile-search",
+            principal().api,
+            priority,
+          );
+          if (!result.ok) throw await readResponseError(result);
+          return parseEvents(
             parseJsonResponse(sized(await result.text())),
             verify,
             signal,
-          ),
-        );
-      }),
+          );
+        },
+      ),
+    query: (filters, signal, requestId = "read", priority = "foreground") =>
+      measureQuery(
+        httpOrigin,
+        priority,
+        { id: requestId, filters },
+        async (sized) => {
+          const result = await signedPost(
+            signer,
+            `${httpOrigin}/query`,
+            filters,
+            signal,
+            profiling,
+            requestId,
+            principal().api,
+            priority,
+          );
+          if (!result.ok) throw await relayReadError(result);
+          recordServerTiming(result, profiling, requestId);
+          return profiling.measureAsync("read.verify", requestId, async () =>
+            parseEvents(
+              parseJsonResponse(sized(await result.text())),
+              verify,
+              signal,
+            ),
+          );
+        },
+      ),
   };
 }
 

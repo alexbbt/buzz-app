@@ -334,14 +334,21 @@ export function createClientMetrics({
      * `session` names the relay session; only the first one seen is recorded. */
     query(
       session: string,
-      input: {
+      {
+        id,
+        kinds,
+        ...input
+      }: {
         ms: number;
         bytes: number;
         priority: "foreground" | "background";
         ok: boolean;
+        /** The reader job's request ID or an endpoint label; no payload. */
+        id?: string;
+        kinds?: readonly number[];
       },
     ) {
-      runtimePerformance.read(input);
+      runtimePerformance.read({ ...input, session, id, kinds });
       if (!enabled) return;
       startMonitor();
       if (!owns(session)) return;

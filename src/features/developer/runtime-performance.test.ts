@@ -75,6 +75,22 @@ it("returns bounded numeric evidence through the production agent tool, even wit
     codeUnits: 19,
     background: 1,
     failed: 1,
+    byRequest: {
+      distinct: 1,
+      untracked: 0,
+      top: [
+        {
+          id: "read",
+          relay: 0,
+          count: 1,
+          totalMs: 7,
+          maxMs: 7,
+          codeUnits: 19,
+          failed: 1,
+          background: 1,
+        },
+      ],
+    },
   });
   expect(report.agentUpdates).toBe(100000);
   expect(report.mcpReplies).toMatchObject({
@@ -207,4 +223,39 @@ it("releases a failed setup and preserves JSON encoding failures", async () => {
     codeUnits: 0,
   });
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("ranks reads by request, apart per relay, without relay addresses", async () => {
+  const pending = runtimePerformance.capture(1000, () => () => {});
+  const read = (
+    session: string,
+    id: string,
+    ms: number,
+    kinds?: readonly number[],
+  ) =>
+    clientMetrics.query(session, {
+      ms,
+      bytes: 10,
+      priority: "foreground",
+      ok: true,
+      id,
+      ...(kinds && { kinds }),
+    });
+  // Each relay's reader numbers its own jobs, so equal IDs stay apart.
+  read("https://one.example.org", "read:1", 30, [1, 9]);
+  read("https://one.example.org", "read:1", 20, [1, 9]);
+  read("https://two.example.org", "read:1", 40, [0]);
+  for (let index = 0; index < 20; index++)
+    read("https://one.example.org", `read:${index + 2}`, 1);
+  await vi.advanceTimersByTimeAsync(1000);
+  const encoded = JSON.stringify(await pending);
+  const { byRequest } = JSON.parse(encoded).reads;
+  expect(byRequest.distinct).toBe(22);
+  expect(byRequest.top).toHaveLength(10);
+  expect(byRequest.top.slice(0, 2)).toEqual([
+    expect.objectContaining({ id: "read:1", relay: 0, count: 2, totalMs: 50 }),
+    expect.objectContaining({ id: "read:1", relay: 1, count: 1, kinds: [0] }),
+  ]);
+  expect(byRequest.top[0].kinds).toEqual([1, 9]);
+  expect(encoded).not.toContain("example.org");
 });

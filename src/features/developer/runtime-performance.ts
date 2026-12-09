@@ -7,6 +7,17 @@ const add = (entry: Total, value: number) => {
   entry.maxMs = Math.max(entry.maxMs, value);
 };
 const lagThresholdMs = 50;
+/** Reads kept per capture for the by-request breakdown, and how many it shows. */
+const requestLimit = 1024;
+const requestTop = 10;
+type RequestRead = Total & {
+  codeUnits: number;
+  failed: number;
+  background: number;
+  relay: number;
+  id: string;
+  kinds?: readonly number[];
+};
 const workStages = ["fold", "verify.read", "verify.restore"] as const;
 type WorkStage = (typeof workStages)[number];
 
@@ -20,6 +31,10 @@ export function createRuntimePerformance() {
     reads: { ...total(), codeUnits: 0, failed: 0, background: 0 },
     mcpReplies: { ...total(), codeUnits: 0, failed: 0 },
     rosterCache: { aborted: 0, disabled: 0 },
+    // Keyed by relay and request ID: each relay's reader numbers its own jobs.
+    requests: new Map<string, RequestRead>(),
+    relays: new Map<string, number>(),
+    untracked: 0,
   });
   return {
     work(stage: string, ms: number, count: number) {
@@ -28,12 +43,49 @@ export function createRuntimePerformance() {
       add(entry, ms);
       entry.items += count;
     },
-    read(input: { ms: number; bytes: number; ok: boolean; priority: string }) {
+    read(input: {
+      ms: number;
+      bytes: number;
+      ok: boolean;
+      priority: string;
+      session?: string;
+      id?: string | undefined;
+      kinds?: readonly number[] | undefined;
+    }) {
       if (!active) return;
       add(active.reads, input.ms);
       active.reads.codeUnits += input.bytes;
       if (!input.ok) active.reads.failed++;
       if (input.priority === "background") active.reads.background++;
+      const id = input.id ?? "read";
+      const session = input.session ?? "";
+      let relay = active.relays.get(session);
+      if (relay === undefined) {
+        relay = active.relays.size;
+        active.relays.set(session, relay);
+      }
+      const key = `${relay} ${id}`;
+      let entry = active.requests.get(key);
+      if (!entry) {
+        if (active.requests.size >= requestLimit) {
+          active.untracked++;
+          return;
+        }
+        entry = {
+          id,
+          relay,
+          ...total(),
+          codeUnits: 0,
+          failed: 0,
+          background: 0,
+          ...(input.kinds?.length ? { kinds: [...input.kinds] } : {}),
+        };
+        active.requests.set(key, entry);
+      }
+      add(entry, input.ms);
+      entry.codeUnits += input.bytes;
+      if (!input.ok) entry.failed++;
+      if (input.priority === "background") entry.background++;
     },
     rosterCache(outcome: "aborted" | "disabled") {
       if (active) active.rosterCache[outcome]++;
@@ -108,6 +160,7 @@ export function createRuntimePerformance() {
           for (const cleanup of cleanups.reverse()) cleanup();
           if (!hidden) visibleMs += end - visibilityAt;
           if (failure) return reject(failure.reason);
+          const { requests, relays, untracked, ...totals } = current;
           resolve({
             version: 1,
             sessionId,
@@ -134,7 +187,19 @@ export function createRuntimePerformance() {
               },
             },
             agentUpdates: updates,
-            ...current,
+            ...totals,
+            reads: {
+              ...totals.reads,
+              // The slowest reads by total time. Relays are numbered in order
+              // of first read, so no relay address leaves the page.
+              byRequest: {
+                distinct: requests.size,
+                untracked,
+                top: [...requests.values()]
+                  .sort((a, b) => b.totalMs - a.totalMs)
+                  .slice(0, requestTop),
+              },
+            },
             unsupported: [
               "process CPU",
               "heap bytes",
