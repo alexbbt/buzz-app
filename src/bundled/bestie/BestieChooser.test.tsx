@@ -585,6 +585,46 @@ it("offers Try again, never a second creation, while the adopted agent is missin
   );
 });
 
+it.each([
+  ["adopts the agent the provider names now", true],
+  ["offers creation again once the provider names none", false],
+])(
+  "asks the provider again when the adopted agent stays missing on Try again: %s",
+  async (_, replaced) => {
+    const sea = "e".repeat(64);
+    let named: typeof claim | undefined;
+    const f = fixture(async () => {}, [], "hosted", [
+      welcomeType(async () => named),
+    ]);
+    f.mount();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Create an agent" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Adopt existing" }),
+    );
+    expect(await screen.findByRole("alert", {}, slow)).toHaveTextContent(
+      "isn’t available yet",
+    );
+    if (replaced) {
+      named = { ...claim, agent: sea };
+      const seaChoice = [{ pubkey: sea, name: "Sea", managed: true }];
+      vi.mocked(f.session.agentChoices.refresh).mockImplementation(async () =>
+        act(() => f.update({ selectable: seaChoice, identities: seaChoice })),
+      );
+    }
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    if (replaced)
+      await screen.findByRole("alertdialog", {
+        name: "Use Sea as your bestie?",
+      });
+    else
+      expect(
+        await screen.findByRole("button", { name: "Create an agent" }),
+      ).toBeEnabled();
+    expect(f.session.mainAgent?.write).not.toHaveBeenCalled();
+  },
+);
+
 it("offers Try again, not a second agent, while a claimed agent is missing", async () => {
   const f = fixture(async () => {}, [], "hosted", [
     welcomeType(async () => claim),

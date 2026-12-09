@@ -72,6 +72,10 @@ export function BestieChooser({
     setCreated("");
     setError("");
   };
+  const selectable = (pubkey: string) =>
+    session.agentChoices
+      .snapshot()
+      .selectable.some((agent) => agent.pubkey === pubkey);
   const choose = async (
     pubkey: string,
     keepsCreated = false,
@@ -79,11 +83,7 @@ export function BestieChooser({
   ) => {
     if (saving) return;
     if (!keepsCreated) setCreated("");
-    if (
-      !session.agentChoices
-        .snapshot()
-        .selectable.some((agent) => agent.pubkey === pubkey)
-    ) {
+    if (!selectable(pubkey)) {
       setSelected("");
       setError("That agent is no longer available. Choose another.");
       return;
@@ -114,7 +114,16 @@ export function BestieChooser({
     try {
       await session.agentChoices.refresh(true, { fresh: true });
       const { agent, confirmed } = reservation.current;
-      if (created) await choose(created, true, created === agent && confirmed);
+      if (created && created === agent && !selectable(agent)) {
+        // The provider may name another agent by now, or none, which leaves
+        // creation to its registration again.
+        const claimed = await claimedAgent();
+        if (
+          !(await continueWith(claimed, claimed?.agent === agent && confirmed))
+        )
+          setCreated("");
+      } else if (created)
+        await choose(created, true, created === agent && confirmed);
     } catch (reason) {
       setError(message(reason));
     } finally {
@@ -145,6 +154,18 @@ export function BestieChooser({
   const reserve = (agent: string, confirmed: boolean) => {
     reservation.current = { agent, confirmed };
     setCreated(agent);
+  };
+  /** Continues with the agent the provider claimed for the owner, if any. */
+  const continueWith = async (
+    claimed: Awaited<ReturnType<typeof claimedAgent>>,
+    confirmed = false,
+  ) => {
+    if (!claimed) return false;
+    followProviderName(scope, claimed.agent);
+    reserve(claimed.agent, confirmed);
+    if (claimed.here) await choose(claimed.agent, true, confirmed);
+    else setError(anotherDevice);
+    return true;
   };
   /** Continues with the agent another device won the first-agent
    * reservation with, once it is available here, as it is the owner's
@@ -311,13 +332,7 @@ export function BestieChooser({
                       const claimed = await claimedAgent().finally(() =>
                         setClaiming(false),
                       );
-                      if (claimed) followProviderName(scope, claimed.agent);
-                      if (claimed?.here) return void choose(claimed.agent);
-                      if (claimed) {
-                        reserve(claimed.agent, false);
-                        setError(anotherDevice);
-                        return;
-                      }
+                      if (await continueWith(claimed)) return;
                     }
                     setFirstCreation(first);
                     setCreating(true);
