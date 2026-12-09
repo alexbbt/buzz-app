@@ -958,7 +958,6 @@ function MessageRowContent({
         return renderer ? [linkMediaRatio(renderer, url)] : [];
       }),
       drawn,
-      gallery: !!onOpenMediaReview,
       text: !attachmentOnly,
     }) === "large";
   const railItems = !large

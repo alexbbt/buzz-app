@@ -124,8 +124,8 @@ its shape held between 0.6 and 2, and cropped to it. The rail never
 shrinks to fit the column; it scrolls, and a tile wider than the column is
 cropped narrower. A lone photo with no text keeps its own frame. The size
 comes from what the message names, so it never changes once drawn. Videos
-join only beside a photo where the host opens a gallery, which a video tile
-opens; videos alone keep their players.
+join only beside a photo, and play in their tile with the player's controls
+while the photos open the gallery; videos alone keep their full-size players.
 
 ## Introductions
 

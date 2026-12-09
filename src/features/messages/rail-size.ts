@@ -48,7 +48,6 @@ export function railSize({
   attachments,
   links,
   drawn,
-  gallery,
   text,
 }: {
   /** The message's own attachments, without those a message renderer draws. */
@@ -57,8 +56,6 @@ export function railSize({
   links: readonly (number | undefined)[];
   /** A plugin draws it itself. */
   drawn(attachment: Attachment): boolean;
-  /** The host opens a gallery, where a video tile goes when clicked. */
-  gallery: boolean;
   /** The message has text. A lone photo without any keeps its own frame. */
   text: boolean;
 }): RailSize {
@@ -70,10 +67,9 @@ export function railSize({
       (attachment.kind === "image" || attachment.kind === "video") &&
       !drawn(attachment),
   );
-  // A video tile opens the gallery rather than playing in place, so videos
-  // join only where the host opens one, and only beside an image: a few
-  // videos alone keep their inline players.
+  // A video plays in its tile, but joins only beside a photo: a few videos
+  // alone keep their full-size players.
   const kinds = new Set(attachments.map(({ kind }) => kind));
-  const tiles = !kinds.has("video") || (gallery && kinds.has("image"));
+  const tiles = !kinds.has("video") || kinds.has("image");
   return media && tiles ? "large" : "small";
 }

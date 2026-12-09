@@ -5013,3 +5013,14 @@ html[data-keyboard-navigation]
 [data-rail-slot="large"] .attachmentImageUnavailable > span {
   padding: 0;
 }
+/* A large slot's video plays in place, at the slot's size and cropped to its
+   shape like the photos beside it. Last, after the player's own size. */
+[data-rail-slot="large"] > .mediaPreview {
+  max-height: none;
+  margin: 0;
+}
+[data-rail-slot="large"]
+  .mediaPreview
+  :is(.mediaVideo, .mediaPoster, .mediaStill > canvas) {
+  object-fit: cover;
+}

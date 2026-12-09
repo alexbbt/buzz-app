@@ -61,8 +61,8 @@ type MediaAttachmentProps = {
   onPlayback?(playback: MediaPlayback): void;
   onOpenReview?(attachment: Attachment, seconds: number): void;
   compact?: boolean;
-  /** With `compact`, fills its box's height too, cropped to the box's shape:
-   * a large rail slot sets the shape. */
+  /** Fills its box, cropped to the box's shape: a large rail slot sets the
+   * shape. Without `compact`, the video plays there. */
   fill?: boolean;
   overlayCount?: number;
   label?: string;
@@ -103,6 +103,12 @@ function useVideoPosition(
     return () => element.removeEventListener("loadedmetadata", seek);
   }, [seekTo, seekRequest, video, active]);
 }
+
+const filled: CSSProperties = {
+  width: "100%",
+  height: "100%",
+  aspectRatio: "auto",
+};
 
 export function MediaAttachment({
   attachment,
@@ -226,6 +232,23 @@ export function MediaAttachment({
     if (onOpenReview) onOpenReview(attachment, seconds);
     else setViewerOpen(true);
   };
+
+  // In a large rail slot it keeps the slot's frame, as a photo does.
+  if (fill && !compact && (!source || failed || element.unavailable))
+    return (
+      <span
+        ref={corners}
+        className={`${styles.attachmentImage} ${styles.mediaPlaceholder} ${styles.attachmentImageUnavailable}`}
+        style={filled}
+        role="status"
+      >
+        <span>
+          {attachment.kind === "video"
+            ? "Video unavailable"
+            : "Image unavailable"}
+        </span>
+      </span>
+    );
 
   if (!source && !compact)
     return (
@@ -466,7 +489,7 @@ export function MediaAttachment({
           className={styles.attachmentImage}
           style={
             fill
-              ? { width: "100%", height: "100%", aspectRatio: "auto" }
+              ? filled
               : {
                   width: "100%",
                   height: 0,
@@ -522,7 +545,7 @@ export function MediaAttachment({
           data-media-preview=""
           data-started={started || undefined}
           data-playing={playing ? "true" : undefined}
-          style={previewStyle}
+          style={fill ? filled : previewStyle}
         >
           <div
             className={`${styles.mediaPreviewPixels} dark`}

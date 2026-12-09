@@ -43,10 +43,12 @@ test("primary gallery keeps keyboard navigation through thread retry", async ({
   const row = page
     .getByRole("region", { name: "Channel message history" })
     .locator(`[data-message-id="${event.id}"]`);
-  const tiles = row
+  // The first item is a video, which plays in place; the photos open the
+  // gallery.
+  const photos = row
     .getByRole("group", { name: "6 photos and videos", exact: true })
     .getByRole("link");
-  await expect(tiles).toHaveCount(6);
+  await expect(photos).toHaveCount(5);
   let releaseFirst, releaseRetry;
   const first = new Promise((resolve) => {
     releaseFirst = resolve;
@@ -74,7 +76,7 @@ test("primary gallery keeps keyboard navigation through thread retry", async ({
     return route.continue();
   });
   try {
-    await tiles.nth(3).click();
+    await photos.nth(2).click();
     await expect.poll(() => reads).toBe(1);
     const dialog = page.getByRole("dialog", {
       name: "Image viewer",

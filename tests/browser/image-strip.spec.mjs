@@ -19,8 +19,8 @@ function insideHistory(el) {
   );
 }
 
-// Browser-only: real video decoding, mixed tile geometry and gallery handoff.
-test("mixed videos and photos share one rail and all remain reachable", async ({
+// Browser-only: real video playback, mixed tile geometry and gallery handoff.
+test("a video beside photos plays in its rail tile, and the photos open the gallery", async ({
   page,
 }) => {
   const server = await createServer({
@@ -60,8 +60,10 @@ test("mixed videos and photos share one rail and all remain reachable", async ({
     const group = page
       .getByRole("region", { name: "Channel message history", exact: true })
       .getByRole("group", { name: "5 photos and videos", exact: true });
+    const tiles = group.locator(":scope > [data-rail-slot]");
+    await expect(tiles).toHaveCount(5);
     const links = group.getByRole("link");
-    await expect(links).toHaveCount(5);
+    await expect(links).toHaveCount(4);
     await expect
       .poll(() =>
         page.evaluate(() =>
@@ -73,9 +75,9 @@ test("mixed videos and photos share one rail and all remain reachable", async ({
       .toBe(true);
     for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 950 });
-      const boxes = await links.evaluateAll((items) =>
+      const boxes = await tiles.evaluateAll((items) =>
         items.map((item) => {
-          const r = item.getBoundingClientRect();
+          const r = item.firstElementChild.getBoundingClientRect();
           return { x: r.x, y: r.y, right: r.right, bottom: r.bottom };
         }),
       );
@@ -84,7 +86,22 @@ test("mixed videos and photos share one rail and all remain reachable", async ({
         expect(boxes[index].x).toBeGreaterThan(boxes[index - 1].right);
       }
     }
-    await links.nth(3).click();
+    // The video plays where it is, inside its tile, with no viewer.
+    const player = tiles.first().locator("[data-video-preview]");
+    await player.hover();
+    await player
+      .getByRole("button", { name: "Play video", exact: true })
+      .click();
+    await expect
+      .poll(() => player.locator("video").evaluate((video) => !video.paused))
+      .toBe(true);
+    // It fills the slot inside the slot's focus-ring padding.
+    const tile = await tiles.first().boundingBox();
+    const playing = await player.boundingBox();
+    expect(Math.abs(playing.width + 8 - tile.width)).toBeLessThan(1);
+    expect(Math.abs(playing.height + 8 - tile.height)).toBeLessThan(1);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await links.nth(2).click();
     const viewer = page.getByRole("dialog");
     await expect(viewer.getByText("4 / 5", { exact: true })).toBeVisible();
     await expect(
@@ -125,7 +142,7 @@ test("mixed videos and photos share one rail and all remain reachable", async ({
     await viewer
       .getByRole("button", { name: "Close fullscreen viewer", exact: true })
       .click();
-    await expect(links.nth(3)).toBeFocused();
+    await expect(links.nth(2)).toBeFocused();
   } finally {
     await server.close();
   }

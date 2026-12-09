@@ -3045,11 +3045,7 @@ it.each([true, false])(
   },
 );
 
-it.each([
-  ["video", "video", "image", "image", "image"],
-  ["image", "video", "image", "video"],
-  ["video", "video", "video", "video", "video", "video"],
-])("groups mixed media in sender order: %j", (...kinds) => {
+const mixedMedia = (kinds: readonly string[]) => {
   const attachments = kinds.map((kind, index) => ({
     kind: kind as "image" | "video",
     url: `https://media.test/${index}.${kind === "video" ? "mp4" : "png"}`,
@@ -3066,23 +3062,41 @@ it.each([
     />,
   );
   const document = new DOMParser().parseFromString(html, "text/html");
-  const group = document.querySelector(
-    `[aria-label="${attachments.length} photos and videos"]`,
-  );
-  expect(group).not.toBeNull();
-  // Beside a photo they share the rail, which shows them all; videos alone
-  // keep the grid, which shows four.
-  const shown = kinds.includes("image") ? attachments : attachments.slice(0, 4);
+  return {
+    attachments,
+    group: document.querySelector(
+      `[aria-label="${attachments.length} photos and videos"]`,
+    ),
+  };
+};
+
+it.each([
+  ["video", "video", "image", "image", "image"],
+  ["image", "video", "image", "video"],
+])(
+  "puts photos and videos in one rail in sender order, videos as players: %j",
+  (...kinds) => {
+    const { attachments, group } = mixedMedia(kinds);
+    const tiles = [...(group?.querySelectorAll("[data-rail-slot] > *") ?? [])];
+    expect(
+      tiles.map((tile) =>
+        tile.matches("[data-video-preview]")
+          ? !tile.closest("a") && "player"
+          : tile.getAttribute("href"),
+      ),
+    ).toEqual(
+      attachments.map((item) => (item.kind === "video" ? "player" : item.url)),
+    );
+  },
+);
+
+it("keeps six videos without a photo in a grid of four", () => {
+  const { attachments, group } = mixedMedia(Array(6).fill("video"));
   const links = [...(group?.querySelectorAll("a") ?? [])];
   expect(links.map((link) => link.getAttribute("href"))).toEqual(
-    shown.map((item) => item.url),
+    attachments.slice(0, 4).map((item) => item.url),
   );
-  expect(group?.querySelectorAll("[data-video-preview]")).toHaveLength(
-    shown.filter(({ kind }) => kind === "video").length,
-  );
-  expect(links.at(-1)?.textContent).toBe(
-    shown.length < attachments.length ? `+${attachments.length - 3}` : "",
-  );
+  expect(links.at(-1)?.textContent).toBe("+3");
 });
 
 it("puts a link card that declares media in the large rail beside the photos", () => {

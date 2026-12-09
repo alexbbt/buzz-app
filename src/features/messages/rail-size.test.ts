@@ -20,15 +20,13 @@ const size = (
   {
     links = [],
     drawn = () => false,
-    gallery = true,
     text = true,
   }: {
     links?: (number | undefined)[];
     drawn?: (attachment: Attachment) => boolean;
-    gallery?: boolean;
     text?: boolean;
   } = {},
-) => railSize({ attachments, links, drawn, gallery, text });
+) => railSize({ attachments, links, drawn, text });
 
 describe("railSize", () => {
   it("is large when every item is a photo or video", () => {
@@ -58,10 +56,8 @@ describe("railSize", () => {
     ).toBe("small");
   });
 
-  it("keeps videos as players where they can't open a gallery beside an image", () => {
+  it("keeps videos without a photo as full-size players", () => {
     expect(size([video, { ...video, url: `${video.url}?2` }])).toBe("small");
-    expect(size([image("a"), video], { gallery: false })).toBe("small");
-    expect(size([image("a"), image("b")], { gallery: false })).toBe("large");
   });
 });
 

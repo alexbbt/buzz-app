@@ -329,7 +329,7 @@ export function MessageAttachments({
               key={url}
               attachment={{ ...attachment, url }}
               media={attachmentMedia}
-              compact={images && tiled && !!onOpenMediaReview}
+              compact={images && tiled && !rail && !!onOpenMediaReview}
               fill={rail}
               overlayCount={collapsed && index === 3 ? group.length - 3 : 0}
               label={
