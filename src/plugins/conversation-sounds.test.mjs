@@ -9,6 +9,8 @@ import { PluginRuntime } from "./runtime.ts";
 import { NotificationsService } from "../features/notifications/service.ts";
 import { createNotificationPreferences } from "../features/notifications/preferences.ts";
 import { provideNavigation } from "../features/navigation/service.ts";
+import { ConversationService } from "../features/conversation/service.tsx";
+import { ChannelSettingsPanel } from "../bundled/channels/ChannelSettingsPanel.tsx";
 import { SettingsCardsService } from "../features/settings/service.ts";
 import { pluginUi } from "../features/plugin-ui/service.tsx";
 import * as plugin from "../../examples/plugins/conversation-sounds/plugin.js";
@@ -38,7 +40,8 @@ async function harness() {
     { id: "beta", name: "Beta", channelType: "dm", members: [viewer] },
     { id: "retired", name: "Retired", archived: true, members: [viewer] },
   ];
-  const list = { status: "ready", channels: rows };
+  let list = { status: "ready", channels: rows };
+  const listListeners = new Set();
   let owner = {
     viewer,
     origin,
@@ -46,7 +49,10 @@ async function harness() {
     session: {
       channels: {
         list: () => list,
-        subscribeList: () => () => {},
+        subscribeList(listener) {
+          listListeners.add(listener);
+          return () => listListeners.delete(listener);
+        },
       },
     },
   };
@@ -58,6 +64,7 @@ async function harness() {
     },
   });
   const cards = new SettingsCardsService(root);
+  const conversation = new ConversationService(root);
   const plays = [];
   const previewStop = vi.fn();
   const preview = vi.fn(() => ({
@@ -93,7 +100,10 @@ async function harness() {
   };
   const install = async () => {
     runtime.reconcile([info]);
-    await waitFor(() => expect(cards.snapshot()).toHaveLength(1));
+    await waitFor(() =>
+      expect(conversation.detailsRows.snapshot()).toHaveLength(1),
+    );
+    expect(cards.snapshot()).toHaveLength(0);
   };
   await install();
   return {
@@ -104,26 +114,45 @@ async function harness() {
     service,
     show,
     plays,
-    mount: () =>
-      render(
-        React.createElement(cards.snapshot()[0].component, {
-          active: () => true,
-        }),
-      ),
+    mount: (id = "alpha") => {
+      const panel = (id) =>
+        React.createElement(ChannelSettingsPanel, {
+          scope: `${owner.viewer}:${owner.origin}`,
+          channel: rows.find((row) => row.id === id),
+          session: owner.session,
+          close() {},
+          detailsRows: conversation.detailsRows,
+        });
+      const view = render(panel(id));
+      return { ...view, open: (id) => view.rerender(panel(id)) };
+    },
     install,
     async disable() {
-      runtime.reconcile([]);
-      await waitFor(() => expect(cards.snapshot()).toHaveLength(0));
+      await act(async () => {
+        runtime.reconcile([]);
+      });
+      await waitFor(() =>
+        expect(conversation.detailsRows.snapshot()).toHaveLength(0),
+      );
+    },
+    revoke(id) {
+      list = {
+        ...list,
+        channels: list.channels.map((row) =>
+          row.id === id ? { ...row, members: [] } : row,
+        ),
+      };
+      for (const listener of listListeners) listener();
     },
     switchOrigin(next) {
       owner = { ...owner, origin: next };
       for (const listener of relayListeners) listener();
     },
-    async notify(id, sourceKey = crypto.randomUUID()) {
+    async notify(id, category = "mention", sourceKey = crypto.randomUUID()) {
       const before = show.mock.calls.length;
       await service.admit(
-        "mention",
-        "Mentions",
+        category,
+        "Notification",
         {
           sourceKey,
           target: {
@@ -149,44 +178,55 @@ async function choose(label, option) {
 
 it("runs the actual external plugin through the host: independent channel/DM choices, platform acceptance, persistence and disable", async () => {
   const t = await harness();
+  t.service.updatePreferences({
+    sounds: {
+      mention: "doop",
+      direct: "unison",
+      thread: "dng",
+      agent: "doodone",
+    },
+  });
+  const defaults = t.service.snapshot().preferences;
   let view = t.mount();
-  await choose("Conversation", "Alpha");
-  await choose("Notification sound", "ping");
-  await choose("Conversation", "Beta");
+  await choose("Custom channel sound", "ping");
+  view.open("beta");
   await choose("Notification sound", "boo");
   expect(t.preview).toHaveBeenLastCalledWith("boo");
   await t.notify("alpha");
-  await t.notify("beta");
-  await waitFor(() => expect(t.plays).toEqual(["ping", "boo"]));
-  expect(t.show).toHaveBeenCalledTimes(2);
+  await t.notify("alpha", "thread");
+  await t.notify("alpha", "channel-posts");
+  await t.notify("beta", "direct");
+  await waitFor(() => expect(t.plays).toEqual(["ping", "ping", "ping", "boo"]));
+  expect(t.show).toHaveBeenCalledTimes(4);
   view.unmount();
   expect(t.previewStop).toHaveBeenCalled();
   await t.disable();
   await t.install();
   view = t.mount();
-  await choose("Conversation", "Alpha");
   expect(
-    screen.getByRole("combobox", { name: "Notification sound" }),
+    screen.getByRole("combobox", { name: "Custom channel sound" }),
   ).toHaveTextContent("ping");
-  await choose("Notification sound", "Use default");
+  await choose("Custom channel sound", "Use default");
   await t.notify("alpha");
-  await waitFor(() => expect(t.plays.at(-1)).toBe("flutter"));
-  view.unmount();
+  await waitFor(() => expect(t.plays.at(-1)).toBe("doop"));
+  await t.notify("alpha", "thread");
+  await waitFor(() => expect(t.plays.at(-1)).toBe("dng"));
+  expect(t.service.snapshot().preferences).toEqual(defaults);
   await t.disable();
-  await t.notify("beta");
-  await waitFor(() => expect(t.plays.at(-1)).toBe("flutter"));
+  expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  await t.notify("beta", "direct");
+  await waitFor(() => expect(t.plays.at(-1)).toBe("unison"));
 });
 
 it("keeps an unsaved choice active, reports the failure and retries without losing another conversation", async () => {
   const t = await harness();
-  t.mount();
-  await choose("Conversation", "Alpha");
+  const view = t.mount();
   const write = vi
     .spyOn(Storage.prototype, "setItem")
     .mockImplementation(() => {
       throw new Error("Disk full");
     });
-  await choose("Notification sound", "ping");
+  await choose("Custom channel sound", "ping");
   expect(screen.getByRole("alert")).toHaveTextContent("could not be saved");
   await t.notify("alpha");
   await waitFor(() => expect(t.plays).toEqual(["ping"]));
@@ -196,7 +236,7 @@ it("keeps an unsaved choice active, reports the failure and retries without losi
   expect(localStorage.getItem(storageKey(t.viewer, t.origin, "alpha"))).toBe(
     "ping",
   );
-  await choose("Conversation", "Beta");
+  view.open("beta");
   await choose("Notification sound", "bong");
   expect(localStorage.getItem(storageKey(t.viewer, t.origin, "alpha"))).toBe(
     "ping",
@@ -208,8 +248,7 @@ it("separates community/account keys, ignores corrupt or retired values and resp
   localStorage.setItem(storageKey(t.viewer, t.origin, "alpha"), "silent");
   localStorage.setItem(storageKey("b".repeat(64), t.origin, "alpha"), "ping");
   t.mount();
-  await choose("Conversation", "Alpha");
-  const sound = screen.getByRole("combobox", { name: "Notification sound" });
+  const sound = screen.getByRole("combobox", { name: "Custom channel sound" });
   expect(sound).toHaveTextContent("Use default");
   const key = storageKey(t.viewer, t.origin, "alpha");
   act(() => {
@@ -222,12 +261,16 @@ it("separates community/account keys, ignores corrupt or retired values and resp
   await t.notify("alpha");
   await waitFor(() => expect(t.plays.at(-1)).toBe("boo"));
   act(() => t.switchOrigin("https://other.example.org"));
-  await choose("Conversation", "Alpha");
   expect(
-    screen.getByRole("combobox", { name: "Notification sound" }),
+    screen.getByRole("combobox", { name: "Custom channel sound" }),
   ).toHaveTextContent("Use default");
   await t.notify("alpha");
   await waitFor(() => expect(t.plays.at(-1)).toBe("flutter"));
+  await choose("Custom channel sound", "ping");
+  const stops = t.previewStop.mock.calls.length;
+  act(() => t.revoke("alpha"));
+  expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  expect(t.previewStop.mock.calls.length).toBeGreaterThan(stops);
 });
 
 it("refuses an older host rather than pretending saved sound choices will work", () => {
@@ -238,4 +281,12 @@ it("refuses an older host rather than pretending saved sound choices will work",
       reflect: { get: () => pluginUi },
     }),
   ).toThrow("sound-selector API");
+  expect(() =>
+    plugin.apply({
+      react: React,
+      notifications: { soundSelector() {}, soundNames() {}, previewSound() {} },
+      conversation: {},
+      reflect: { get: () => pluginUi },
+    }),
+  ).toThrow("conversation details rows");
 });

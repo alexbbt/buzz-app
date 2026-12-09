@@ -1,21 +1,28 @@
 import { test, expect } from "./fixture.mjs";
 import {
+  openPage,
   openSettings,
+  closeSettings,
   selectSettingsSection,
+  settingsSections,
   chooseColorMode,
+  settlePanelMotion,
 } from "./navigation.mjs";
 import { pluginAction } from "./plugin-settings.mjs";
+import { openChannelDetails } from "./channel-details.mjs";
 
 test.use({
   pluginFixtures: true,
   enabledPlugins: ["example.conversation-sounds"],
+  dmLabels: true,
+  dmMembers: { "dm-peer": [0] },
+  channelNames: { alpha: "Project updates", beta: "General" },
   historyCounts: { alpha: 0, beta: 0 },
   video: "on",
 });
-// Browser-only evidence: real Settings host, shared Select keyboard/focus,
-// rendering at both themes/widths, reload storage and real WebAudio asset path.
-// Only OS notification and WebAudio device boundaries are replaced.
-test("external conversation sounds settings, delivery, persistence and fallback", async ({
+// Real channel and DM details hosts, shared Select keyboard/focus, persistence
+// and the real sound asset path. Only OS and WebAudio device boundaries are replaced.
+test("external conversation sounds in channel and DM details, persistence and fallback", async ({
   page,
   app,
 }, info) => {
@@ -54,8 +61,7 @@ test("external conversation sounds settings, delivery, persistence and fallback"
   const choose = async (label, name) => {
     await page.getByRole("combobox", { name: label, exact: true }).click();
     await page.getByRole("option", { name, exact: true }).click();
-    // Select retains a closed popup in the DOM; wait for its dismissal,
-    // not removal, before the next control or the evidence capture.
+    // Select retains a closed popup in the DOM; await dismissal, not removal.
     await expect(
       page.getByRole("listbox", { includeHidden: true }).filter({
         has: page.getByRole("option", {
@@ -66,16 +72,21 @@ test("external conversation sounds settings, delivery, persistence and fallback"
       }),
     ).toBeHidden();
   };
-  const settings = async () => {
-    await openSettings(page);
-    await selectSettingsSection(
-      page,
-      "Conversation sounds",
-      "Conversation sound choices",
-    );
-    await expect(
-      page.getByRole("combobox", { name: "Conversation", exact: true }),
-    ).toBeVisible();
+  const panel = page.getByRole("complementary", {
+    name: "Channel settings",
+    exact: true,
+  });
+  const details = async (id) => {
+    if (await panel.isVisible())
+      await page
+        .getByRole("button", {
+          name: "Close Channel settings tab",
+          exact: true,
+        })
+        .click();
+    await page.locator(`button[data-channel-id="${id}"]`).click();
+    await openChannelDetails(page);
+    await expect(panel).toBeVisible();
   };
   const notify = async (key) => {
     expect(
@@ -87,7 +98,7 @@ test("external conversation sounds settings, delivery, persistence and fallback"
             version: 1,
             kind: "conversation",
             scope: { viewer: owner.viewer, communityOrigin: owner.origin },
-            channelId: "beta",
+            channelId: "dm-peer",
           },
           title: "Sample notification",
         });
@@ -95,17 +106,23 @@ test("external conversation sounds settings, delivery, persistence and fallback"
     ).toBe(true);
   };
   await page.goto(app.origin);
-  await settings();
-  await choose("Conversation", "Alpha");
-  await choose("Notification sound", "ping");
+  await openPage(page, "Messages");
+  await details("alpha");
+  await expect(
+    panel.getByRole("button", { name: "View members", exact: true }),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("combobox", { name: "Custom channel sound", exact: true }),
+  ).toHaveText("Use default");
+  await choose("Custom channel sound", "ping");
   await expect.poll(() => page.evaluate(() => window.audioStarts)).toBe(1);
-  await choose("Conversation", "Beta");
+  await settlePanelMotion(page);
+  await page.screenshot({ path: info.outputPath("CHANNEL_DETAILS_SOUND.png") });
+  await details("dm-peer");
   await choose("Notification sound", "bong");
   await expect.poll(() => page.evaluate(() => window.audioStarts)).toBe(2);
-  await expect(
-    page.getByRole("combobox", { name: "Notification sound", exact: true }),
-  ).toHaveText("bong");
-  await page.screenshot({ path: info.outputPath("SOUNDS_LIGHT_WIDE.png") });
+  await settlePanelMotion(page);
+  await page.screenshot({ path: info.outputPath("DM_DETAILS_SOUND.png") });
   const soundRequests = [];
   page.on("request", (request) => {
     if (request.url().includes("/sounds/"))
@@ -117,37 +134,41 @@ test("external conversation sounds settings, delivery, persistence and fallback"
   expect(soundRequests).toEqual(["/sounds/bong.mp3"]);
   await page.reload();
   await expect(
-    page.getByRole("region", {
-      name: "Conversation sound choices",
+    page.getByRole("button", { name: "Channel actions", exact: true }),
+  ).toBeVisible();
+  await openChannelDetails(page);
+  await expect(
+    panel.getByRole("combobox", { name: "Notification sound", exact: true }),
+  ).toHaveText("bong");
+  await details("alpha");
+  await expect(
+    panel.getByRole("combobox", { name: "Custom channel sound", exact: true }),
+  ).toHaveText("ping");
+  await openSettings(page);
+  await expect(
+    settingsSections(page).getByRole("button", {
+      name: "Conversation sounds",
       exact: true,
     }),
-  ).toBeVisible();
-  await choose("Conversation", "Beta");
-  await expect(
-    page.getByRole("combobox", { name: "Notification sound", exact: true }),
-  ).toHaveText("bong");
+  ).toHaveCount(0);
   await selectSettingsSection(page, "Appearance");
   await chooseColorMode(page, "Dark");
-  await selectSettingsSection(
-    page,
-    "Conversation sounds",
-    "Conversation sound choices",
-  );
-  await choose("Conversation", "Beta");
+  await closeSettings(page);
+  await details("dm-peer");
   await page.setViewportSize({ width: 480, height: 900 });
   await page.evaluate(() => {
     document.documentElement.style.fontSize = "125%";
   });
-  const sound = page.getByRole("combobox", {
+  const sound = panel.getByRole("combobox", {
     name: "Notification sound",
     exact: true,
   });
-  await expect(sound).toBeEnabled();
   await expect(sound).toHaveText("bong");
   await sound.scrollIntoViewIfNeeded();
   await sound.focus();
+  await settlePanelMotion(page);
   await page.screenshot({
-    path: info.outputPath("SOUNDS_DARK_NARROW_LARGE_TEXT.png"),
+    path: info.outputPath("DM_DETAILS_DARK_NARROW_LARGE_TEXT.png"),
   });
   await sound.press("Space");
   await expect(
@@ -160,16 +181,22 @@ test("external conversation sounds settings, delivery, persistence and fallback"
   await page.keyboard.press("Enter");
   await expect(sound).toHaveText("Use default");
   await expect(sound).toBeFocused();
+  // Leave a real override selected so disabling, not reset, must restore defaults.
   await choose("Notification sound", "bong");
   await page.setViewportSize({ width: 1440, height: 950 });
   await page.evaluate(() => {
     document.documentElement.style.fontSize = "";
   });
+  await openSettings(page);
   await selectSettingsSection(page, "Manage plugins");
   await pluginAction(page, "Conversation sounds").click();
   await expect(pluginAction(page, "Conversation sounds")).toHaveAccessibleName(
     "Enable Conversation sounds",
   );
+  await closeSettings(page);
+  await expect(
+    panel.getByRole("combobox", { name: "Notification sound", exact: true }),
+  ).toHaveCount(0);
   soundRequests.length = 0;
   await notify("disabled");
   await expect.poll(() => page.evaluate(() => window.notices.length)).toBe(1);

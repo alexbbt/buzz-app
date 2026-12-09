@@ -1,5 +1,5 @@
 // Self-contained external plugin. No runtime imports, assets or host grants.
-export const inject = ["react", "relay", "notifications", "settingsCards"];
+export const inject = ["react", "relay", "notifications", "conversation"];
 
 export function apply(ctx) {
   const React = ctx.react;
@@ -11,11 +11,11 @@ export function apply(ctx) {
     typeof notifications.soundNames !== "function" ||
     typeof notifications.previewSound !== "function" ||
     !ui?.Select ||
-    !ui.SettingsGroup ||
+    typeof ctx.conversation.registerDetailsRow !== "function" ||
     !ui.Button
   ) {
     throw new Error(
-      "Conversation sounds needs a Buzz build with the notification sound-selector API and shared settings controls.",
+      "Conversation sounds needs a Buzz build with the notification sound-selector API, conversation details rows and shared controls.",
     );
   }
   const names = notifications.soundNames();
@@ -98,115 +98,82 @@ export function apply(ctx) {
     };
   });
 
-  function Choices({ owner, active }) {
+  const eligible = (row, viewer) =>
+    row &&
+    !row.archived &&
+    !row.huddle &&
+    row.channelType !== "system" &&
+    row.members?.includes(viewer);
+
+  function Choices({ owner, channelId }) {
     React.useSyncExternalStore(subscribe, () => revision);
     const channels = owner.session.channels;
     const list = React.useSyncExternalStore(
       channels.subscribeList,
       channels.list,
     );
-    const [selected, setSelected] = React.useState("");
-    const stopPreview = React.useRef(() => {});
-    const activeNow = active();
-    const rows = list.channels.filter(
-      (row) =>
-        !row.archived &&
-        !row.huddle &&
-        row.members?.includes(owner.viewer) &&
-        row.channelType !== "system",
+    const row = list.channels.find(
+      (row) => row.id === channelId && eligible(row, owner.viewer),
     );
-    const channelId = rows.some((row) => row.id === selected) ? selected : "";
     const key = keyFor(owner.viewer, owner.origin, channelId);
     const choice = read(key);
+    const mounted = React.useRef(false);
+    const stopPreview = React.useRef(() => {});
+    React.useEffect(() => {
+      mounted.current = true;
+      return () => {
+        mounted.current = false;
+        stopPreview.current();
+      };
+    }, [owner.session]);
+    React.useEffect(() => {
+      if (!row) stopPreview.current();
+    }, [row]);
     const isCurrent = () => {
       const latest = ctx.relay.snapshot();
       return (
         running &&
-        active() &&
+        mounted.current &&
         latest.viewer === owner.viewer &&
         latest.origin === owner.origin &&
         latest.session === owner.session &&
-        !!channelId &&
         latest.session.channels
           .list()
           .channels.some(
-            (row) =>
-              row.id === channelId &&
-              !row.archived &&
-              row.members?.includes(owner.viewer),
+            (row) => row.id === channelId && eligible(row, owner.viewer),
           )
       );
     };
-    React.useEffect(() => {
-      stopPreview.current();
-      return () => stopPreview.current();
-    }, [channelId, activeNow]);
-    const preview = (value) => {
-      stopPreview.current();
-      if (isCurrent() && names.includes(value))
-        stopPreview.current = notifications.previewSound(value);
-    };
+    if (!row) return null;
+    const isChannel =
+      row.channelType === "stream" || row.channelType === "forum";
     return h(
-      "section",
-      { "aria-label": "Conversation sound choices" },
-      h("h2", null, "Conversation sounds"),
-      h(
-        "p",
-        null,
-        "Choose a conversation in the selected community. Choices are personal to this account on this device; they do not enable additional alerts. Use Buzz’s existing Mute control to mute a conversation.",
-      ),
-      h(
-        ui.SettingsGroup,
-        { layout: "rows" },
-        h(ui.Select, {
-          label: "Conversation",
-          variant: "preference",
-          value: channelId,
-          disabled: !activeNow,
-          options: [
-            { value: "", label: "Choose a conversation" },
-            ...rows
-              .map((row) => ({
-                value: row.id,
-                label:
-                  row.name ||
-                  (row.channelType === "dm"
-                    ? "Direct message"
-                    : "Unnamed conversation"),
-                description:
-                  row.channelType === "dm"
-                    ? "Direct message"
-                    : row.channelType === "solo"
-                      ? "Chat"
-                      : "Channel",
-              }))
-              .sort((a, b) => a.label.localeCompare(b.label)),
-          ],
-          onValueChange: (value) => {
-            stopPreview.current();
-            setSelected(value);
+      React.Fragment,
+      null,
+      h(ui.Select, {
+        label: isChannel ? "Custom channel sound" : "Notification sound",
+        variant: "preference",
+        value: choice.value,
+        description:
+          "All notifications here, including mentions and thread replies. Choose a sound to preview; only your sounds on this device change.",
+        options: [
+          {
+            value: "default",
+            label: "Use default",
+            description: "Follow your existing notification sound defaults.",
           },
-        }),
-        h(ui.Select, {
-          label: "Notification sound",
-          variant: "preference",
-          value: choice.value,
-          disabled: !channelId || !activeNow,
-          description:
-            "Choose a sound to preview it. Previews respect Buzz’s master notifications and Sound switches.",
-          options: [
-            { value: "default", label: "Use default" },
-            ...names.map((name) => ({ value: name, label: name })),
-          ],
-          onValueChange: (value) => {
-            if (!isCurrent() || (value !== "default" && !names.includes(value)))
-              return;
-            save(key, value);
-            preview(value);
-          },
-        }),
-      ),
-      channelId && choice.error
+          ...names.map((name) => ({ value: name, label: name })),
+        ],
+        onValueChange: (value) => {
+          if (!isCurrent() || (value !== "default" && !names.includes(value)))
+            return;
+          stopPreview.current();
+          save(key, value);
+          if (names.includes(value))
+            stopPreview.current = notifications.previewSound(value);
+        },
+      }),
+      choice.error
         ? h(
             "div",
             null,
@@ -236,29 +203,23 @@ export function apply(ctx) {
             ),
           )
         : null,
-      !rows.length &&
-        h(
-          "p",
-          { role: "status" },
-          "No conversations are available yet. Choose a community with a loaded conversation list.",
-        ),
     );
   }
-  ctx.settingsCards.register({
+  ctx.conversation.registerDetailsRow({
     id: "sounds",
     title: "Conversation sounds",
-    component: function ConversationSounds({ active = () => true }) {
+    component: function ConversationSounds({ session, channelId }) {
       const owner = React.useSyncExternalStore(
         ctx.relay.subscribe,
         ctx.relay.snapshot,
       );
-      return owner.viewer && owner.origin
+      return owner.viewer && owner.origin && owner.session === session
         ? h(Choices, {
-            key: JSON.stringify([owner.viewer, owner.origin]),
+            key: JSON.stringify([owner.viewer, owner.origin, channelId]),
             owner,
-            active,
+            channelId,
           })
-        : h("p", null, "Choose a community to set conversation sounds.");
+        : null;
     },
   });
 }

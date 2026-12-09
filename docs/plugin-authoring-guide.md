@@ -274,6 +274,20 @@ access and resolve the link again. Settings resumes an ordinary Channels visit.
 If Settings covered a contributed page, Buzz rechecks the link and preserves the
 page's local state when the same page and route return.
 
+## Conversation details rows
+
+On supporting hosts, `conversation.registerDetailsRow({ id, title, component })`
+adds plugin-owned preference rows directly below **Members** in channel and DM
+details. Check that the method exists before registering. The component receives
+`{ session, channelId }`; it renders inside a host-owned `SettingsGroup`, so return
+shared preference controls, not another group or panel shell. Read the supplied
+session's existing snapshots and check current account, session and membership
+before saving a personal choice. Registration adds no shared channel metadata or
+persistence. Rows render in contribution-key order, with isolated rendering errors,
+and unmount when their plugin is disabled or replaced. Stop previews and other
+component-owned work on unmount or a session/conversation change. This is separate
+from `registerChatMenu`, which contributes Solo sidebar menu entries.
+
 ## Notification sound selection
 
 On hosts with `notifications.soundSelector`, a plugin can choose a bundled sound

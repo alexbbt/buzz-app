@@ -1,14 +1,14 @@
 # Conversation sounds
 
 An installable external plugin that uses the notification sound-selection API.
-The conversation picker, sound selection, previews and saved personal choices all
+The conversation-details dropdowns, previews and saved personal choices all
 live in this one plugin. The host API and its complete consumer can be reviewed
 in the same change; this folder is **not bundled, installed or enabled by Buzz**.
 
 ## Requirements
 
 Use a Buzz build that provides `notifications.soundNames`, `soundSelector` and
-`previewSound`, plus the host's shared Select and SettingsGroup controls.
+`previewSound`, `conversation.registerDetailsRow`, and the host's shared controls.
 An older host reports a compatibility error instead of offering settings that
 cannot work. Copying these files into an older installation does not add the
 missing host API.
@@ -22,10 +22,14 @@ missing host API.
 2. Review, install and enable **Conversation sounds**. No command, network or
    file grants are requested. Like other Buzz plugins, it runs as trusted,
    unsandboxed code.
-3. Open **Settings → Conversation sounds** in the selected community's settings
-   group. Pick a channel, DM or chat, then a bundled sound. Changes apply
-   immediately; choosing a sound previews it.
-4. Choose **Use default** to remove only that conversation's override.
+3. Open the channel or DM itself and use the **top-right actions menu**.
+   For a channel, choose **View channel details**, then **Custom channel sound**
+   below Members. For a DM, choose **View chat details**, then **Notification
+   sound** below Members. Pick a bundled sound; changes apply immediately and
+   preview it. There is no separate sound Settings page or conversation picker.
+4. Choose **Use default** to remove only that conversation's override and follow
+   the existing notification-category defaults. Global **Settings → Notifications**
+   is unchanged.
 
 Choices are personal to the current account and device, separated by community
 and conversation. They do not sync to other people or devices. If a save fails,
@@ -36,11 +40,12 @@ re-enabling keeps successfully saved choices.
 
 ## Notification rules
 
-This plugin changes the audio of existing notifications; it sends no additional
-alerts and adds no relay reads. Mute, disabled categories, a category set to
+A chosen sound replaces all eligible notification sounds from that conversation,
+including ordinary posts, mentions and thread replies. This plugin sends no
+additional alerts and adds no relay reads. Mute, disabled categories, a category set to
 Silent, master notifications and the global Sound switch remain authoritative.
 There is no separate Silent option in the picker: use Buzz's existing Mute.
-Previews respect master notifications/Sound, stop when the settings close or the
+Previews respect master notifications/Sound, stop when the details close or the
 conversation/account/community changes, and send no OS notification.
 
 ## Development

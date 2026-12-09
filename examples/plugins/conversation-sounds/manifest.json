@@ -2,5 +2,5 @@
   "id": "example.conversation-sounds",
   "name": "Conversation sounds",
   "apiVersion": 1,
-  "description": "Personal notification sounds for individual channels, DMs and chats. Requires Buzz's notification sound-selector API."
+  "description": "Personal notification sounds for individual channels, DMs and chats. Choose in conversation details on a supporting Buzz build."
 }
