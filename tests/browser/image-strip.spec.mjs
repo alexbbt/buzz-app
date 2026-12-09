@@ -20,7 +20,7 @@ function insideHistory(el) {
 }
 
 // Browser-only: real video decoding, mixed tile geometry and gallery handoff.
-test("mixed videos and photos stay in four tiles and all remain reachable", async ({
+test("mixed videos and photos share one rail and all remain reachable", async ({
   page,
 }) => {
   const server = await createServer({
@@ -61,8 +61,7 @@ test("mixed videos and photos stay in four tiles and all remain reachable", asyn
       .getByRole("region", { name: "Channel message history", exact: true })
       .getByRole("group", { name: "5 photos and videos", exact: true });
     const links = group.getByRole("link");
-    await expect(links).toHaveCount(4);
-    await expect(links.last()).toHaveText("+2");
+    await expect(links).toHaveCount(5);
     await expect
       .poll(() =>
         page.evaluate(() =>
@@ -80,12 +79,12 @@ test("mixed videos and photos stay in four tiles and all remain reachable", asyn
           return { x: r.x, y: r.y, right: r.right, bottom: r.bottom };
         }),
       );
-      expect(boxes[0].y).toBe(boxes[1].y);
-      expect(boxes[2].y).toBe(boxes[3].y);
-      expect(boxes[2].y).toBeGreaterThan(boxes[0].bottom);
-      expect(boxes[1].x).toBeGreaterThan(boxes[0].right);
+      for (let index = 1; index < boxes.length; index++) {
+        expect(boxes[index].y).toBe(boxes[0].y);
+        expect(boxes[index].x).toBeGreaterThan(boxes[index - 1].right);
+      }
     }
-    await links.last().click();
+    await links.nth(3).click();
     const viewer = page.getByRole("dialog");
     await expect(viewer.getByText("4 / 5", { exact: true })).toBeVisible();
     await expect(
@@ -126,7 +125,7 @@ test("mixed videos and photos stay in four tiles and all remain reachable", asyn
     await viewer
       .getByRole("button", { name: "Close fullscreen viewer", exact: true })
       .click();
-    await expect(links.last()).toBeFocused();
+    await expect(links.nth(3)).toBeFocused();
   } finally {
     await server.close();
   }

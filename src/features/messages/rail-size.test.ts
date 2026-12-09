@@ -31,6 +31,7 @@ describe("railSize", () => {
   it("is large when every item is a photo or video", () => {
     expect(size([image("a"), image("b")])).toBe("large");
     expect(size([image("a"), video, image("b")])).toBe("large");
+    expect(size(["a", "b", "c", "d", "e"].map(image))).toBe("large");
   });
 
   it("is small beside anything that isn't media", () => {

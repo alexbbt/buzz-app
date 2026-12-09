@@ -250,8 +250,10 @@ export function MessageAttachments({
         const images = group[0]?.kind === "image" || group[0]?.kind === "video";
         const imageOnly = group.every((item) => item.kind === "image");
         const mediaLabel = imageOnly ? "images" : "photos and videos";
-        // Only collapse when the host can open the complete gallery.
-        const collapsed = images && group.length > 4 && !!onOpenMediaReview;
+        // Only collapse when the host can open the complete gallery, and
+        // never in a rail, which has room for every item.
+        const collapsed =
+          !rail && images && group.length > 4 && !!onOpenMediaReview;
         const tiled = rail || group.length >= 4;
         const previews = collapsed ? group.slice(0, 4) : group;
         const items = previews.map((attachment, index) => {

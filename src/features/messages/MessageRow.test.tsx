@@ -2950,16 +2950,19 @@ it("shows a fourth replier instead of a +1 count", () => {
 });
 
 it.each([1, 3, 4, 5])(
-  "caps %i images at four tiles while keeping the full gallery count",
+  "caps %i images beside a file at four tiles while keeping the full gallery count",
   (count) => {
     const html = renderToStaticMarkup(
       <MessageRow
         row={{
           ...row,
-          attachments: Array.from({ length: count }, (_, i) => ({
-            kind: "image",
-            url: `https://image.test/${i}.png`,
-          })),
+          attachments: [
+            ...Array.from({ length: count }, (_, i) => ({
+              kind: "image" as const,
+              url: `https://image.test/${i}.png`,
+            })),
+            { kind: "file", url: "https://files.test/notes.md" },
+          ],
         }}
         profile={undefined}
         media={(url) => url}
@@ -2976,9 +2979,11 @@ it.each([1, 3, 4, 5])(
     expect(document.querySelectorAll("[data-image-grid]")).toHaveLength(
       count >= 4 ? 1 : 0,
     );
-    expect(document.querySelectorAll('[role="group"] a[href]')).toHaveLength(
-      Math.min(count, 4),
-    );
+    expect(
+      document.querySelectorAll(
+        `[aria-label="${count} ${count === 1 ? "image" : "images"}"] a[href]`,
+      ),
+    ).toHaveLength(Math.min(count, 4));
     expect(html).toContain(
       `href="https://image.test/${Math.min(count, 4) - 1}.png"`,
     );
@@ -2997,7 +3002,7 @@ it.each([1, 3, 4, 5])(
 );
 
 it.each([true, false])(
-  "keeps extra images reachable with gallery support: %s",
+  "puts every image of a message in its rail, gallery support: %s",
   (gallery) => {
     const attachments = Array.from({ length: 6 }, (_, i) => ({
       kind: "image" as const,
@@ -3017,22 +3022,19 @@ it.each([true, false])(
         />,
       );
       const group = screen.getByRole("group", { name: "6 images" });
-      expect(group.querySelectorAll("a")).toHaveLength(gallery ? 4 : 6);
+      expect(group.querySelectorAll("a")).toHaveLength(gallery ? 5 : 6);
+      expect(screen.queryByText("+3")).toBeNull();
       if (gallery) {
         fireEvent.click(
-          screen.getByRole("link", {
-            name: "View all 6 images, starting at image 4",
-          }),
+          screen.getByRole("link", { name: "Open image 5 of 6" }),
         );
         expect(open).toHaveBeenCalledWith(
           row.id,
-          attachments[3],
+          attachments[4],
           0,
           true,
           attachments,
         );
-      } else {
-        expect(screen.queryByText("+3")).toBeNull();
       }
       expect(attachments).toHaveLength(6);
     } finally {
@@ -3066,15 +3068,18 @@ it.each([
     `[aria-label="${attachments.length} photos and videos"]`,
   );
   expect(group).not.toBeNull();
+  // Beside a photo they share the rail, which shows them all; videos alone
+  // keep the grid, which shows four.
+  const shown = kinds.includes("image") ? attachments : attachments.slice(0, 4);
   const links = [...(group?.querySelectorAll("a") ?? [])];
   expect(links.map((link) => link.getAttribute("href"))).toEqual(
-    attachments.slice(0, 4).map((item) => item.url),
+    shown.map((item) => item.url),
   );
   expect(group?.querySelectorAll("[data-video-preview]")).toHaveLength(
-    kinds.slice(0, 4).filter((kind) => kind === "video").length,
+    shown.filter(({ kind }) => kind === "video").length,
   );
-  expect(links[3]?.textContent).toBe(
-    attachments.length > 4 ? `+${attachments.length - 3}` : "",
+  expect(links.at(-1)?.textContent).toBe(
+    shown.length < attachments.length ? `+${attachments.length - 3}` : "",
   );
 });
 

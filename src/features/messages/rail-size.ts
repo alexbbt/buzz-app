@@ -37,8 +37,7 @@ export function railSize({
   /** The host opens a gallery, where a video tile goes when clicked. */
   gallery: boolean;
 }): RailSize {
-  if (links > 0 || attachments.length < 2 || attachments.length > 3)
-    return "small";
+  if (links > 0 || attachments.length < 2) return "small";
   const media = attachments.every(
     (attachment) =>
       (attachment.kind === "image" || attachment.kind === "video") &&
