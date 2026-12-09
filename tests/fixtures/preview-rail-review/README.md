@@ -14,6 +14,8 @@ and `&theme=dark`. The config serves `/api/relay/media` with a tone, so voice
 notes draw their real player.
 
 - `shoot.mjs <dir>` screenshots each section and reports console errors.
+- `shoot-mixed.mjs <dir>` screenshots the photos-and-links layouts as
+  `mixed-options-<layout>-<width>.png`.
 - `tab-check.mjs` reports how much of each focused card shows as Tab walks a
   rail, in Chromium and WebKit.
 

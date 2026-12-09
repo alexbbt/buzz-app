@@ -97,12 +97,19 @@ body {
   border-radius: var(--radius-container);
 }
 
+/* Not a design option: wraps the rail so a screenshot shows every item. */
+.unrolled .buzz-scroll-row {
+  flex-wrap: wrap;
+  overflow: visible;
+  row-gap: var(--space-2);
+}
+
 /* Fixture-only alternatives. Product code is unchanged. */
 
 /* 1. The "Image unavailable" placeholder's padding in a large-rail tile. */
-.alt-unavailable-tight [data-rail-slot="large"] [role="status"],
-.alt-unavailable-tight [data-rail-slot="large"] [role="status"] > span {
-  padding: 0;
+.alt-unavailable-4 [data-rail-slot="large"] [role="status"],
+.alt-unavailable-4 [data-rail-slot="large"] [role="status"] > span {
+  padding: var(--space-1);
 }
 .alt-unavailable-roomy [data-rail-slot="large"] [role="status"],
 .alt-unavailable-roomy [data-rail-slot="large"] [role="status"] > span {
@@ -121,9 +128,61 @@ body {
   margin-inline-start: auto;
 }
 
-/* Not a design option: wraps the rail so a screenshot shows every item. */
-.unrolled .buzz-scroll-row {
+/* Photos and links: the three layouts. */
+.mixed-width {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.mixed-layouts {
+  display: flex;
   flex-wrap: wrap;
-  overflow: visible;
-  row-gap: var(--space-2);
+  align-items: start;
+  gap: var(--space-4);
+}
+.mixed-layouts[data-width="880"] {
+  flex-direction: column;
+}
+.mixed-frame {
+  flex: none;
+  box-sizing: content-box;
+}
+/* Landing in 5a: the viewer's rails sit against the bubble's end edge while
+   they fit, and scroll from the start when they don't. */
+.align-end [data-viewer-message] .buzz-scroll-row {
+  justify-content: safe flex-end;
+}
+.second-rail {
+  min-width: 0;
+}
+/* Fixture-only large link card: a 1.91:1 slot, picture over two lines. */
+[data-rail-slot] > [data-large-link-card] {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  gap: var(--space-half);
+}
+.large-link-picture {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  place-items: center;
+  overflow: hidden;
+  margin-bottom: var(--space-1);
+  border-radius: var(--content-card-inner-radius);
+  background: var(--surface-inset);
+  color: var(--text-subtle);
+}
+.large-link-picture > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.large-link-title,
+.large-link-caption {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }

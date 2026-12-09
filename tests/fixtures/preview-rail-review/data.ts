@@ -241,3 +241,8 @@ export const voice: Attachment = {
 };
 
 export const media = (url: string) => sources.get(url);
+
+/** Ten 3:2 landscape photos, generated, without labels. */
+export const landscapes = Array.from({ length: 10 }, (_, i) =>
+  image(`Trip ${i + 1}.jpg`, 1600, 1067, scenery("", (i * 36 + 190) % 360)),
+);

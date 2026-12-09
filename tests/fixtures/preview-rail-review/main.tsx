@@ -6,11 +6,6 @@ import channelStyles from "../../../src/bundled/channels/Channels.module.css";
 import { ComposerAttachments } from "../../../src/features/messages/ComposerAttachments";
 import { ComposerLinkPreviews } from "../../../src/features/messages/ComposerLinkPreviews";
 import messageStyles from "../../../src/features/messages/Messages.module.css";
-import type {
-  Attachment,
-  ChannelMessage,
-} from "../../../src/features/relay/contracts";
-import type { RelaySession } from "../../../src/features/relay/session";
 import { Button } from "../../../src/shared/design-system/ui/Button";
 import { Dialog } from "../../../src/shared/design-system/ui/Dialog";
 import { Select } from "../../../src/shared/design-system/ui/Select";
@@ -20,107 +15,8 @@ import { clip, files, media, photos, tall, unavailable, voice } from "./data";
 import { conversation } from "./plugins";
 import "./styles.css";
 
-const people = {
-  me: { key: "1".repeat(64), name: "Riley (you)" },
-  morgan: { key: "2".repeat(64), name: "Morgan Example" },
-  sam: { key: "3".repeat(64), name: "Sam Example" },
-  priya: { key: "4".repeat(64), name: "Priya Example" },
-};
-type Person = keyof typeof people;
-const profiles = new Map(
-  Object.values(people).map(({ key, name }) => [key, { name }]),
-);
-const emoji = { status: "ready", entries: [] };
-const typing: readonly never[] = [];
-const library = { identities: [] };
-const directory = { status: "ready", channels: [] };
-const session = {
-  viewer: people.me.key,
-  messages: {},
-  outbox: { supports: () => true },
-  emoji: {
-    snapshot: () => emoji,
-    subscribe: () => () => {},
-    ensure: async () => {},
-  },
-  typing: { snapshot: () => typing, subscribe: () => () => {} },
-  presence: {
-    status: () => "unknown",
-    limited: () => false,
-    subscribe: () => () => {},
-  },
-  channels: { list: () => directory, subscribeList: () => () => {} },
-  profiles: {
-    snapshot: () => profiles,
-    subscribe: () => () => {},
-    ensure: async () => {},
-  },
-  agentChoices: {
-    subscribe: () => () => {},
-    snapshot: () => library,
-  },
-  directMessages: { available: false },
-  media: () => undefined,
-} as unknown as RelaySession;
-
-type Example = Readonly<{
-  id: string;
-  from: Person;
-  text: string;
-  attachments?: readonly Attachment[];
-}>;
-
-const row = ({
-  id,
-  from,
-  text,
-  attachments = [],
-}: Example): ChannelMessage => ({
-  id,
-  channelId: "review",
-  authorId: people[from].key,
-  createdAt: 1789290300,
-  content: text,
-  mentions: [],
-  participants: [],
-  attachments: [...attachments],
-  reactions: [],
-  replyCount: 0,
-});
-
-type Viewer = { items: readonly Attachment[]; index: number };
-let openViewer: (viewer: Viewer) => void = () => {};
-
-/** The real message row, as a channel draws it. */
-function Message({ example }: { example: Example }) {
-  const message = row(example);
-  const gallery = message.attachments.filter(
-    (a) => a.kind === "image" || a.kind === "video",
-  );
-  return (
-    <conversation.ui.Message
-      row={message}
-      session={session}
-      scope={`https://review.example.org:${people.me.key}`}
-      profile={{ name: people[example.from].name }}
-      media={media}
-      onOpenLink={() => true}
-      canOpenLink={() => true}
-      onOpenMediaReview={(_id, attachment) =>
-        openViewer({
-          items: gallery,
-          index: Math.max(
-            0,
-            gallery.findIndex((a) => a.url === attachment.url),
-          ),
-        })
-      }
-      day={false}
-      retry={undefined}
-    />
-  );
-}
-
+import { type Example, Message, setViewerOpener, type Viewer } from "./session";
+import { MixedOptions } from "./mixed-options";
 /** One option of a question: its examples under a label, styled by `className`. */
 type Option = Readonly<{
   label: string;
@@ -336,14 +232,23 @@ type Question = Readonly<{
 
 const questions: readonly Question[] = [
   {
+    id: "photos-links",
+    title: "0. Photos and links in one message",
+    note: "Your own message with 7 news links (5 get cards; 2 find a page and 3 are empty, so hidden) and 10 landscape photos. Options 1 and 2 aren't product code: they're composed from the real row, LinkPreviews, MessageAttachments with layout=\"rail\" and ScrollRow. Option 2's large link card is a fixture-only design, declared through the media contract from #5216.",
+    body: <MixedOptions />,
+  },
+  {
     id: "unavailable",
     title: "1. “Image unavailable” inside fill tiles",
-    note: "Large-rail tiles whose image the relay can't serve, beside ones that loaded. #5108's review found the placeholder's padding made it taller than its neighbours. In today's fill tiles it is border-box, so it is exactly the tile's size (measured below): the padding now only insets the label, which matters in the narrowest, 0.6 tiles. The placeholder also draws no edge, unlike the photos beside it.",
+    note: "Large-rail tiles whose image the relay can't serve, beside ones that loaded. #5108's review found the placeholder's padding made it taller than its neighbours. In fill tiles it is border-box, so it is exactly the tile's size at any padding (measured below); the padding only insets the label. Since 24d3770 on preview-rail-large, fill tiles use no padding. The placeholder also draws no edge, unlike the photos beside it.",
     body: (
       <Options
         options={[
-          { label: "Tighter: no padding", className: "alt-unavailable-tight" },
-          { label: "4px (--space-1)", today: true },
+          { label: "No padding", today: true },
+          {
+            label: "4px (--space-1), before 24d3770",
+            className: "alt-unavailable-4",
+          },
           {
             label: "Roomier: 12px (--space-3)",
             className: "alt-unavailable-roomy",
@@ -568,11 +473,11 @@ const questions: readonly Question[] = [
   {
     id: "video",
     title: "6. A video beside photos, and a video alone",
-    note: "Beside a photo, a video is a large-rail tile that opens the gallery (the stand-in dialog here) instead of playing. On its own it keeps its inline player.",
+    note: "Since 7e91a99 on preview-rail-large, a video beside a photo is a large-rail tile that plays in place, cropped to the tile, rather than opening the gallery. On its own it keeps its full-size inline player.",
     body: (
       <Options
         options={[
-          { label: "Video beside photos: tile, opens gallery", today: true },
+          { label: "Video beside photos: plays in its tile", today: true },
           { label: "Video alone: inline player", today: true },
         ]}
       >
@@ -634,7 +539,7 @@ const questions: readonly Question[] = [
 
 function MediaReviewStandIn() {
   const [viewer, setViewer] = useState<Viewer>();
-  openViewer = setViewer;
+  setViewerOpener(setViewer);
   const item = viewer?.items[viewer.index];
   return (
     <Dialog
