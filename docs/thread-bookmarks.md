@@ -17,7 +17,9 @@ are defined in [CONTEXT.md](../CONTEXT.md).
   bookmark title, prefilled from the root message's text (which is the
   thread title when the author set one).
 - Bookmarking a thread also follows it, so its replies count as unread and
-  appear in Activity. Removing the bookmark leaves the follow as it is.
+  appear in Activity. A reply's subthread is part of the thread it replies
+  in, so bookmarking a reply follows that whole thread. Removing the bookmark
+  leaves the follow as it is.
 - A bookmark's sidebar row has **Rename** and **Remove bookmark** in its ⋯ menu.
 - Removing deletes the bookmark and its title. There is no hidden or archived
   state; bookmark the thread again to bring it back.
@@ -41,8 +43,10 @@ are defined in [CONTEXT.md](../CONTEXT.md).
 
 ## Forwarding to a bookmark
 
-The Forward picker lists your bookmarks by bookmark title alongside channels.
-Forwarding to a bookmark posts the forwarded message as a reply in that thread.
+The Forward picker lists your bookmarks by bookmark title alongside channels,
+with a bookmark icon. It lists only bookmarks in a channel or DM you can still
+post in. Forwarding to a bookmark posts the forwarded message as a reply to
+the bookmarked message, in its thread.
 
 ## Privacy and sync
 
