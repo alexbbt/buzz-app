@@ -28,8 +28,9 @@ const BUDGET: u64 = 256 * 1024 * 1024;
 /// Larger images, such as full-size photos, are fetched each time, so a few of
 /// them cannot evict the avatars and thumbnails this cache is for.
 pub(super) const ENTRY_MAX: usize = 2 * 1024 * 1024;
-/// An animated avatar is fetched full size, since the relay's thumbnail is
-/// only its first frame. Upload preparation keeps it under this.
+/// An animated avatar (APNG, GIF or WebP) is fetched full size, since the
+/// relay's thumbnail is only its first frame. Avatar uploads keep it under
+/// this.
 pub(super) const ANIMATION_ENTRY_MAX: usize = 4 * 1024 * 1024;
 const CLEARED: &str = ".cleared";
 /// A hit refreshes its age at most this often, so reads rarely write.
@@ -37,10 +38,28 @@ const TOUCH_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Whether an image response is small enough to keep on disk.
 pub(super) fn fits(kind: &str, body: &[u8]) -> bool {
-    body.len() <= ENTRY_MAX
-        || (kind.starts_with("image/png")
-            && body.len() <= ANIMATION_ENTRY_MAX
-            && animated_png(body))
+    body.len() <= ENTRY_MAX || (body.len() <= ANIMATION_ENTRY_MAX && animated(kind, body))
+}
+
+/// Whether an image may be an animated avatar. Any GIF counts: a still one
+/// this large is rare, and the byte budget bounds it either way.
+fn animated(kind: &str, body: &[u8]) -> bool {
+    if kind.starts_with("image/png") {
+        animated_png(body)
+    } else if kind.starts_with("image/gif") {
+        body.starts_with(b"GIF8")
+    } else if kind.starts_with("image/webp") {
+        animated_webp(body)
+    } else {
+        false
+    }
+}
+
+/// Whether a WebP's extended header (VP8X) sets its animation flag.
+fn animated_webp(body: &[u8]) -> bool {
+    body.starts_with(b"RIFF")
+        && body.get(8..16) == Some(&b"WEBPVP8X"[..])
+        && body.get(20).is_some_and(|flags| flags & 0x02 != 0)
 }
 
 /// Whether a PNG declares animation (acTL) before its first image data.
@@ -580,6 +599,36 @@ mod tests {
                 .put(&url(name), None, cache.ticket(), "image/png", &body)
                 .unwrap();
             assert!(cache.get(&url(name), None).is_none());
+        }
+        // Animated GIFs and WebPs share that cap; a still WebP does not.
+        let webp = |flags: u8, size: usize| {
+            let mut webp = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0".to_vec();
+            webp.push(flags);
+            webp.resize(size, 0);
+            webp
+        };
+        let gif = |size: usize| {
+            let mut gif = b"GIF89a".to_vec();
+            gif.resize(size, 0);
+            gif
+        };
+        for (name, kind, body, kept) in [
+            ("e", "image/webp", webp(0x02, ENTRY_MAX + 1), true),
+            ("f", "image/webp", webp(0x10, ENTRY_MAX + 1), false),
+            (
+                "g",
+                "image/webp",
+                webp(0x02, ANIMATION_ENTRY_MAX + 1),
+                false,
+            ),
+            ("h", "image/gif", gif(ENTRY_MAX + 1), true),
+            ("i", "image/gif", gif(ANIMATION_ENTRY_MAX + 1), false),
+            ("j", "image/jpeg", gif(ENTRY_MAX + 1), false),
+        ] {
+            cache
+                .put(&url(name), None, cache.ticket(), kind, &body)
+                .unwrap();
+            assert_eq!(cache.get(&url(name), None).is_some(), kept, "{name}");
         }
         let none = MediaCache::new(None);
         none.put(&url("a"), None, none.ticket(), "image/png", b"a")

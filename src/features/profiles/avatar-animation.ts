@@ -209,54 +209,139 @@ function freeCheckSlot() {
   checksQueued.shift()?.();
 }
 
-/** Whether the animation at `source` plays: of `type` when given, and within
- * the budget new uploads must meet. Asks for one byte past that budget, so a
- * large file stays a still without being downloaded whole. A failed request
- * rejects. */
+type SavedAnimationType = "image/gif" | "image/webp";
+// RIFF form header, VP8X chunk header and its 10-byte payload.
+const SAVED_ANIMATION_HEADER = 30;
+const CHECK_STALL_MS = 10_000;
+
+function couldBeSavedAnimation(header: Uint8Array, type: SavedAnimationType) {
+  if (imageType(header) !== type) return false;
+  if (type === "image/gif") {
+    const gif = view(header);
+    return fitsAvatarAnimation(
+      gif.getUint16(6, true),
+      gif.getUint16(8, true),
+      1,
+      0,
+    );
+  }
+  return (
+    String.fromCharCode(...header.subarray(12, 16)) === "VP8X" &&
+    view(header).getUint32(16, true) === 10 &&
+    Boolean((header[20] ?? 0) & 2) &&
+    fitsAvatarAnimation(u24(header, 24) + 1, u24(header, 27) + 1, 1, 0)
+  );
+}
+
+async function readAnimationRange(
+  source: string,
+  end: number,
+  type: SavedAnimationType | undefined,
+  signal: AbortSignal,
+  progress: () => void,
+) {
+  const response = await fetch(source, {
+    headers: { Range: `bytes=0-${end}` },
+    signal,
+  });
+  if ((response.status !== 200 && response.status !== 206) || !response.body)
+    throw new Error(`Avatar animation ${response.status}`);
+  progress();
+  const partial = response.status === 206;
+  const size = Number(
+    partial
+      ? response.headers.get("content-range")?.split("/")[1]
+      : response.headers.get("content-length"),
+  );
+  if (size > ANIMATION_MAX) {
+    void response.body.cancel().catch(() => {});
+    return;
+  }
+
+  // A server that ignores Range can still tell us it's a still image as
+  // soon as the header arrives, or supply the whole candidate in one read.
+  const header = type && new Uint8Array(SAVED_ANIMATION_HEADER);
+  const reader = response.body.getReader();
+  const parts: Uint8Array[] = [];
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value.length) continue;
+    progress();
+    const next = length + value.length;
+    if (next > ANIMATION_MAX) {
+      void reader.cancel().catch(() => {});
+      return;
+    }
+    if (type && header && length < header.length) {
+      header.set(value.subarray(0, header.length - length), length);
+      if (next >= header.length && !couldBeSavedAnimation(header, type)) {
+        void reader.cancel().catch(() => {});
+        return;
+      }
+    }
+    parts.push(value);
+    length = next;
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const part of parts) {
+    bytes.set(part, offset);
+    offset += part.length;
+  }
+  // Some hosts cannot expose Content-Range. In that case the probe only
+  // rules out stills, and the full bounded request is the playback check.
+  return { bytes, complete: !partial || length === size };
+}
+
 async function readAnimationFits(
   source: string,
-  type: "image/gif" | "image/webp" | undefined,
+  type: SavedAnimationType | undefined,
   signal: AbortSignal,
 ) {
   await checkSlot(signal);
+  const timeout = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Release stalled checks without penalizing a download that keeps moving.
+  const progress = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => timeout.abort(), CHECK_STALL_MS);
+  };
   try {
-    const response = await fetch(source, {
-      headers: { Range: `bytes=0-${ANIMATION_MAX}` },
-      signal,
-    });
-    if ((response.status !== 200 && response.status !== 206) || !response.body)
-      throw new Error(`Avatar animation ${response.status}`);
-    const size =
-      response.status === 206
-        ? response.headers.get("content-range")?.split("/")[1]
-        : response.headers.get("content-length");
-    if (Number(size) > ANIMATION_MAX) {
-      void response.body.cancel();
-      return false;
+    const readSignal = AbortSignal.any([signal, timeout.signal]);
+    readSignal.throwIfAborted();
+    progress();
+    if (type) {
+      const head = await readAnimationRange(
+        source,
+        SAVED_ANIMATION_HEADER - 1,
+        type,
+        readSignal,
+        progress,
+      );
+      if (!head) return false;
+      if (head.complete)
+        return (
+          imageType(head.bytes) === type && playsAsAvatarAnimation(head.bytes)
+        );
     }
-    const reader = response.body.getReader();
-    const parts: Uint8Array[] = [];
-    let length = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      length += value.length;
-      if (length > ANIMATION_MAX) {
-        void reader.cancel();
-        return false;
-      }
-      parts.push(value);
-    }
-    const bytes = new Uint8Array(length);
-    let offset = 0;
-    for (const part of parts) {
-      bytes.set(part, offset);
-      offset += part.length;
-    }
+    // Include one byte over the budget so a large response can't pass as a
+    // truncated animation when the host does not expose the total size.
+    const full = await readAnimationRange(
+      source,
+      ANIMATION_MAX,
+      type,
+      readSignal,
+      progress,
+    );
     return (
-      (!type || imageType(bytes) === type) && playsAsAvatarAnimation(bytes)
+      !!full &&
+      (!type || imageType(full.bytes) === type) &&
+      playsAsAvatarAnimation(full.bytes)
     );
   } finally {
+    clearTimeout(timer);
     freeCheckSlot();
   }
 }
@@ -265,9 +350,10 @@ async function readAnimationFits(
  * rejects if the check fails, or if `signal` aborts first. */
 export function avatarAnimationFits(
   source: string,
-  type: "image/gif" | "image/webp" | undefined,
+  type: SavedAnimationType | undefined,
   signal: AbortSignal,
 ): Promise<boolean> {
+  if (signal.aborted) return Promise.reject(signal.reason);
   const known = verdicts.get(source);
   if (known !== undefined) return Promise.resolve(known);
   let check = checking.get(source);

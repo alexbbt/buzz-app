@@ -348,9 +348,10 @@ if that desktop app is up and running.
   its open profile preview. Sidebar entries and idle replies show a still. It
   keeps its transparent background, and Reduce Motion keeps it still. The still
   stays visible while an animation loads or if it can't load. Animations can be
-  up to 512 × 512 pixels and 3.5 MB; a larger GIF or WebP can be used as a
-  still picture. GIF and WebP avatars saved earlier play too, without uploading
-  them again. Gloopie ZIPs need FFmpeg with VP9 (libvpx) support. If FFmpeg is
+  up to 512 × 512 pixels, 3.5 MB and 64 frames at full size (smaller ones can
+  have more frames); a larger GIF or WebP can be used as a still picture. GIF
+  and WebP avatars saved earlier play too, without uploading them again.
+  Gloopie ZIPs need FFmpeg with VP9 (libvpx) support. If FFmpeg is
   missing, Buzz offers to install it.
 - **Settings → Agent details → Environment variables** sets variables one local
   Claude Code, Codex, Goose or Pi agent starts with, such as API keys. They're

@@ -720,6 +720,10 @@ it("keeps an oversized animation as a still when the user chooses it", async () 
     name: "Use still picture",
   });
   await user.click(useStill);
+  // The offer goes away once pressed; focus lands on the upload control.
+  expect(
+    within(dialog).getByRole("tab", { name: "Upload image or Gloopie ZIP" }),
+  ).toHaveFocus();
   await waitFor(() => expect(createButton()).toBeEnabled());
   await user.click(createButton());
   await waitFor(() =>

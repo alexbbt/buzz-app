@@ -198,6 +198,7 @@ export const avatarSourceName = (name: string) =>
   name.normalize("NFKC").trim().replace(/\s+/g, " ");
 
 const sourceTab = (key: string) => `source:${key}`;
+const uploadTabLabel = "Upload image or Gloopie ZIP";
 // A pick must display wherever the draft shows (picker, intro), so it obeys
 // the shared avatar parser's inline cap: 512 KiB of base64 text.
 const maxPickBytes = 380 * 1024;
@@ -971,7 +972,7 @@ export function AgentAvatarPicker({
               },
               {
                 value: "image",
-                label: "Upload image or Gloopie ZIP",
+                label: uploadTabLabel,
                 icon: <ImageIcon />,
                 disabled: locked,
               },
@@ -1361,13 +1362,23 @@ export function AgentAvatarPicker({
           "still" in error ? (
             <div className="flex flex-wrap items-center gap-2">
               <p role="status" className="m-0 text-body-sm text-secondary">
-                Too large to animate. Animations can be up to 512 × 512 pixels
-                and 3.5 MB.
+                Too large to animate. Animations can be up to 512 × 512 pixels,
+                3.5 MB and 64 frames at full size; smaller ones can have more
+                frames.
               </p>
               <Button
                 size="sm"
                 disabled={locked}
-                onClick={() => void upload(error.still, true)}
+                onClick={() => {
+                  // This offer goes away once pressed, so focus moves to the
+                  // upload control rather than falling to the dialog.
+                  tabList.current
+                    ?.querySelector<HTMLElement>(
+                      `[role="tab"][title="${uploadTabLabel}"]`,
+                    )
+                    ?.focus();
+                  void upload(error.still, true);
+                }}
               >
                 Use still picture
               </Button>

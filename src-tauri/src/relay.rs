@@ -1934,6 +1934,10 @@ pub(crate) fn media_protocol<R: tauri::Runtime>(
             response
                 .headers_mut()
                 .insert("Access-Control-Allow-Origin", origin);
+            response.headers_mut().insert(
+                "Access-Control-Expose-Headers",
+                tauri::http::HeaderValue::from_static("Content-Range"),
+            );
         }
         responder.respond(response);
     });

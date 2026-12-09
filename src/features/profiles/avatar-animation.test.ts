@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
-import { expect, it } from "vitest";
-import { playsAsAvatarAnimation } from "./avatar-animation";
+import { expect, it, vi } from "vitest";
+import {
+  avatarAnimationFits,
+  playsAsAvatarAnimation,
+} from "./avatar-animation";
+import { ANIMATION_MAX } from "../relay/video-preparation";
 import { pngChunks, webpChunks } from "../messages/image-metadata";
 
 const fixture = (extension: string) =>
@@ -132,4 +136,73 @@ it("counts GIF image descriptors and rejects truncated sub-blocks", () => {
   expect(playsAsAvatarAnimation(gif(64))).toBe(true);
   expect(playsAsAvatarAnimation(gif(65))).toBe(false);
   expect(playsAsAvatarAnimation(gif(2, frame.slice(0, -1)))).toBe(false);
+});
+
+it("uses the first range to skip still WebPs and oversized avatars", async () => {
+  const still = new Uint8Array(
+    readFileSync(
+      new URL(
+        "../../../tests/fixtures/attachment-media/profile.webp",
+        import.meta.url,
+      ),
+    ),
+  ); // VP8X without its animation flag.
+  const simple = still.slice();
+  simple.set(new TextEncoder().encode("VP8L"), 12);
+  const animated = fixture("gif");
+  const sources = {
+    "/example/still.webp": {
+      bytes: still,
+      size: still.length,
+      type: "image/webp",
+    },
+    "/example/simple.webp": {
+      bytes: simple,
+      size: simple.length,
+      type: "image/webp",
+    },
+    "/example/oversized.gif": {
+      bytes: animated,
+      size: ANIMATION_MAX + 1,
+      type: "image/gif",
+    },
+    "/example/animated.gif": {
+      bytes: animated,
+      size: animated.length,
+      type: "image/gif",
+    },
+  } as const;
+  const ranges = new Map<string, number[]>();
+  vi.stubGlobal(
+    "fetch",
+    async (source: keyof typeof sources, init: RequestInit) => {
+      const end = Number(new Headers(init.headers).get("range")?.split("-")[1]);
+      const { bytes, size } = sources[source];
+      const requests = ranges.get(source) ?? [];
+      requests.push(end);
+      ranges.set(source, requests);
+      return new Response(bytes.slice(0, end + 1), {
+        status: 206,
+        headers: {
+          "Content-Range": `bytes 0-${Math.min(end, size - 1)}/${size}`,
+        },
+      });
+    },
+  );
+  try {
+    for (const source of Object.keys(sources) as (keyof typeof sources)[]) {
+      expect(
+        await avatarAnimationFits(
+          source,
+          sources[source].type,
+          new AbortController().signal,
+        ),
+      ).toBe(source === "/example/animated.gif");
+      const requests = ranges.get(source) ?? [];
+      expect(requests[0]).toBe(29);
+      expect(requests).toHaveLength(source === "/example/animated.gif" ? 2 : 1);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

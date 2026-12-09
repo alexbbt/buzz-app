@@ -24,7 +24,6 @@ import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { retryFailedImages } from "../../shared/design-system/useReadyImage";
 import { AvatarEditor } from "./AvatarEditor";
 import { webpChunks } from "../messages/image-metadata";
-import { ANIMATION_MAX } from "../relay/video-preparation";
 import { useAvatarAnimation, useAvatarPreview } from "./use-avatar-preview";
 
 const community = "https://unjoined.example";
@@ -276,6 +275,7 @@ describe("an animated avatar", () => {
         // No length up front, so only the byte cap stops it.
         return new Response(
           new ReadableStream({
+            start: (stream) => stream.enqueue(fixture("animated.gif")),
             pull: (stream) => stream.enqueue(new Uint8Array(1024 * 1024)),
             cancel: () => {
               largeCancelled = true;
@@ -313,7 +313,7 @@ describe("an animated avatar", () => {
     expect(requests.filter(({ url }) => url.includes("media"))).toEqual(
       [small, large, wide].map((saved) => ({
         url: full(saved),
-        range: `bytes=0-${ANIMATION_MAX}`,
+        range: "bytes=0-29",
       })),
     );
   });
@@ -344,12 +344,121 @@ describe("an animated avatar", () => {
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
       if (url !== full(saved)) return Promise.resolve(Response.json({}));
       download = init?.signal ?? undefined;
-      return new Promise<Response>(() => {});
+      return new Promise<Response>((_, reject) => {
+        download?.addEventListener("abort", () => reject(download?.reason), {
+          once: true,
+        });
+      });
     });
     const { unmount } = renderHook(() => useAvatarAnimation(saved, community));
     await waitFor(() => expect(download).toBeDefined());
     unmount();
     expect(download?.aborted).toBe(true);
+  });
+
+  it("lets a healthy avatar play after two stalled downloads, and retries on recovery", async () => {
+    vi.useFakeTimers();
+    try {
+      const first = `${community}/media/${"5".repeat(64)}.gif`;
+      const second = `${community}/media/${"6".repeat(64)}.gif`;
+      const healthy = `${community}/media/${"7".repeat(64)}.gif`;
+      const signals: AbortSignal[] = [];
+      let recovered = false;
+      preloads(() => Promise.resolve());
+      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+        if (!url.includes("/media?")) return Promise.resolve(Response.json({}));
+        if (url === full(healthy) || (url === full(first) && recovered))
+          return Promise.resolve(new Response(fixture("animated.gif")));
+        const signal = init?.signal;
+        if (!signal) throw new Error("Expected an abortable avatar download");
+        signals.push(signal);
+        if (url === full(second)) {
+          // The response can stall after headers, too.
+          return Promise.resolve(
+            new Response(
+              new ReadableStream({
+                start(stream) {
+                  signal.addEventListener(
+                    "abort",
+                    () => stream.error(signal.reason),
+                    {
+                      once: true,
+                    },
+                  );
+                },
+              }),
+            ),
+          );
+        }
+        return new Promise<Response>((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          });
+        });
+      });
+      const views = [first, second, healthy].map((avatar) =>
+        renderHook(() => useAvatarAnimation(avatar, community)),
+      );
+      await act(async () => {});
+      expect(signals).toHaveLength(2);
+      expect(views[2]?.result.current).toBeUndefined();
+
+      recovered = true;
+      act(() => retryFailedImages());
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(signals.every((signal) => signal.aborted)).toBe(true);
+      expect(views[2]?.result.current).toBe(full(healthy));
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(views[0]?.result.current).toBe(full(first));
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
+
+  it("plays an avatar whose slow download keeps making progress", async () => {
+    vi.useFakeTimers();
+    try {
+      const saved = `${community}/media/${"8".repeat(64)}.gif`;
+      const gif = fixture("animated.gif");
+      preloads(() => Promise.resolve());
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+        if (url !== full(saved)) return Response.json({});
+        const signal = init?.signal;
+        return new Response(
+          new ReadableStream({
+            start(stream) {
+              const first = setTimeout(
+                () => stream.enqueue(gif.subarray(0, 100)),
+                6_000,
+              );
+              const last = setTimeout(() => {
+                stream.enqueue(gif.subarray(100));
+                stream.close();
+              }, 12_000);
+              signal?.addEventListener(
+                "abort",
+                () => {
+                  clearTimeout(first);
+                  clearTimeout(last);
+                  stream.error(signal.reason);
+                },
+                { once: true },
+              );
+            },
+          }),
+        );
+      });
+      const { result } = renderHook(() => useAvatarAnimation(saved, community));
+      await act(async () => {});
+      await act(() => vi.advanceTimersByTimeAsync(6_000));
+      expect(result.current).toBeUndefined();
+      await act(() => vi.advanceTimersByTimeAsync(6_000));
+      expect(result.current).toBe(full(saved));
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
   });
 
   /** The system's reduced-motion setting, changeable while mounted. */
