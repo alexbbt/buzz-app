@@ -50,6 +50,13 @@ encrypted to you, so only you can read them and they follow you to your other
 devices. The format is readable by other Buzz clients, so mobile can show the
 same bookmarks later.
 
+## Rollout
+
+The first version lists every bookmark in the **Bookmarks** card. Filing
+bookmarks into workspaces comes next; when it does, we also decide whether
+unfiled bookmarks stay in the card or move into Team and Direct messages
+beside their conversations.
+
 ## Later
 
 - Show the bookmark title as the heading of Activity rows, notifications and
