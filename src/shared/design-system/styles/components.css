@@ -2625,6 +2625,12 @@
       background-color var(--duration-state) var(--easing-state);
   }
 
+  /* An unread tint sits under every interaction state: it comes first at the
+     same specificity, so hover, picker focus and selection replace it. */
+  .navigation-item[data-unread]:not([data-disabled], :disabled) {
+    background: var(--surface-row-unread);
+  }
+
   /* Hover is the lightest acknowledgement; selection is a persistent, one-step
      stronger statement. Keeping them separate prevents a selected destination
      from becoming indistinguishable the moment a pointer passes over it. */
