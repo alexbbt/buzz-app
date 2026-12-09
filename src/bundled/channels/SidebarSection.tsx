@@ -170,13 +170,15 @@ export function SidebarSection({
     iconView ? heightScope : undefined,
     sectionKey,
   );
-  const unreadsFirst = useSidebarUnreadsFirst(heightScope)(sectionKey);
+  const isPluginsSection = sectionKey === SIDEBAR_PAGES_SECTION;
+  const conversationScope = isPluginsSection ? undefined : heightScope;
+  const unreadsFirst = useSidebarUnreadsFirst(conversationScope)(sectionKey);
   // The menu unmounts while hidden, so it must not reopen when shown again.
-  const unreadsFirstChoice = heightScope
+  const unreadsFirstChoice = conversationScope
     ? {
         on: unreadsFirst,
         set: (on: boolean) =>
-          setSidebarUnreadsFirst(heightScope, sectionKey, on),
+          setSidebarUnreadsFirst(conversationScope, sectionKey, on),
       }
     : undefined;
   const displayChoice =
@@ -184,7 +186,6 @@ export function SidebarSection({
   // View choices stay reachable when the card's own actions are hidden.
   const viewChoices = !!(sort || unreadsFirstChoice || filter || displayChoice);
   const plugins = useContext(PluginsSidebarContext);
-  const isPluginsSection = sectionKey === SIDEBAR_PAGES_SECTION;
   const managePlugins = isPluginsSection ? plugins.manage : undefined;
   const showMenu = !hideMoreActions || viewChoices || !!managePlugins;
   if (!showMenu && menuOpen) setMenuOpen(false);
