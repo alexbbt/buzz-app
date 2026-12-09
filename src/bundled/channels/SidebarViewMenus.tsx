@@ -62,6 +62,7 @@ export function SidebarViewMenuItems({
   sort,
   unreadsFirst,
   filter,
+  rowLimit,
   hidden,
   customFilter,
   display,
@@ -70,6 +71,13 @@ export function SidebarViewMenuItems({
   sort?: SidebarViewSort | undefined;
   unreadsFirst?: { on: boolean; set: (on: boolean) => void } | undefined;
   filter?: SidebarViewFilter | undefined;
+  rowLimit?:
+    | {
+        count: number | undefined;
+        active: boolean;
+        change(limited: boolean): Promise<void>;
+      }
+    | undefined;
   hidden?: SidebarViewHidden | undefined;
   /** Opens the custom window dialog. */
   customFilter?: (() => void) | undefined;
@@ -78,13 +86,16 @@ export function SidebarViewMenuItems({
     | undefined;
 }) {
   if (!sort && !unreadsFirst && !filter && !display) return null;
+  const contentFiltered = !!filter?.unreads || filter?.days !== undefined;
   const preset =
     filter?.days === undefined ||
     (SIDEBAR_FILTER_DAYS as readonly number[]).includes(filter.days);
   const filterValue = filter?.unreads
     ? "unreads"
     : filter?.days === undefined
-      ? "all"
+      ? rowLimit?.active
+        ? "limit"
+        : "all"
       : preset
         ? String(filter.days)
         : "custom";
@@ -148,6 +159,10 @@ export function SidebarViewMenuItems({
               onValueChange={(value) => {
                 // Custom opens its dialog from the item's click instead.
                 if (value === "custom") return;
+                if (rowLimit && (value === "all" || value === "limit")) {
+                  void rowLimit.change(value === "limit").catch(() => {});
+                  return;
+                }
                 void Promise.resolve(
                   filter.change(
                     value === "all"
@@ -162,10 +177,20 @@ export function SidebarViewMenuItems({
               <MenuRadioItem
                 value="all"
                 selection="highlight"
-                disabled={filter.disabled}
+                disabled={filter.disabled && (!rowLimit || contentFiltered)}
               >
                 All
               </MenuRadioItem>
+              {rowLimit?.count !== undefined && (
+                <MenuRadioItem
+                  value="limit"
+                  selection="highlight"
+                  disabled={filter.disabled && contentFiltered}
+                >
+                  First {rowLimit.count}{" "}
+                  {rowLimit.count === 1 ? "item" : "items"}
+                </MenuRadioItem>
+              )}
               <MenuRadioItem
                 value="unreads"
                 selection="highlight"
@@ -196,7 +221,7 @@ export function SidebarViewMenuItems({
                 </MenuRadioItem>
               )}
             </MenuRadioGroup>
-            {filterValue !== "all" && hidden && hidden.rows.length > 0 && (
+            {contentFiltered && hidden && hidden.rows.length > 0 && (
               <>
                 <MenuSeparator />
                 <MenuGroup>

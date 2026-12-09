@@ -110,8 +110,9 @@ if that desktop app is up and running.
   **Undo** in the toast to restore the pins to their previous positions. Then
   come **Solo**, **Favorites**, your workspaces (which organize groups of channels/chats/dms),
   **Team** and **Direct messages**, with "new" buttons for creating more of the
-  same. Choose **Show all** at the bottom of a filtered workspace to browse
-  its full list. Cards that plugins add, including extra Solo sections, start at the
+  same. Drag a workspace's grip to show its first few items. Choose
+  **Unreads** or a day range to show all conversations that match that filter.
+  Choose **Show all** at the bottom of a filtered workspace to browse its full list. Cards that plugins add, including extra Solo sections, start at the
   bottom. Drag a card to move it, or choose **Move up** / **Move down** in its
   menu. Plugin cards and extra Solo sections keep their position on this device.
   Drag a card's bottom edge to choose how many rows it shows.

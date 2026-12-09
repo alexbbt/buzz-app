@@ -46,7 +46,12 @@ import { NavigationSectionHeading } from "../../shared/design-system/ui/Navigati
 import type { RelaySession } from "../../features/relay/session";
 import { SidebarGroupIcon } from "./SidebarGroupIcon";
 import { SidebarStarIcon } from "./SidebarStarIcon";
-import { SidebarCardResize, useSidebarCardSize } from "./SidebarCardResize";
+import {
+  DEFAULT_CARD_SIZE,
+  FULL_CARD_SIZE,
+  SidebarCardResize,
+  useSidebarCardSize,
+} from "./SidebarCardResize";
 import {
   SidebarCardDisplayContext,
   useSidebarCardDisplay,
@@ -59,37 +64,7 @@ import { SidebarCardFrame } from "./SidebarCardFrame";
 import { SidebarSectionSubnav, useSidebarSubnav } from "./SidebarSectionSubnav";
 import styles from "./Channels.module.css";
 
-export function SidebarSection({
-  sectionKey,
-  title,
-  icon,
-  session,
-  open,
-  onToggle,
-  headerActions,
-  headerNotice,
-  hideMoreActions = false,
-  createChannel,
-  createSection,
-  newMessage,
-  sort,
-  filter,
-  hiddenChannels,
-  dropRef,
-  dropTarget = false,
-  dropEdge,
-  dragHandle,
-  dragging = false,
-  move,
-  onRemove,
-  menuActions,
-  channelCount,
-  removalFocus,
-  heightScope,
-  iconView = false,
-  rename,
-  children,
-}: {
+type SidebarSectionProps = {
   sectionKey: string;
   title: string;
   icon?: ReactNode;
@@ -161,6 +136,58 @@ export function SidebarSection({
     | { up?: (() => void) | undefined; down?: (() => void) | undefined }
     | undefined;
   children: ReactNode | ((full: boolean) => ReactNode);
+};
+
+export function SidebarSection(props: SidebarSectionProps) {
+  return props.heightScope ? (
+    <SizedSidebarSection {...props} heightScope={props.heightScope} />
+  ) : (
+    <SidebarSectionView {...props} />
+  );
+}
+
+function SizedSidebarSection(
+  props: SidebarSectionProps & { heightScope: string },
+) {
+  const sizing = useSidebarCardSize(props.heightScope, props.sectionKey, {
+    defaultFull: props.sectionKey === SIDEBAR_PAGES_SECTION,
+  });
+  return <SidebarSectionView {...props} sizing={sizing} />;
+}
+
+function SidebarSectionView({
+  sectionKey,
+  title,
+  icon,
+  session,
+  open,
+  onToggle,
+  headerActions,
+  headerNotice,
+  hideMoreActions = false,
+  createChannel,
+  createSection,
+  newMessage,
+  sort,
+  filter,
+  hiddenChannels,
+  dropRef,
+  dropTarget = false,
+  dropEdge,
+  dragHandle,
+  dragging = false,
+  move,
+  onRemove,
+  menuActions,
+  channelCount,
+  removalFocus,
+  heightScope,
+  iconView = false,
+  rename,
+  children,
+  sizing,
+}: SidebarSectionProps & {
+  sizing?: ReturnType<typeof useSidebarCardSize>;
 }) {
   const id = useId();
   const cancelRemove = useRef<HTMLButtonElement>(null);
@@ -212,9 +239,33 @@ export function SidebarSection({
   const subnav = useSidebarSubnav();
   const inSubnav = subnav?.card === sectionKey;
   const rows = typeof children === "function" ? children(inSubnav) : children;
-  const filteredCount = sectionKey.startsWith("group:")
-    ? (hiddenChannels?.rows.length ?? 0)
-    : 0;
+  const workspace = sectionKey.startsWith("group:");
+  const filteredCount = workspace ? (hiddenChannels?.rows.length ?? 0) : 0;
+  const filterActive =
+    workspace && (!!filter?.unreads || filter?.days !== undefined);
+  const rowLimit =
+    workspace && filter && sizing
+      ? (() => {
+          const [size, resize] = sizing;
+          const total = channelCount ?? 0;
+          const savedLimit = size !== FULL_CARD_SIZE ? size : undefined;
+          const active =
+            size !== FULL_CARD_SIZE &&
+            (size !== undefined || total > DEFAULT_CARD_SIZE);
+          const count =
+            savedLimit ?? Math.min(DEFAULT_CARD_SIZE, Math.max(1, total - 1));
+          return {
+            count: total > 1 || active ? count : undefined,
+            active,
+            change: async (limited: boolean) => {
+              // A row count is a device setting. Clear the shared content filter
+              // with its existing All value before applying the local limit.
+              if (filterActive) await filter.change(undefined);
+              resize(limited ? count : FULL_CARD_SIZE);
+            },
+          };
+        })()
+      : undefined;
   const moveCard = isPluginsSection && inSubnav ? undefined : move;
   const titleLabel = (
     <span className={styles.sectionLabel}>
@@ -231,7 +282,6 @@ export function SidebarSection({
   const nameEditor = rename?.editing && (
     <SectionNameEditor title={title} save={rename.save} stop={rename.stop} />
   );
-  const workspace = sectionKey.startsWith("group:");
   const headingActions = (
     <>
       {showMenu && (
@@ -257,6 +307,7 @@ export function SidebarSection({
               sort={sort}
               unreadsFirst={unreadsFirstChoice}
               filter={filter}
+              rowLimit={rowLimit}
               hidden={
                 hiddenChannels && {
                   rows: hiddenChannels.rows,
@@ -512,12 +563,14 @@ export function SidebarSection({
           // Tiles keep the list's size, rounded up to fill their last row.
           <div className={styles.cardTiles} data-card-display="icons">
             <SidebarCardDisplayContext.Provider value="icons">
-              {heightScope ? (
+              {sizing ? (
                 <ResizableRows
-                  scope={heightScope}
+                  sizing={sizing}
                   card={sectionKey}
                   label={title}
                   filteredCount={filteredCount}
+                  workspace={workspace}
+                  filterActive={filterActive}
                 >
                   {rows}
                 </ResizableRows>
@@ -526,12 +579,14 @@ export function SidebarSection({
               )}
             </SidebarCardDisplayContext.Provider>
           </div>
-        ) : heightScope ? (
+        ) : sizing ? (
           <ResizableRows
-            scope={heightScope}
+            sizing={sizing}
             card={sectionKey}
             label={title}
             filteredCount={filteredCount}
+            workspace={workspace}
+            filterActive={filterActive}
             hasOverflow={isPluginsSection && plugins.hasOverflow}
             overflowDragging={
               isPluginsSection &&
@@ -579,10 +634,12 @@ export function SidebarSection({
 }
 
 function ResizableRows({
-  scope,
+  sizing,
   card,
   label,
   filteredCount,
+  workspace,
+  filterActive,
   hasOverflow,
   overflowDragging,
   overflowDropActive,
@@ -591,10 +648,12 @@ function ResizableRows({
   itemLabel,
   children,
 }: {
-  scope: string;
+  sizing: ReturnType<typeof useSidebarCardSize>;
   card: string;
   label: string;
   filteredCount: number;
+  workspace: boolean;
+  filterActive: boolean;
   hasOverflow?: boolean | undefined;
   overflowDragging?: boolean | undefined;
   overflowDropActive?: boolean | undefined;
@@ -605,9 +664,7 @@ function ResizableRows({
   itemLabel?: string | undefined;
   children: ReactNode;
 }) {
-  const [size, resize, toggle, tidy] = useSidebarCardSize(scope, card, {
-    defaultFull: card === SIDEBAR_PAGES_SECTION,
-  });
+  const [size, resize, toggle, tidy] = sizing;
   const subnav = useSidebarSubnav();
   const notify = useToastNotification();
   const trim = (rows: readonly HTMLElement[]) => {
@@ -628,10 +685,12 @@ function ResizableRows({
     <SidebarCardResize
       label={label}
       filteredCount={filteredCount}
-      size={size}
+      size={filterActive ? FULL_CARD_SIZE : size}
+      workspace={workspace}
+      hideGrip={filterActive}
       onResize={resize}
       onToggle={toggle}
-      tidy={tidy}
+      tidy={filterActive ? undefined : tidy}
       hasOverflow={hasOverflow || overflowDragging}
       overflowDropActive={overflowDropActive}
       overflowTargetRef={overflowTargetRef}

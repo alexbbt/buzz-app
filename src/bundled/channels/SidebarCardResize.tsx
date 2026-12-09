@@ -34,6 +34,7 @@ const sizesKey = "sidebar:card-sizes";
 const DEFAULT_SIZE = 7;
 /** The saved size of a card opened full. */
 const ALL = Number.MAX_SAFE_INTEGER;
+export { ALL as FULL_CARD_SIZE, DEFAULT_SIZE as DEFAULT_CARD_SIZE };
 /** Pull past the last row to open the full list from the Plugins grip. */
 const openPullDistance = 16;
 /** Where a community stood on the tour, kept once known: "earlier" (from the
@@ -187,6 +188,8 @@ export function SidebarCardResize({
   tidy,
   onSeeMore,
   filteredCount = 0,
+  workspace = false,
+  hideGrip = false,
   onTrimRows,
   hasOverflow = false,
   overflowDropActive,
@@ -208,6 +211,8 @@ export function SidebarCardResize({
   /** Show every conversation, from "See all" under the last one that shows. */
   onSeeMore?: ((opener: HTMLElement) => void) | undefined;
   filteredCount?: number;
+  workspace?: boolean;
+  hideGrip?: boolean;
   /** A drag that crosses visible rows can remove them from the card. */
   onTrimRows?: ((rows: readonly HTMLElement[]) => boolean) | undefined;
   /** The full view also includes rows that don't appear in this card. */
@@ -263,8 +268,11 @@ export function SidebarCardResize({
   const showUnread = waiting.count > 0;
   const showAll =
     !!onSeeMore &&
-    (filteredCount > 0 || (!showUnread && (hasOverflow || shown < count)));
-  const allLabel = filteredCount > 0 ? "Show all" : "See all";
+    (filteredCount > 0 ||
+      ((workspace || !showUnread) && (hasOverflow || shown < count)));
+  const allLabel = workspace ? "Show all" : "See all";
+  const showGrip =
+    !hideGrip && (count > 1 || (onTrimRows && (count > 0 || hasOverflow)));
   const openAll = (opener: HTMLElement) => {
     setHeldHeight(list.current?.offsetHeight ?? 0);
     onSeeMore?.(opener);
@@ -497,7 +505,7 @@ export function SidebarCardResize({
           </div>
         )}
       </div>
-      {(count > 1 || (onTrimRows && (count > 0 || hasOverflow))) && (
+      {showGrip && (
         <EducationHint
           seen={seen}
           seenKey={gripTipKey}
