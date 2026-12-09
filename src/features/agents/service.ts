@@ -31,6 +31,12 @@ import {
 import type { JsonValue } from "../navigation/targets";
 import { removeSessionPrompts } from "./session-prompts";
 import { removeStandaloneSessions } from "./standalone-sessions";
+import {
+  type AttentionSpend,
+  attentionSpend,
+  attentionWakes,
+  removeAttentionWakes,
+} from "./attention-spend";
 import { appClient, readFile } from "../../buzz-mcp/app-client";
 import { respond } from "../../buzz-mcp/rpc";
 import { respondExternal } from "../../buzz-mcp/external";
@@ -281,6 +287,9 @@ import {
 import type {
   ClassifierAvailability,
   Shown,
+  WakeFilter,
+  WakeList,
+  WakeSummary,
   WatchFilter,
   WatchSummary,
   WriteOptions,
@@ -356,6 +365,8 @@ import { readInterrupted, writeInterrupted } from "./interrupted";
 import { AttentionSources, type AttentionProducer } from "./attention-sources";
 import { type AddedTool, BUZZ_SESSION } from "../../buzz-mcp/session-tools";
 import { openMetadata } from "../relay/discovery";
+import { validSidebarChannelId } from "../relay/sidebar-edits";
+import { workspaceSectionOrder } from "../relay/sidebar-preferences";
 import { prepareSoloMove } from "../channel-navigation/solo-navigation";
 import {
   loadChannelSetup,
@@ -782,7 +793,21 @@ export type Workspaces = Readonly<{
     workspace: string | undefined,
     signal: AbortSignal,
   ): Promise<WorkspacePlacement>;
+  /** Creates an empty workspace, as New workspace does; resolves its ID. */
+  create(name: string, signal: AbortSignal): Promise<string>;
+  rename(workspace: string, name: string, signal: AbortSignal): Promise<void>;
+  /** Removes `workspace`; its conversations return to their own sections. */
+  remove(workspace: string, signal: AbortSignal): Promise<void>;
+  /** The sidebar's section order. With `keys`, first puts those sections
+   * first, in that order, as dragging them would; the rest keep theirs. */
+  order(
+    keys: readonly string[] | undefined,
+    signal: AbortSignal,
+  ): Promise<readonly WorkspaceOrderEntry[]>;
 }>;
+/** A section in the owner's sidebar order: a workspace as `group:<id>`, or a
+ * built-in section by its key, such as `dms`. */
+export type WorkspaceOrderEntry = Readonly<{ key: string; name: string }>;
 /** The agent as `run` holds it. A run's handle works for as long as the
  * agent exists; one from `Agents.handle` fails each call while `handle`
  * would not return it, and for good once the agent's type or its plugin is
@@ -902,6 +927,17 @@ export type AgentHandle = Readonly<{
       workspace: string | undefined,
       signal?: AbortSignal,
     ): Promise<WorkspacePlacement>;
+    create(name: string, signal?: AbortSignal): Promise<string>;
+    rename(
+      workspace: string,
+      name: string,
+      signal?: AbortSignal,
+    ): Promise<void>;
+    remove(workspace: string, signal?: AbortSignal): Promise<void>;
+    order(
+      keys: readonly string[] | undefined,
+      signal?: AbortSignal,
+    ): Promise<readonly WorkspaceOrderEntry[]>;
   }>;
   /** On a run's handle only: Buzz settings on this device. */
   settings?: DeviceSettings;
@@ -950,6 +986,15 @@ export type AgentAttention = Readonly<{
   show(slug: string, interest?: string): Promise<Shown>;
   interests(search?: string): readonly string[];
   watches(filter?: WatchFilter): readonly WatchSummary[];
+  /** The wakes its watches and timers have running, queued or held now:
+   * running first, then queued oldest first, then held. One its watch's
+   * change, removal or pause voided is left out. They live in memory, in this
+   * copy of the app. */
+  wakes(filter?: WakeFilter): WakeList;
+  /** Drops one queued or held event wake, or skips a due timer occurrence,
+   * which counts as used. Returns the wake as it was; throws an
+   * AttentionError when refused. */
+  cancelWake(id: string, interest?: string): WakeSummary;
   /** Replaces, or with `null` removes, one object; returns it as shown after
    * the write, and whether an object was at `slug` in the record the write
    * was applied to. Throws an AttentionError when refused. */
@@ -960,6 +1005,10 @@ export type AgentAttention = Readonly<{
     /** Rechecked when the queued mutation is applied, including after token calculation. */
     check?: () => void,
   ): Promise<Shown & Readonly<{ existed: boolean }>>;
+  /** What each watch spent over the last week on this device: its wakes, and
+   * the cost of those it ran on its own when Usage kept which watch ran
+   * them. Rejects only when the run ends. */
+  spend?(): Promise<AttentionSpend>;
 }>;
 export type { ClassifierOutcome } from "./classifier";
 export type {
@@ -1408,6 +1457,9 @@ export type AgentType<Config = unknown> = {
   /** Device-wide readiness and management. Agents supplies the menu row,
    * provider identity, modal framing and focus behavior. */
   provider?: AgentProvider;
+  /** Device-wide behavior controls rendered in Settings → Agent setup →
+   * Agent behavior while this type is registered. */
+  Behavior?: ComponentType<{ active: boolean }>;
   /** The type's settings tabs, in order. */
   tabs?: readonly AgentTab<Config>[];
   /** Each agent's sessions, for views across agents. */
@@ -3041,6 +3093,9 @@ export class AgentsService extends Service implements Agents {
   private readonly coreMemory: CoreMemoryCache;
   /** Counts list requests, so only the latest one is applied. */
   private listed = 0;
+  /** The newest list request that has landed, and who waits for one. */
+  private listSettled = 0;
+  private listWaiters: (() => void)[] = [];
   /** Each running cleanup of a deleted membership, by key, how to stop it,
    * and whether it finished. */
   private cleaning = new Map<
@@ -3356,6 +3411,16 @@ export class AgentsService extends Service implements Agents {
         return true;
       },
       agent: (key) => this.agent(key),
+      spend: (key, signal) => {
+        const agent = this.agent(key);
+        return attentionSpend(
+          this.storage,
+          key,
+          agent,
+          agent && this.types().find((type) => type.key === agent.type),
+          signal,
+        );
+      },
       savedAttention: (key) => this.records[key]?.attention ?? EMPTY,
       member: (agent, event) => this.member(agent, event),
       reads: (agent, event) => this.reads(agent, event),
@@ -4014,6 +4079,95 @@ export class AgentsService extends Service implements Agents {
               };
             }
           },
+          create: async (name, signal) => {
+            const { binding, check, list } = operation();
+            const trimmed = workspaceName(name);
+            await list(signal);
+            const preferences = binding.session.sidebarPreferences;
+            const id = crypto.randomUUID();
+            try {
+              await preferences.createSection(
+                { id, name: trimmed },
+                AbortSignal.any([signal, binding.controller.signal]),
+              );
+            } catch (error) {
+              // The store re-reads after an unconfirmed creation; a saved
+              // workspace is created, so a retry makes no duplicate.
+              if (
+                !preferences
+                  .snapshot()
+                  .data?.sections.some((section) => section.id === id)
+              )
+                throw error;
+            }
+            check(signal);
+            return id;
+          },
+          rename: async (workspace, name, signal) => {
+            const { binding, check, known } = operation();
+            const trimmed = workspaceName(name);
+            await known(workspace, signal);
+            await binding.session.sidebarPreferences.renameSection(
+              workspace,
+              trimmed,
+              undefined,
+              AbortSignal.any([signal, binding.controller.signal]),
+            );
+            check(signal);
+          },
+          remove: async (workspace, signal) => {
+            const { binding, check, known } = operation();
+            await known(workspace, signal);
+            await binding.session.sidebarPreferences.removeSection(
+              workspace,
+              AbortSignal.any([signal, binding.controller.signal]),
+            );
+            check(signal);
+          },
+          order: async (keys, signal) => {
+            const { binding, check, list } = operation();
+            await list(signal);
+            const preferences = binding.session.sidebarPreferences;
+            const entries = () => {
+              const data = preferences.snapshot().data;
+              // Older layouts order only workspaces, not the built-in sections.
+              if (!data || !Array.isArray(data.sectionOrder))
+                throw new Error("Sidebar order is unavailable");
+              const names = new Map(
+                data.sections.map(({ id, name }) => [`group:${id}`, name]),
+              );
+              return workspaceSectionOrder(data).map((key) => ({
+                key,
+                name: names.get(key) ?? SIDEBAR_SECTION_NAMES[key] ?? key,
+              }));
+            };
+            const current = entries();
+            if (!keys) return current;
+            const live = new Set(current.map(({ key }) => key));
+            const unknown = keys.filter((key) => !live.has(key));
+            if (unknown.length)
+              throw new Error(
+                `Not in the sidebar: ${unknown.join(", ")}; use workspace_order`,
+              );
+            if (!keys.length || new Set(keys).size !== keys.length)
+              throw new Error("order must list sections once each");
+            // The store projects the order it is given as the whole order, so
+            // send the full list: the listed keys, then the rest in place.
+            const wanted = new Set(keys);
+            const full = [
+              ...keys,
+              ...current
+                .map(({ key }) => key)
+                .filter((key) => !wanted.has(key)),
+            ];
+            await preferences.reorderSections(
+              keys[0] ?? "",
+              full,
+              AbortSignal.any([signal, binding.controller.signal]),
+            );
+            check(signal);
+            return entries();
+          },
         };
       },
       tabs: (agent) => {
@@ -4070,6 +4224,7 @@ export class AgentsService extends Service implements Agents {
       remembered: (key, slug, body) => this.coreMemory.wrote(key, slug, body),
       woke: (key, object, events) => {
         const at = Math.floor(Date.now() / 1000);
+        void attentionWakes(this.storage, key).add(object.slug);
         this.history(
           key,
           object,
@@ -4207,7 +4362,7 @@ export class AgentsService extends Service implements Agents {
       return () => {
         clearInterval(tick);
         // A list still being read is stale: it must not reopen communities.
-        this.listed++;
+        this.settleList(++this.listed);
         for (const stop of stops) stop();
         for (const origin of [...this.bound.keys()]) this.unbind(origin);
         runnersOf(this).clear();
@@ -5886,7 +6041,7 @@ export class AgentsService extends Service implements Agents {
   private localCache:
     | {
         identities: readonly AgentIdentity[];
-        state: Pick<AgentsSnapshot, "status" | "error">;
+        state: Pick<AgentsSnapshot, "status" | "error" | "teams">;
         bindings: number;
         remote: ReadonlySet<AgentKey>;
         hosted: readonly Agent[];
@@ -5916,7 +6071,8 @@ export class AgentsService extends Service implements Agents {
       cached.hosted.length === hosted.length &&
       hosted.every((agent, index) => agent === cached.hosted[index]) &&
       cached.state.status === state.status &&
-      cached.state.error === state.error;
+      cached.state.error === state.error &&
+      cached.state.teams === state.teams;
     // Reread each agent's binding only after one may have changed.
     const bindings = this.executions.bindingChanges();
     if (unchanged && cached.bindings === bindings) return cached.value;
@@ -5969,6 +6125,9 @@ export class AgentsService extends Service implements Agents {
             ),
           }
         : {}),
+      teams: freezeArray(
+        state.teams.map(({ id, members }) => Object.freeze({ id, members })),
+      ),
       ...(state.error ? { error: state.error } : {}),
     });
     this.localCache = { identities, state, bindings, remote, hosted, value };
@@ -9660,6 +9819,7 @@ export class AgentsService extends Service implements Agents {
         await removeRecord(this.storage, key);
       await removeSessionPrompts(this.storage, key);
       await removeStandaloneSessions(this.storage, key);
+      await removeAttentionWakes(this.storage, key);
     }
     const { [key]: _, ...others } = this.records;
     this.records = next ? { ...others, [key]: next } : others;
@@ -10304,8 +10464,22 @@ export class AgentsService extends Service implements Agents {
   async refresh() {
     if (!this.native) return;
     const turn = ++this.listed;
+    await this.readList(this.native, turn);
+    // A newer read replaced this one: wait until one at least as new lands.
+    while (this.listSettled < turn)
+      await new Promise<void>((resolve) => {
+        this.listWaiters.push(resolve);
+      });
+  }
+
+  private settleList(turn: number) {
+    if (turn > this.listSettled) this.listSettled = turn;
+    for (const wake of this.listWaiters.splice(0)) wake();
+  }
+
+  private async readList(native: AgentsNative, turn: number) {
     try {
-      const rows = await this.native.list();
+      const rows = await native.list();
       // A newer list is on its way; this one may predate a change.
       if (turn !== this.listed) return;
       // One still joining, or a Join a crash cut short, is no membership.
@@ -10358,10 +10532,14 @@ export class AgentsService extends Service implements Agents {
         error: message(error),
       });
     }
-    this.watch();
-    this.update();
-    this.notify();
-    this.sync();
+    try {
+      this.watch();
+      this.update();
+      this.notify();
+      this.sync();
+    } finally {
+      this.settleList(turn);
+    }
   }
 
   /** Brings the relay in line with the saved identities: publishes each name
@@ -11121,6 +11299,25 @@ function listed(channels: RelaySession["channels"], signal: AbortSignal) {
     check();
   });
 }
+
+/** Names of the sidebar's built-in sections, by order key. */
+const SIDEBAR_SECTION_NAMES: Readonly<Record<string, string>> = {
+  pages: "Pages",
+  solo: "Solo",
+  starred: "Starred",
+  channels: "Channels",
+  forums: "Forums",
+  dms: "Direct messages",
+};
+
+/** A workspace name, trimmed, as the New workspace dialog takes it. */
+function workspaceName(name: string) {
+  const trimmed = name.trim();
+  if (!validSidebarChannelId(trimmed))
+    throw new Error("A workspace name has 1 to 256 characters");
+  return trimmed;
+}
+
 /** The membership's community, as its owner knows it. */
 /** The origin of the agent's home community, as native saved it on the row:
  * the community it was first in, where its membership's key is its pubkey. */

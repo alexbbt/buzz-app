@@ -3,6 +3,7 @@ import { npubEncode } from "nostr-tools/nip19";
 import { hoverMessage } from "./message-actions.mjs";
 import { test, expect } from "./fixture.mjs";
 import { activate, open } from "./timeline.mjs";
+import { openPage } from "./navigation.mjs";
 import { animationsSettled } from "./animations.mjs";
 
 const localAgentKey =
@@ -256,11 +257,34 @@ test("Stop in a message's activity ends its local work quietly", async ({
   await expect
     .poll(() => page.evaluate(() => window.localAgentFixture.pending().length))
     .toBe(1);
-  await page.evaluate((id) => window.localAgentFixture.handover(id), event.id);
+  await page.evaluate(
+    (id) => window.localAgentFixture.handover(id, false),
+    event.id,
+  );
   const activity = thread
     .locator(`[data-message-id="${event.id}"]`)
     .getByRole("button", { name: /^View agent activity:/ });
   await expect(activity).toHaveAccessibleName(/Local tester/);
+  const row = thread.locator(`[data-message-id="${event.id}"]`);
+  const stop = row.getByRole("button", {
+    name: "Stop Local tester",
+    exact: true,
+  });
+  // With only dots, pointing at them reveals Stop but still opens Activity.
+  await animationsSettled(row, { subtree: true });
+  const dots = await row
+    .locator("[data-thread-working] [data-state]")
+    .boundingBox();
+  const point = { x: dots.x + dots.width / 2, y: dots.y + dots.height / 2 };
+  await page.mouse.move(point.x, point.y);
+  await expect(stop.locator("..")).toHaveCSS("opacity", "1");
+  await expect(stop).toHaveCSS("pointer-events", "auto");
+  expect(
+    await activity.evaluate(
+      (trigger, { x, y }) => trigger.contains(document.elementFromPoint(x, y)),
+      point,
+    ),
+  ).toBe(true);
   // A long step stays on one line and ends in an ellipsis.
   await page.evaluate(
     (id) =>
@@ -271,11 +295,6 @@ test("Stop in a message's activity ends its local work quietly", async ({
       ),
     event.id,
   );
-  const row = thread.locator(`[data-message-id="${event.id}"]`);
-  const stop = row.getByRole("button", {
-    name: "Stop Local tester",
-    exact: true,
-  });
   await page.mouse.move(0, 0);
   const restingBox = await activity.boundingBox();
   await row
@@ -340,6 +359,7 @@ test("Stop in a message's activity ends its local work quietly", async ({
 test("Stop in a top-level mention's thread activity stops its work", async ({
   page,
   app,
+  browserName,
 }) => {
   await open(page, app);
   await expect
@@ -411,10 +431,10 @@ test("Stop in a top-level mention's thread activity stops its work", async ({
     page.getByText("Checking the request", { exact: true }),
   ).toBeVisible();
   await expect(summary).toHaveCount(0);
-  const stop = page.getByRole("button", {
-    name: "Stop Local tester",
-    exact: true,
-  });
+  const stop = thread
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: /^Collapse activity/ }) })
+    .getByRole("button", { name: "Stop Local tester", exact: true });
   await expect(stop).toBeVisible();
   await expect(
     page.getByRole("button", { name: "View transcript", exact: true }),
@@ -437,7 +457,31 @@ test("Stop in a top-level mention's thread activity stops its work", async ({
   ).toBeVisible();
   const live = thread.locator("[data-conversation-activity]");
   await expect(live.getByText("Local tester", { exact: true })).toBeVisible();
-  await stop.click();
+  // The live dots offer the same request's Stop on hover, without resizing.
+  const dots = live.getByRole("button", { name: /^Activity: .+ working$/ });
+  const liveStop = live.getByRole("button", {
+    name: "Stop Local tester",
+    exact: true,
+  });
+  await page.mouse.move(0, 0);
+  const resting = await dots.boundingBox();
+  // Stop covers the end of the dots-only bubble once shown; hover its start.
+  await dots.hover({ position: { x: 8, y: 8 } });
+  await liveStop.click({ trial: true });
+  await expect(
+    page.getByRole("dialog", { name: "Working now", exact: true }),
+  ).toHaveCount(0);
+  expect(await dots.boundingBox()).toEqual(resting);
+  // The keyboard reaches the same Stop from the bubble.
+  await page.mouse.move(0, 0);
+  await dots.focus();
+  await page.keyboard.press(
+    browserName === "webkit" && process.platform === "darwin"
+      ? "Alt+Tab"
+      : "Tab",
+  );
+  await expect(liveStop).toBeFocused();
+  await liveStop.press("Enter");
   await expect
     .poll(() => page.evaluate(() => window.localAgentFixture.stopped()))
     .toEqual([request.id]);
@@ -445,9 +489,17 @@ test("Stop in a top-level mention's thread activity stops its work", async ({
   await expect(
     page.getByText("Stopped Local tester", { exact: true }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: /^Collapse activity history:/ }),
-  ).toBeFocused();
+  // The retired live bubble hands keyboard focus to a nearby message control.
+  await expect(liveStop).toHaveCount(0);
+  await expect(stop).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          document.activeElement?.matches("[data-message-id] button") ?? false,
+      ),
+    )
+    .toBe(true);
   // The agent replied in the thread, so the outcome follows its replies.
   const note = thread.getByRole("button", {
     name: /activity history: Local tester: Stopped/,
@@ -978,5 +1030,90 @@ test.describe("Inline threads", () => {
       side.getByRole("textbox", { name: "Reply to thread", exact: true }),
     ).toBeVisible();
     await expect(page.locator("[data-details-sheet-surface]")).toHaveCount(0);
+  });
+});
+
+// Starting a Solo chat adds its agent just after the first message, so the
+// "added" note lands while the agent works on that message.
+test.describe("A membership note during a Solo chat turn", () => {
+  test.use({ soloChannels: ["alpha"] });
+  test("keeps the request's live bubble as the turn's one working indicator", async ({
+    page,
+    app,
+  }) => {
+    await page.goto(app.origin);
+    await openPage(page, "Messages");
+    await page.getByRole("button", { name: /^Alpha\b/ }).click();
+    await expect(page.locator("[data-channel-timeline]")).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => !!window.localAgentFixture))
+      .toBe(true);
+    const now = Math.floor(Date.now() / 1000);
+    const request = app.sign({
+      kind: 9,
+      content: "Is there an update all option?",
+      created_at: now,
+      tags: [
+        ["h", "alpha"],
+
+        ["p", localAgentKey],
+      ],
+    });
+    app.relay.publish("primary", request);
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.localAgentFixture.pending().length),
+      )
+      .toBe(1);
+    await page.evaluate((id) => {
+      window.localAgentFixture.handover(id);
+      window.localAgentFixture.step(id, "Read", "notes.txt");
+    }, request.id);
+    const timeline = page.locator("[data-channel-timeline]");
+    const bubble = timeline
+      .locator(`[data-message-id="${request.id}"]`)
+      .getByRole("button", { name: /^View agent activity:/ });
+    const working = timeline.locator('[data-state="working"]');
+    const end = page.locator("[data-conversation-activity]");
+    await expect(bubble).toBeVisible();
+    await expect(working).toHaveCount(1);
+    app.relay.publish(
+      "primary",
+      app.signRelay({
+        kind: 40099,
+        created_at: now + 1,
+        tags: [["h", "alpha"]],
+        content: JSON.stringify({
+          type: "member_joined",
+          actor: app.viewer,
+          target: localAgentKey,
+        }),
+      }),
+    );
+    await expect(timeline.locator("[data-membership-row]")).toBeVisible();
+    // The note sits beside the work: the request keeps the bubble, and the
+    // end of the chat does not show the same work again.
+    await expect(bubble).toBeVisible();
+    await expect(working).toHaveCount(1);
+    await expect(end.getByRole("button")).toHaveCount(0);
+    // The turn's next step still updates that one bubble.
+    await page.evaluate(
+      (id) => window.localAgentFixture.step(id, "Edit", "plan.md"),
+      request.id,
+    );
+    await expect(bubble).toHaveAccessibleName(/plan\.md/);
+    await expect(working).toHaveCount(1);
+    await expect(end.getByRole("button")).toHaveCount(0);
+    // A real follow-up still brings the turn's cue to the end of the chat.
+    app.relay.publish(
+      "primary",
+      app.sign({
+        kind: 9,
+        content: "Also, one more thing",
+        created_at: now + 2,
+        tags: [["h", "alpha"]],
+      }),
+    );
+    await expect(end.getByRole("button", { name: /plan\.md/ })).toHaveCount(1);
   });
 });

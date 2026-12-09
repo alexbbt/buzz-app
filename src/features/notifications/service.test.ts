@@ -231,6 +231,32 @@ it("with message text off, a message notification shows the sender and the actio
     body: "mentioned you in #design",
   });
 });
+it("a message alert click asks its opening to focus the composer; a plugin alert keeps content focus", async () => {
+  const t = setup();
+  const categories = ["mention", "direct", "thread", "agent", "test.updates"];
+  for (const category of categories)
+    expect(
+      await t.service.admit(
+        category,
+        category,
+        { sourceKey: category, target },
+        () => true,
+      ),
+    ).toBe(true);
+  await flush();
+  expect(t.clicks).toHaveLength(categories.length);
+  const focus = t.clicks.map((click) => {
+    click();
+    return t.navigation.navigation.snapshot().attempt.focus;
+  });
+  expect(focus).toEqual([
+    "composer",
+    "composer",
+    "composer",
+    "composer",
+    "content",
+  ]);
+});
 it("more than 256 sequential alerts do not fill a persistent inbox or pause delivery", async () => {
   const t = setup();
   for (let i = 0; i < 300; i++) {
