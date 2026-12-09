@@ -7,6 +7,7 @@ import {
   activeGroupBinding,
   canManageGroupAgents,
   groupAddress,
+  GROUP_BINDING_RECEIPT_KIND,
   type GroupAddress,
 } from "./binding";
 
@@ -90,7 +91,7 @@ export async function readGroupAgents(
     session,
     [
       {
-        kinds: [39010],
+        kinds: [GROUP_BINDING_RECEIPT_KIND],
         authors: [owner.relay],
         "#a": [groupAddress(owner)],
         limit: 100,
@@ -132,7 +133,7 @@ export async function inviteGroupAgent(
     session,
     [
       {
-        kinds: [39010],
+        kinds: [GROUP_BINDING_RECEIPT_KIND],
         authors: [owner.relay],
         "#d": [pubkey],
         limit: 1,

@@ -3,6 +3,8 @@ import { eventDto, hasEventProof, type RelayEvent } from "../relay/events";
 const publicKey = /^[a-f0-9]{64}$/;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
+export const GROUP_BINDING_RECEIPT_KIND = 39011;
+
 export type GroupAddress = Readonly<{ relay: string; group: string }>;
 
 export function groupAddress({ relay, group }: GroupAddress) {
@@ -22,7 +24,7 @@ function singleTag(tags: readonly string[][], name: string) {
 export function activeGroupBinding(event: RelayEvent, owner: GroupAddress) {
   if (
     !hasEventProof(event) ||
-    event.kind !== 39010 ||
+    event.kind !== GROUP_BINDING_RECEIPT_KIND ||
     event.pubkey !== owner.relay
   )
     return;

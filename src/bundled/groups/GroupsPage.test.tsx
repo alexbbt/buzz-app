@@ -182,7 +182,7 @@ const events = [
 
 function receipt(groupId: string, state = "active") {
   return signed(relay, {
-    kind: 39010,
+    kind: 39011,
     content: "",
     tags: [
       ["d", helper.pubkey],
