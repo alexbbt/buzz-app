@@ -8,7 +8,10 @@ import { matchPerson, peopleSearch } from "../../features/search/person-match";
 import { avatarMedia } from "../../shared/avatar-source";
 import { publicKeyLabels } from "../../shared/identity/public-key";
 import type { RelaySession } from "../../features/relay/session";
-import { chooseDefaultAgent } from "../../features/solo/default-agent";
+import {
+  chooseDefaultAgent,
+  savedAgentStore,
+} from "../../features/solo/default-agent";
 import { BestieIcon } from "../../shared/design-system/icons";
 import { Button } from "../../shared/design-system/ui/Button";
 import { EmptyState } from "../../shared/design-system/ui/EmptyState";
@@ -19,7 +22,11 @@ import { AgentCreateDialog } from "../agents/AgentCreateDialog";
 import { RemoteBestieConfirm, remoteAgent } from "../agents/BestieChoice";
 import { rememberFirstAgent } from "./FirstAgentWelcome";
 import { FIRST_AGENT_NAME, ONBOARDING_INSTRUCTIONS } from "./onboarding";
-import { selectableAfterRefresh, WELCOME_TIMEOUT_MS } from "./owner-welcome";
+import {
+  bestieUnchanged,
+  selectableAfterRefresh,
+  WELCOME_TIMEOUT_MS,
+} from "./owner-welcome";
 import { EmptyBestieAvatar } from "./EmptyBestieAvatar";
 
 const message = (reason: unknown) =>
@@ -152,10 +159,13 @@ export function BestieChooser({
     reserve(winner, true);
     setRefreshing(true);
     setError("");
+    const bestie = savedAgentStore(session, scope).snapshot();
     try {
-      if (await selectableAfterRefresh(session, winner))
+      if (!(await selectableAfterRefresh(session, winner)))
+        setError(anotherDevice);
+      // A Bestie chosen or removed meanwhile is newer, and stays.
+      else if (bestieUnchanged(session, scope, bestie))
         await choose(winner, true, true);
-      else setError(anotherDevice);
     } catch (reason) {
       setError(message(reason));
     } finally {

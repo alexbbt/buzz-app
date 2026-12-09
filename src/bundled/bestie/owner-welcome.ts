@@ -40,6 +40,17 @@ export async function selectableAfterRefresh(
   }
 }
 
+/** Whether the saved Bestie is still `agent`, or none when undefined, with
+ * no newer choice or removal saving, so an automatic choice may replace it. */
+export function bestieUnchanged(
+  session: RelaySession,
+  scope: string,
+  agent: string | undefined,
+) {
+  const bestie = savedAgentStore(session, scope);
+  return bestie.snapshot() === agent && !bestie.saving();
+}
+
 /** Once the first hosted agent's verified DM `channel` is open, asks its
  * provider to greet the owner there, until this device has converged: the
  * claim names this agent, or names another, or the provider names the owner's
@@ -93,10 +104,8 @@ export function useOwnerWelcome({
       if (claimed !== agent) {
         if (!(await selectableAfterRefresh(session, claimed)))
           throw new Error("The claimed agent isn't available yet.");
-        // A Bestie chosen or removed meanwhile is newer, and stays, saved or
-        // still saving.
-        const bestie = savedAgentStore(session, scope);
-        if (bestie.snapshot() !== agent || bestie.saving())
+        // A Bestie chosen or removed meanwhile is newer, and stays.
+        if (!bestieUnchanged(session, scope, agent))
           throw new Error("The Bestie changed.");
         // Not greeted yet, so its own DM asks for the greeting.
         if (unclaimed) rememberFirstAgent(scope, claimed);

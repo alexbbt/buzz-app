@@ -13,6 +13,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { AgentChoicesSnapshot } from "../../features/agents/choices";
 import type { Agent, Agents } from "../../features/agents/service";
 import type { RelaySession } from "../../features/relay/session";
+import {
+  chooseDefaultAgent,
+  clearDefaultAgent,
+} from "../../features/solo/default-agent";
 import { useFirstAgentWelcome } from "./FirstAgentWelcome";
 import { BestieChooser } from "./BestieChooser";
 import { FIRST_AGENT_NAME, ONBOARDING_INSTRUCTIONS } from "./onboarding";
@@ -55,6 +59,7 @@ afterEach(() => {
 
 const pollen = "b".repeat(64);
 const instruction = "Choose an eligible agent or create a new one:";
+const scope = "community:viewer";
 
 function deferred() {
   let resolve!: () => void;
@@ -129,7 +134,7 @@ function fixture(
       render(
         <BestieChooser
           session={session}
-          scope="community:viewer"
+          scope={scope}
           community="wss://community.example"
           agents={agents}
         />,
@@ -465,6 +470,60 @@ it("saves the agent another device won the first-agent reservation with, once it
     "welcome",
   );
 });
+
+it.each([
+  {
+    newer: "chosen and still saving",
+    change: (session: RelaySession) =>
+      chooseDefaultAgent(session, scope, "d".repeat(64)),
+    settles: false,
+  },
+  {
+    newer: "removed",
+    change: (session: RelaySession) => clearDefaultAgent(session, scope),
+    settles: true,
+  },
+])(
+  "keeps a Bestie $newer while the adopted agent's inventory is read",
+  async ({ change, settles }) => {
+    const held = deferred();
+    let writes = 0;
+    const f = fixture(
+      async () => {
+        if (++writes === 2 && !settles) await held.promise;
+      },
+      [],
+      "hosted",
+    );
+    // Its Bestie is gone from this community, so the chooser offers another.
+    await chooseDefaultAgent(f.session, scope, "c".repeat(64));
+    const inventory = deferred();
+    vi.mocked(f.session.agentChoices.refresh).mockImplementation(async () => {
+      await inventory.promise;
+      const pollenChoice = [{ pubkey: pollen, name: "Pollen", managed: true }];
+      act(() =>
+        f.update({ selectable: pollenChoice, identities: pollenChoice }),
+      );
+    });
+    f.mount();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Create an agent" }));
+    await user.click(screen.getByRole("button", { name: "Adopt existing" }));
+    await waitFor(() =>
+      expect(f.session.agentChoices.refresh).toHaveBeenCalled(),
+    );
+    const changed = change(f.session);
+    if (settles) await changed;
+    inventory.resolve();
+    await waitFor(() =>
+      expect(document.querySelector('[aria-busy="true"]')).toBeNull(),
+    );
+    held.resolve();
+    await changed;
+    expect(f.session.mainAgent?.write).not.toHaveBeenCalledWith(pollen);
+    expect(f.session.mainAgent?.write).toHaveBeenCalledTimes(2);
+  },
+);
 
 it("offers Try again, never a second creation, while the adopted agent is missing", async () => {
   const f = fixture(async () => {}, [], "hosted");
