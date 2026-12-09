@@ -3,6 +3,7 @@ import type { RemoteAgentType } from "../../features/agents/service";
 import type { RelaySession } from "../../features/relay/session";
 import { adoption } from "../../features/agents/adopt-existing-agent";
 import { followProviderName } from "../../features/agents/provider-name";
+import { wssOrigin } from "../../features/communities/destination";
 import {
   chooseDefaultAgent,
   savedAgentStore,
@@ -91,7 +92,7 @@ export function useOwnerWelcome({
       const { claimed, unclaimed } = await welcome
         .enqueue({
           pubkey: agent,
-          community,
+          community: wssOrigin(community),
           channel,
           signal: AbortSignal.timeout(WELCOME_TIMEOUT_MS),
         })

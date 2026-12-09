@@ -204,6 +204,7 @@ import {
   RelayPolicyError,
   relayOrigin,
   resolveCommunity,
+  wssOrigin,
 } from "../communities/destination";
 import {
   prepareRemoteAgentAuthorization,
@@ -687,9 +688,6 @@ const proposedPicture = (value: string | undefined) => {
   if (!picture) throw new Error("Propose an HTTPS image URL as the picture");
   return picture;
 };
-/** The `wss://` URL of a community, as agents and their providers know it. */
-const wssOf = (origin: string) =>
-  relayOrigin(origin).replace(/^https:/, "wss:");
 
 /** Each agents service's runners. Not a field: cordis hands plugins a proxy
  * that reads any data property, and the runners make run handles that hold
@@ -3262,7 +3260,7 @@ export class AgentsService extends Service implements Agents {
         (setup) =>
           setup.type === type &&
           setup.name === name.trim() &&
-          setup.relay === wssOf(binding.origin) &&
+          setup.relay === wssOrigin(binding.origin) &&
           setup.owner === binding.viewer,
       );
       if (pending) {
@@ -3712,7 +3710,7 @@ export class AgentsService extends Service implements Agents {
     firstAgent?: true,
   ) {
     const binding = this.selectedBinding();
-    const community = wssOf(binding.origin);
+    const community = wssOrigin(binding.origin);
     const { pubkey, picture: made } = await remote
       .provision({
         name,
@@ -6777,7 +6775,7 @@ export class AgentsService extends Service implements Agents {
     if (!origin || !binding) return [];
     const listings = this.rowsOf(origin);
     const types = new Map(this.types().map((type) => [type.key, type]));
-    const relay = wssOf(binding.origin);
+    const relay = wssOrigin(binding.origin);
     const named = providerNamed(binding.scope);
     const shown: Agent[] = [];
     for (const row of listings)

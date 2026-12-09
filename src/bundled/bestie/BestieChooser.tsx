@@ -3,6 +3,7 @@ import type { Agents } from "../../features/agents/service";
 import { useAgentChoices } from "../../features/agents/use-choices";
 import { useAgents } from "../../features/agents/react";
 import { followProviderName } from "../../features/agents/provider-name";
+import { wssOrigin } from "../../features/communities/destination";
 import { useNamesRevision } from "../../features/identity-names/react";
 import { matchPerson, peopleSearch } from "../../features/search/person-match";
 import { avatarMedia } from "../../shared/avatar-source";
@@ -127,7 +128,7 @@ export function BestieChooser({
     const signal = AbortSignal.timeout(WELCOME_TIMEOUT_MS);
     for (const { remote } of types) {
       const claim = await remote?.welcome
-        ?.claim({ community, signal })
+        ?.claim({ community: wssOrigin(community), signal })
         .catch(() => undefined);
       if (claim)
         return {

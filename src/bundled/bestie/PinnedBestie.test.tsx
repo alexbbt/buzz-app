@@ -631,7 +631,7 @@ describe("a first hosted agent", () => {
     expect(f.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({
         pubkey: pollen,
-        community: "https://test.example",
+        community: "wss://test.example",
         channel: pollenDM,
       }),
     );

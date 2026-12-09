@@ -135,7 +135,7 @@ function fixture(
         <BestieChooser
           session={session}
           scope={scope}
-          community="wss://community.example"
+          community="https://community.example"
           agents={agents}
         />,
       ),
