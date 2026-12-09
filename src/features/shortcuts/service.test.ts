@@ -139,6 +139,47 @@ it.each([true, false])(
   },
 );
 
+it("matches keys case-insensitively for registered bindings and overrides", async () => {
+  const b = browser(),
+    ctx = new Context(),
+    overrides = new Map<string, readonly KeyBinding[]>();
+  ctx.provide("pluginStatus", {
+    isActive: () => true,
+    subscribe: () => () => {},
+  });
+  const service = new ShortcutsService(ctx, b.host, {
+      resolve: (key) => overrides.get(key),
+    }),
+    upper = vi.fn(),
+    lower = vi.fn();
+  service.registerHost({
+    ...shortcut(upper),
+    id: "upper",
+    binding: { key: "K", mod: true },
+  });
+  service.registerHost({
+    ...shortcut(lower),
+    id: "lower",
+    binding: [
+      { key: "x", mod: true },
+      { key: "m", mod: true },
+    ],
+  });
+  expect(b.key("k").defaultPrevented).toBe(true);
+  expect(b.key("K").defaultPrevented).toBe(true);
+  expect(upper).toHaveBeenCalledTimes(2);
+  b.key("M");
+  expect(lower).toHaveBeenCalledTimes(1);
+  overrides.set("lower", [{ key: "Q", mod: true }]);
+  expect(b.key("m").defaultPrevented).toBe(false);
+  b.key("q");
+  expect(lower).toHaveBeenCalledTimes(2);
+  overrides.delete("lower");
+  b.key("X");
+  expect(lower).toHaveBeenCalledTimes(3);
+  await ctx.fiber.dispose();
+});
+
 it("real plugin activation, stable conflicts, host reservations, replacement and disposal", async () => {
   const b = browser(),
     root = new Context(),

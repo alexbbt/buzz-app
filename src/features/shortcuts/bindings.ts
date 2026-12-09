@@ -54,13 +54,33 @@ export function normalizeShortcut(shortcut: Shortcut): NormalizedShortcut {
     : [shortcut.binding];
   if (!bindings.length || !bindings.every(isKeyBinding))
     throw new Error("Invalid shortcut binding");
+  const frozen = Object.freeze(
+    bindings.map((binding) => Object.freeze({ ...binding })),
+  );
+  DEFAULT_KEYS.set(frozen, new Set(frozen.map(foldedBindingKey)));
   return Object.freeze({
     ...shortcut,
     order: Number.isFinite(shortcut.order) ? (shortcut.order ?? 0) : 0,
-    binding: Object.freeze(
-      bindings.map((binding) => Object.freeze({ ...binding })),
-    ),
+    binding: frozen,
   });
+}
+
+/** The key as compared by the dispatcher: case-insensitive, caret keys restored. */
+const foldedBindingKey = (binding: KeyBinding) =>
+  bindingKey(binding.key).toLowerCase();
+/** Keys each registered alias array can match, so a keystroke that matches no
+ * alias skips the per-binding work. Held aside because the shortcut objects
+ * are visible to plugins. */
+const DEFAULT_KEYS = new WeakMap<readonly KeyBinding[], ReadonlySet<string>>();
+
+/** False only when no registered alias can match this folded key. */
+export function mayMatchKey(bindings: readonly KeyBinding[], key: string) {
+  return DEFAULT_KEYS.get(bindings)?.has(key) ?? true;
+}
+
+/** The folded key of a keydown; compute once per event and pass it to `matches`. */
+export function foldedEventKey(event: KeyboardEvent) {
+  return keyboardKey(event).toLowerCase();
 }
 
 /** Shape check shared by registration and stored user overrides. */
@@ -79,7 +99,7 @@ export function isKeyBinding(value: unknown): value is KeyBinding {
 /** Same chord under the dispatcher's rules: case-insensitive key, exact modifiers. */
 export function sameBinding(a: KeyBinding, b: KeyBinding) {
   return (
-    bindingKey(a.key).toLowerCase() === bindingKey(b.key).toLowerCase() &&
+    foldedBindingKey(a) === foldedBindingKey(b) &&
     !!a.mod === !!b.mod &&
     !!a.ctrl === !!b.ctrl &&
     !!a.shift === !!b.shift &&
@@ -97,11 +117,11 @@ export function matches(
   bindings: readonly KeyBinding[],
   event: KeyboardEvent,
   apple: boolean,
+  key = foldedEventKey(event),
 ) {
-  const key = keyboardKey(event).toLowerCase();
   return bindings.some(
     (binding) =>
-      bindingKey(binding.key).toLowerCase() === key &&
+      foldedBindingKey(binding) === key &&
       !!binding.mod === (apple ? event.metaKey : event.ctrlKey) &&
       (apple
         ? !!binding.ctrl === event.ctrlKey

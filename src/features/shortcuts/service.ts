@@ -10,9 +10,11 @@ import {
   type Contribution,
 } from "../../plugins/contributions";
 import {
+  foldedEventKey,
   inEditable,
   isBindingList,
   matches,
+  mayMatchKey,
   normalizeShortcut,
   type KeyBinding,
   type NormalizedShortcut,
@@ -95,9 +97,21 @@ export class ShortcutsService extends Service implements Shortcuts {
     // re-registration and survives plugin disable/enable. Anything that is not
     // a binding list (a malformed store entry, an inherited property under a
     // key such as "constructor") means the default, so dispatch cannot throw.
-    const bindingsFor = (shortcut: NormalizedShortcut, key: string) => {
-      const override = overrides?.resolve(key);
-      return isBindingList(override) ? override : shortcut.binding;
+    const overrideFor = (id: string) => {
+      const override = overrides?.resolve(id);
+      return isBindingList(override) ? override : undefined;
+    };
+    // The snapshot is a frozen array, which JavaScriptCore reads slowly by
+    // index. Copy it once per change instead of on every keystroke.
+    let snapshotSource: readonly RegisteredShortcut[] | undefined;
+    let snapshotCopy: readonly RegisteredShortcut[] = [];
+    const contributionsNow = () => {
+      const source = this.contributions.snapshot();
+      if (source !== snapshotSource) {
+        snapshotSource = source;
+        snapshotCopy = source.slice();
+      }
+      return snapshotCopy;
     };
     const dispatch = (event: KeyboardEvent) => {
       if (
@@ -110,25 +124,27 @@ export class ShortcutsService extends Service implements Shortcuts {
       // Match registered bindings before inspecting the DOM: ordinary typing
       // rarely matches a chord, so avoid full-document modal queries,
       // composedPath scans and contribution sorting on every keystroke.
+      const key = foldedEventKey(event);
+      const hits = (
+        shortcut: NormalizedShortcut,
+        override: readonly KeyBinding[] | undefined,
+      ) =>
+        override
+          ? matches(override, event, apple, key)
+          : mayMatchKey(shortcut.binding, key) &&
+            matches(shortcut.binding, event, apple, key);
       let reserved: HostShortcut | undefined;
       for (const shortcut of this.hostBindings.values()) {
-        if (
-          shortcut.local ||
-          !matches(bindingsFor(shortcut, shortcut.id), event, apple)
-        )
-          continue;
-        if (!reserved) reserved = shortcut;
-        if (isBindingList(overrides?.resolve(shortcut.id))) {
-          reserved = shortcut;
-          break;
-        }
+        if (shortcut.local) continue;
+        const override = overrideFor(shortcut.id);
+        if (!hits(shortcut, override)) continue;
+        if (!reserved || override) reserved = shortcut;
+        if (override) break;
       }
-      let matchingContributions:
-        | ReturnType<typeof this.contributions.snapshot>[number][]
-        | undefined;
+      let matchingContributions: RegisteredShortcut[] | undefined;
       if (!reserved) {
-        for (const shortcut of this.contributions.snapshot()) {
-          if (matches(bindingsFor(shortcut, shortcut.key), event, apple)) {
+        for (const shortcut of contributionsNow()) {
+          if (hits(shortcut, overrideFor(shortcut.key))) {
             if (!matchingContributions) matchingContributions = [shortcut];
             else matchingContributions.push(shortcut);
           }
