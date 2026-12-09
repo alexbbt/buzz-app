@@ -14675,9 +14675,10 @@ it("passes over replayed mentions older than an hour", async () => {
 it("finds mentions the live subscription lost while it stayed connected", async () => {
   vi.useFakeTimers({ now: 1_000_000_000 });
   try {
-    const { service, run, history, emit, session, limited } = await setup({
-      identities: [echo],
-    });
+    const { service, run, history, emit, session, limited, recover } =
+      await setup({
+        identities: [echo],
+      });
     const start = nowSeconds();
     const mention = (content: string, created_at: number) =>
       ownerMessage("other", content, created_at, [["p", bot]]);
@@ -14741,6 +14742,15 @@ it("finds mentions the live subscription lost while it stayed connected", async 
     await vi.advanceTimersByTimeAsync(55_000);
     expect(run).toHaveBeenCalledTimes(6);
     expect(heard(run).at(-1)).toBe("lost between reads");
+    // So does a reconnect whose catch-up starts while a route is limited,
+    // even when the route is live before the next check.
+    limited.add(lobby);
+    recover();
+    history.push(mention("lost after a reconnect", nowSeconds() + 1));
+    limited.delete(lobby);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(run).toHaveBeenCalledTimes(7);
+    expect(heard(run).at(-1)).toBe("lost after a reconnect");
   } finally {
     vi.useRealTimers();
   }
