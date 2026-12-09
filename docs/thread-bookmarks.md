@@ -14,7 +14,10 @@ are defined in [CONTEXT.md](../CONTEXT.md).
 ## Bookmarking and removing
 
 - **Bookmark thread** is in every eligible message's ⋯ menu. It asks for a
-  bookmark title, prefilled from the thread title when the thread has one.
+  bookmark title, prefilled from the root message's text (which is the
+  thread title when the author set one).
+- Bookmarking a thread also follows it, so its replies count as unread and
+  appear in Activity. Removing the bookmark leaves the follow as it is.
 - A bookmark's sidebar row has **Rename** and **Remove bookmark** in its ⋯ menu.
 - Removing deletes the bookmark and its title. There is no hidden or archived
   state; bookmark the thread again to bring it back.

@@ -29,7 +29,7 @@ A viewer's private marker on one thread in a channel or direct message, keyed by
 _Avoid_: Pin, saved thread, favorite
 
 **Bookmark title**:
-The viewer's own private name for a bookmarked thread. It starts as the thread title when there is one.
+The viewer's own private name for a bookmarked thread. It starts as the root message's text.
 _Avoid_: Thread title, label, nickname
 
 **Thread activity**:
