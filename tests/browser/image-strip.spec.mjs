@@ -132,6 +132,80 @@ test("mixed videos and photos stay in four tiles and all remain reachable", asyn
   }
 });
 
+// Browser-only: real rail geometry, which jsdom cannot lay out.
+test("two or three photos share a rail whose height the column never shrinks", async ({
+  page,
+}) => {
+  const server = await createServer({
+    configFile: false,
+    envFile: false,
+    plugins: [react()],
+    logLevel: "error",
+    server: { host: "127.0.0.1", port: 0 },
+  });
+  await server.listen();
+  try {
+    await page.goto(
+      `http://127.0.0.1:${server.httpServer.address().port}/tests/fixtures/relay-composer.html?attachments&dimensions`,
+    );
+    const form = page.getByRole("form", {
+      name: "Send a message to General",
+      exact: true,
+    });
+    // Wide, held to 2; tall, held to 0.6; and square.
+    const shapes = [
+      [960, 360, 2],
+      [360, 900, 0.6],
+      [500, 500, 1],
+    ];
+    await form.getByLabel("Choose attachments").setInputFiles(
+      shapes.map(([width, height], index) => ({
+        name: `shape-${index}.svg`,
+        mimeType: "image/svg+xml",
+        buffer: Buffer.from(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#d9e7e3"/></svg>`,
+        ),
+      })),
+    );
+    await expect(form.getByText(/Ready$/)).toHaveCount(3);
+    await form.getByRole("textbox").fill("Three shapes");
+    await form
+      .getByRole("button", { name: "Send message", exact: true })
+      .click();
+    const links = page
+      .getByRole("region", { name: "Channel message history", exact: true })
+      .getByRole("group", { name: "3 images", exact: true })
+      .getByRole("link");
+    await expect(links).toHaveCount(3);
+    const heights = [];
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 950 });
+      const row = await links.evaluateAll((items) =>
+        items.map((item) => {
+          const r = item.getBoundingClientRect();
+          return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+        }),
+      );
+      for (let index = 1; index < row.length; index++) {
+        expect(row[index].top).toBe(row[0].top);
+        expect(row[index].left).toBeGreaterThan(row[index - 1].right);
+      }
+      heights.push(row[0].bottom - row[0].top);
+      // Where the column has room, each tile is as wide as its held shape; a
+      // narrower column crops the tile rather than shrinking the rail.
+      if (width === 1280)
+        for (const [index, [, , ratio]] of shapes.entries()) {
+          const tile = row[index];
+          const drawn = (tile.right - tile.left) / (tile.bottom - tile.top);
+          expect(Math.abs(drawn - ratio) / ratio).toBeLessThan(0.03);
+        }
+    }
+    expect(Math.abs(heights[1] - heights[0])).toBeLessThan(1);
+  } finally {
+    await server.close();
+  }
+});
+
 // Browser-only: posted full-frame layout, focus scrolling and real viewer wiring.
 test("posted image previews keep every image reachable beside documents", async ({
   page,

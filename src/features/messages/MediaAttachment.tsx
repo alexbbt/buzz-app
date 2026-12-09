@@ -61,6 +61,9 @@ type MediaAttachmentProps = {
   onPlayback?(playback: MediaPlayback): void;
   onOpenReview?(attachment: Attachment, seconds: number): void;
   compact?: boolean;
+  /** With `compact`, fills its box's height too, cropped to the box's shape:
+   * a large rail slot sets the shape. */
+  fill?: boolean;
   overlayCount?: number;
   label?: string;
   /** A details message's video: its brief's player is the one live player,
@@ -112,6 +115,7 @@ export function MediaAttachment({
   onPlayback,
   onOpenReview,
   compact = false,
+  fill = false,
   overlayCount = 0,
   label = "Open video fullscreen",
   handoff,
@@ -460,12 +464,16 @@ export function MediaAttachment({
         <a
           ref={corners}
           className={styles.attachmentImage}
-          style={{
-            width: "100%",
-            height: 0,
-            paddingBottom: "100%",
-            aspectRatio: "auto",
-          }}
+          style={
+            fill
+              ? { width: "100%", height: "100%", aspectRatio: "auto" }
+              : {
+                  width: "100%",
+                  height: 0,
+                  paddingBottom: "100%",
+                  aspectRatio: "auto",
+                }
+          }
           href={source ?? attachment.url}
           aria-label={label}
           data-media-preview=""

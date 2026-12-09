@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   type ReactNode,
   type SyntheticEvent,
   useCallback,
@@ -42,16 +43,28 @@ const noRegistry: ContributionReader<LinkPreviewRenderer> = {
   subscribe: noSubscribe,
 };
 
-/** The small slot of a preview rail, which clips the card it holds. */
+/** A slot of a preview rail, which clips the card it holds: small, or large
+ * and as wide as `ratio`, its width over its height. */
 export function RailSlot({
   hidden,
+  ratio,
   children,
 }: {
   hidden?: boolean | undefined;
+  ratio?: number | undefined;
   children: ReactNode;
 }) {
   return (
-    <div hidden={hidden} className={styles.slot} data-rail-slot="small">
+    <div
+      hidden={hidden}
+      className={styles.slot}
+      data-rail-slot={ratio === undefined ? "small" : "large"}
+      style={
+        ratio === undefined
+          ? undefined
+          : ({ "--rail-ratio": ratio } as CSSProperties)
+      }
+    >
       {children}
     </div>
   );
@@ -176,6 +189,7 @@ export function LinkPreviews({
   onMedia,
   brief,
   onDrawn,
+  label = "Attachments",
 }: {
   links: readonly PreviewLink[];
   /** Absent for a draft's links, which draw only renderers that set `drafts`. */
@@ -198,6 +212,8 @@ export function LinkPreviews({
   brief?: string | undefined;
   /** Told whether any card draws, for a host that lays out around the row. */
   onDrawn?: ((drawn: boolean) => void) | undefined;
+  /** Names the rail while it holds only attachments. */
+  label?: string | undefined;
 }) {
   const renderers = useSyncExternalStore(
     registry?.subscribe ?? noSubscribe,
@@ -393,7 +409,7 @@ export function LinkPreviews({
           ? "Link previews"
           : cards.length
             ? "Link previews and attachments"
-            : "Attachments"
+            : label
       }
       tabIndex={-1}
       data-link-previews={cards.length ? "" : undefined}

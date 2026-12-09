@@ -68,9 +68,13 @@ const thirdPhoto: Attachment = {
   url: "https://fixture.test/third-photo.png",
   name: "Third photo",
 };
+// Beside a photo the video is a tile that opens the gallery; `no-photo` sends
+// it alone, so it plays in place with its controls.
 const photos = new URLSearchParams(location.search).has("gallery")
   ? [photo, secondPhoto, thirdPhoto]
-  : [photo];
+  : new URLSearchParams(location.search).has("no-photo")
+    ? []
+    : [photo];
 const rootMessage = message(viewer, "video-preview", "Media review", 1, [
   ["imeta", `url ${attachment.url}`, "m video/mp4"],
   ...(new URLSearchParams(location.search).has("multiple-videos")

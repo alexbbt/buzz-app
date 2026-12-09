@@ -97,7 +97,7 @@ test("reaction previews and the inline picker do not reveal message hover action
 test("video speed options escape the thread and restore focus after selection and Escape", async ({
   page,
 }) => {
-  await page.goto("/tests/fixtures/media-review.html?thread", {
+  await page.goto("/tests/fixtures/media-review.html?thread&no-photo", {
     waitUntil: "domcontentloaded",
   });
   await page.evaluate(() => {

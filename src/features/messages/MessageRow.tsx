@@ -131,6 +131,8 @@ import styles from "./Messages.module.css";
 import { LinkPreviews } from "./LinkPreviews";
 import { LinkDismissalScope } from "./LinkDismissalScope";
 import { previewCards } from "./preview-links";
+import { railSize } from "./rail-size";
+import { resolveMatch } from "../../plugins/contributions";
 import { usesLargeEmojiPresentation } from "./emoji-size";
 import { MessageReactionControls, MessageReactions } from "./MessageReactions";
 
@@ -894,6 +896,11 @@ function MessageRowContent({
       row.attachments,
     ],
   );
+  const linkRenderers = useSyncExternalStore(
+    linkPreviewRegistry?.subscribe ?? noSubscribe,
+    linkPreviewRegistry?.snapshot ?? (() => none),
+    linkPreviewRegistry?.snapshot ?? (() => none),
+  );
   const claimed = (attachment: ChannelMessage["attachments"][number]) => {
     try {
       return !!claims?.call(messageRenderer, row, attachment);
@@ -942,7 +949,32 @@ function MessageRowContent({
   };
   const copiedCards = railCards(true);
   const cards = railCards();
+  const ownAttachments = copiedGroups(false).flat();
+  const large =
+    railSize({
+      attachments: ownAttachments,
+      links: previewed.filter(({ url }) => resolveMatch(linkRenderers, url))
+        .length,
+      drawn,
+      gallery: !!onOpenMediaReview,
+    }) === "large";
+  const railItems = large
+    ? [
+        <MessageAttachments
+          key="media"
+          {...attachmentList}
+          groups={[ownAttachments]}
+          layout="rail"
+          onLent={trackLent}
+        />,
+      ]
+    : cards;
+  // Named like the media group it stands in for.
+  const railLabel = large
+    ? `${ownAttachments.length} ${ownAttachments.every(({ kind }) => kind === "image") ? "images" : "photos and videos"}`
+    : undefined;
   const attachmentContent = (copied = false) =>
+    !(large && !copied) &&
     copiedGroups(copied).some((group) => !inRail(group)) && (
       <MessageAttachments
         {...attachmentList}
@@ -1839,14 +1871,15 @@ function MessageRowContent({
                   {reactionsInBubble && !withoutReactions && reactionContent}
                 </div>
               )}
-              {(previewed.length > 0 || cards.length > 0) && (
+              {(previewed.length > 0 || railItems.length > 0) && (
                 <LinkDismissalScope row={shown} session={session}>
                   <LinkPreviews
                     {...railProps}
                     links={previewed}
                     registry={linkPreviewRegistry}
                     settings={extensions?.settings}
-                    attachments={cards}
+                    attachments={railItems}
+                    label={railLabel}
                     align={viewerAligned ? "end" : "start"}
                   />
                 </LinkDismissalScope>

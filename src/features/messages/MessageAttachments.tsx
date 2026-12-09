@@ -18,6 +18,7 @@ import { AudioAttachment } from "./AudioAttachment";
 import { FileAttachment } from "./FileAttachment";
 import { MediaAttachment, type MediaPlayback } from "./MediaAttachment";
 import { RailSlot } from "./LinkPreviews";
+import { tileRatio } from "./rail-size";
 import styles from "./Messages.module.css";
 import { briefOf, quietBriefs } from "./live-media";
 
@@ -190,6 +191,7 @@ export function MessageAttachments({
   onLent,
   list,
   onMedia,
+  layout = "list",
 }: {
   row: ChannelMessage;
   /** The groups to list, from `useAttachmentGroups`. */
@@ -226,6 +228,9 @@ export function MessageAttachments({
   list?: Ref<HTMLDivElement> | undefined;
   /** Media events from the list's players, plugin ones included. */
   onMedia?: ((event: SyntheticEvent<HTMLDivElement>) => void) | undefined;
+  /** `rail` draws each item as a tile in a large rail slot, for a preview
+   * rail that `railSize` makes large; the rail is then the list. */
+  layout?: "list" | "rail";
 }) {
   // A details message's reader takes the playback of its videos and audio
   // clips over from its row, and hands it back. A gallery's tiles never play,
@@ -238,24 +243,16 @@ export function MessageAttachments({
     if (reader && active) quietBriefs(row.id);
   }, [reader, active, row.id]);
   if (!groups.length) return null;
-  return (
-    <div
-      className={styles.messageAttachments}
-      data-message-attachments={reader ? undefined : true}
-      {...(handoff && !reader ? { [briefOf]: row.id } : {})}
-      ref={list}
-      onPlay={onMedia}
-      onPause={onMedia}
-      onEnded={onMedia}
-      onEmptied={onMedia}
-      onError={onMedia}
-    >
+  const rail = layout === "rail";
+  const content = (
+    <>
       {groups.map((group) => {
         const images = group[0]?.kind === "image" || group[0]?.kind === "video";
         const imageOnly = group.every((item) => item.kind === "image");
         const mediaLabel = imageOnly ? "images" : "photos and videos";
         // Only collapse when the host can open the complete gallery.
         const collapsed = images && group.length > 4 && !!onOpenMediaReview;
+        const tiled = rail || group.length >= 4;
         const previews = collapsed ? group.slice(0, 4) : group;
         const items = previews.map((attachment, index) => {
           const url = safeMessageUrl(attachment.url);
@@ -285,7 +282,8 @@ export function MessageAttachments({
                 source={source}
                 thumbnail={thumbnail}
                 cached={cached}
-                compact={group.length >= 4}
+                compact={tiled}
+                fill={rail}
                 overlayCount={collapsed && index === 3 ? group.length - 3 : 0}
                 keepMounted={keepMounted}
                 label={
@@ -329,7 +327,8 @@ export function MessageAttachments({
               key={url}
               attachment={{ ...attachment, url }}
               media={attachmentMedia}
-              compact={images && group.length >= 4 && !!onOpenMediaReview}
+              compact={images && tiled && !!onOpenMediaReview}
+              fill={rail}
               overlayCount={collapsed && index === 3 ? group.length - 3 : 0}
               label={
                 collapsed && index === 3
@@ -361,6 +360,18 @@ export function MessageAttachments({
             />
           );
         });
+        if (rail)
+          return items.map((item, index) => {
+            const attachment = previews[index];
+            return (
+              item &&
+              attachment && (
+                <RailSlot key={item.key} ratio={tileRatio(attachment)}>
+                  {item}
+                </RailSlot>
+              )
+            );
+          });
         return images &&
           !(group[0] && drawn(group[0])) &&
           (imageOnly || group.length >= 4) ? (
@@ -379,6 +390,23 @@ export function MessageAttachments({
           items
         );
       })}
+    </>
+  );
+  return rail ? (
+    content
+  ) : (
+    <div
+      className={styles.messageAttachments}
+      data-message-attachments={reader ? undefined : true}
+      {...(handoff && !reader ? { [briefOf]: row.id } : {})}
+      ref={list}
+      onPlay={onMedia}
+      onPause={onMedia}
+      onEnded={onMedia}
+      onEmptied={onMedia}
+      onError={onMedia}
+    >
+      {content}
     </div>
   );
 }

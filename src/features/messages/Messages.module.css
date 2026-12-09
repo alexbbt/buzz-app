@@ -1570,6 +1570,13 @@ html[data-keyboard-navigation] .fileAttachment:focus-visible {
 [data-rail-slot] > .audioAttachment {
   flex-wrap: nowrap;
 }
+/* A large slot's photo or video tile, cropped to the slot's shape. */
+[data-rail-slot="large"] > .attachmentImage {
+  margin: 0;
+}
+[data-rail-slot="large"] .attachmentImage :is(img, video, canvas) {
+  object-fit: cover;
+}
 [data-rail-slot] > .audioAttachment [data-download-feedback] {
   flex: none;
   white-space: nowrap;
