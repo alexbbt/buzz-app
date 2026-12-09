@@ -153,6 +153,14 @@ the Agent Activity plugin, which owns the feed.
 Create sends the chosen picture with registration, and Beekeeper publishes it at
 attestation. Renaming or changing the picture republishes the agent's profile
 through Beekeeper's `update-agent-profile`.
+For a first agent's welcome the hosted type offers Beekeeper's
+`get-owner-welcome` (the agent already claimed for the owner in a community)
+and `enqueue-owner-welcome` (claims the agent's DM; an existing claim for the
+same owner and community wins, so the answer may name another agent). Both are
+background calls that never start sign-in, and a provider without them, or
+any failure, only means Beekeeper sends no greeting. Beekeeper sends the
+greeting, renames the agent when the owner replies “Call yourself <name>”, and
+offers a setup step.
 While the hosted type is registered, the plugin also provides `ctx.builderlab`
 so bundled consumers such as Bestie can set a hosted agent's model and
 instructions with the same login. It offers only sign-in, the signed-in

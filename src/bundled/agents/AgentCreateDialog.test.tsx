@@ -196,7 +196,7 @@ function setup(
   create: (input: NewAgent) => Promise<Agent> = async () => made,
   community?: string,
   request?: AgentCreationRequest,
-  hostedInstructions?: string,
+  hosted?: { instructions: string; name: string },
 ) {
   const agents = {
     ...noAvatarSources,
@@ -214,7 +214,8 @@ function setup(
       onCreated={onCreated}
       onClose={onClose}
       {...(request && { request })}
-      hostedInstructions={hostedInstructions}
+      hostedInstructions={hosted?.instructions}
+      hostedName={hosted?.name}
     />,
   );
   const dialog = screen.getByRole("dialog", { name: "Create agent" });
@@ -2177,7 +2178,7 @@ it("keeps requested instructions the owner cleared when choosing a harness", asy
   );
 });
 
-it("starts only a hosted agent with hosted instructions, unless the owner clears them", async () => {
+it("starts a hosted agent with a temporary name and instructions, keeping an owner’s clear across harness switches", async () => {
   const carrying = (
     key: string,
     title: string,
@@ -2205,13 +2206,13 @@ it("starts only a hosted agent with hosted instructions, unless the owner clears
     undefined,
     undefined,
     undefined,
-    "Greet once.",
+    { instructions: "Greet once.", name: "My agent" },
   );
   const pick = async (name: string) => {
     await user.click(within(dialog).getByRole("combobox", { name: "Harness" }));
     await user.click(await screen.findByRole("option", { name }));
   };
-  await user.type(within(dialog).getByLabelText("Name"), "Nova");
+  expect(within(dialog).getByLabelText("Name")).toHaveValue("My agent");
   expect(within(dialog).getByLabelText("Instructions")).toHaveValue(
     "Greet once.",
   );
@@ -2221,11 +2222,14 @@ it("starts only a hosted agent with hosted instructions, unless the owner clears
   const instructions = within(dialog).getByLabelText("Instructions");
   expect(instructions).toHaveValue("Greet once.");
   await user.clear(instructions);
+  await pick("Local");
+  await pick("Hosted");
+  expect(within(dialog).getByLabelText("Instructions")).toHaveValue("");
   await user.click(createButton());
   await user.click(screen.getByRole("button", { name: "Let’s go" }));
   expect(agents.create).toHaveBeenCalledWith(
     expect.objectContaining({
-      name: "Nova",
+      name: "My agent",
       type: "test/hosted",
       config: { notes: "start", instructions: "" },
     }),

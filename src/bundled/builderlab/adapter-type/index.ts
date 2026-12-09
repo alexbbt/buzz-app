@@ -235,6 +235,15 @@ export function builderlabType(
             );
           }),
       },
+      // Background reads and writes: neither starts browser sign-in.
+      welcome: {
+        claim: ({ community, signal }) =>
+          pinned(signal, (signal) => client.ownerWelcome(community, signal)),
+        enqueue: ({ signal, ...welcome }) =>
+          pinned(signal, (signal) =>
+            client.enqueueOwnerWelcome(welcome, signal),
+          ),
+      },
       remove: ({ pubkey, signal }) =>
         pinned(signal, async (signal) => {
           await session.ensureSignedIn(signal);

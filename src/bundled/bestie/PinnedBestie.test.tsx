@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   cleanup,
@@ -42,7 +42,7 @@ import { setThreadPlacementPreference } from "../../features/messages/thread-pre
 import { readView, writeView } from "../../shared/view-state";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { rememberFirstAgent } from "./FirstAgentWelcome";
-import { SAY_HI } from "./onboarding";
+import type { OwnerWelcome } from "./owner-welcome";
 import { PinnedBestie } from "./PinnedBestie";
 import { bestieInlineTarget, bestieRoute, bestieThreadTarget } from "./routes";
 import { BestieNavigationProvider } from "../../app/shell/BestieNavigation";
@@ -139,6 +139,7 @@ async function fixture({
   archived = false,
   withReply = false,
   hasOlder = false,
+  hosted = false,
 } = {}) {
   // jsdom has no native scrolling; thread reveals still use this DOM boundary.
   HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -336,6 +337,7 @@ async function fixture({
     status: "ready" as const,
     generation: 1,
     scope,
+    origin: "https://test.example",
     viewer: viewer.pubkey,
     session,
   } as RelaySnapshot;
@@ -377,13 +379,27 @@ async function fixture({
     },
     navigation: { open: vi.fn() },
   } as unknown as ConversationHostServices;
+  const enqueue = vi.fn<OwnerWelcome["enqueue"]>(
+    async ({ pubkey, channel }) => ({
+      agent: pubkey,
+      channel,
+      state: "pending",
+    }),
+  );
+  const hostedTypes = [
+    { key: "test/hosted", remote: { welcome: { claim: vi.fn(), enqueue } } },
+  ];
+  const hostedAgents = new Map(
+    [pollen, fizz].map((pubkey) => [pubkey, { pubkey, type: "test/hosted" }]),
+  );
   const agents = {
     subscribe: () => () => {},
     snapshot: () => undefined,
-    types: () => empty,
-    find: () => undefined,
+    types: () => (hosted ? hostedTypes : empty),
+    find: (pubkey: string) => (hosted ? hostedAgents.get(pubkey) : undefined),
   } as unknown as Agents;
   return {
+    enqueue,
     setChannelList(next: ReturnType<typeof owner.session.channels.list>) {
       channelListOverride = next;
     },
@@ -492,7 +508,7 @@ it("opens the actual verified DM and sends plain text without a seeded removable
   expect(
     within(welcome).queryByText(/Local welcome|not a sent message/),
   ).not.toBeInTheDocument();
-  expect(within(welcome).getByRole("button", { name: "Say hi" })).toBeVisible();
+  expect(within(welcome).queryByRole("button")).not.toBeInTheDocument();
   expect(screen.queryByText("No messages yet.")).not.toBeInTheDocument();
   expect(f.send).not.toHaveBeenCalled();
   expect(f.session.channels.window(pollenDM).rows).toHaveLength(0);
@@ -542,13 +558,9 @@ it("shows the local welcome only at known history start and keeps real history i
       screen.queryByRole("article", { name: "Welcome to Buzz" }),
     ).not.toBeInTheDocument();
     await act(async () => f.olderGate.resolve());
-    const welcome = await screen.findByRole("article", {
-      name: "Welcome to Buzz",
-    });
-    expect(welcome).toBeVisible();
     expect(
-      within(welcome).queryByRole("button", { name: "Say hi" }),
-    ).not.toBeInTheDocument();
+      await screen.findByRole("article", { name: "Welcome to Buzz" }),
+    ).toBeVisible();
     expect(screen.getByText("Are you there?")).toBeVisible();
     expect(f.send).not.toHaveBeenCalled();
   } finally {
@@ -556,30 +568,83 @@ it("shows the local welcome only at known history start and keeps real history i
   }
 });
 
-it("sends one hello from an empty verified DM, through a reconnect before its echo", async () => {
-  const f = await fixture();
-  rememberFirstAgent(f.scope, pollen);
-  f.choose(pollen);
-  const user = userEvent.setup();
-  f.mount();
-  const welcome = await screen.findByRole("article", {
-    name: "Welcome to Buzz",
+describe("a first hosted agent", () => {
+  async function hostedFirst() {
+    const f = await fixture({ hosted: true });
+    rememberFirstAgent(f.scope, pollen);
+    f.choose(pollen);
+    return f;
+  }
+
+  it("has its provider greet the verified DM once, with no local welcome or Say hi", async () => {
+    const f = await hostedFirst();
+    f.mount();
+    await screen.findByRole("textbox", { name: "Message Pollen" });
+    await waitFor(() => expect(f.enqueue).toHaveBeenCalledOnce());
+    expect(f.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pubkey: pollen,
+        community: "https://test.example",
+        channel: pollenDM,
+      }),
+    );
+    expect(
+      screen.queryByRole("article", { name: "Welcome to Buzz" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Say hi" }),
+    ).not.toBeInTheDocument();
+    expect(f.send).not.toHaveBeenCalled();
+    act(() => f.updateRelay({ status: "connecting" }));
+    act(() => f.updateRelay({ status: "ready" }));
+    await screen.findByRole("textbox", { name: "Message Pollen" });
+    cleanup();
+    f.mount();
+    await screen.findByRole("textbox", { name: "Message Pollen" });
+    expect(f.enqueue).toHaveBeenCalledOnce();
   });
-  await user.dblClick(within(welcome).getByRole("button", { name: "Say hi" }));
-  expect(f.send).toHaveBeenCalledOnce();
-  expect(f.send).toHaveBeenCalledWith(pollenDM, SAY_HI);
-  expect(
-    within(welcome).queryByRole("button", { name: "Say hi" }),
-  ).not.toBeInTheDocument();
-  act(() => f.updateRelay({ status: "connecting" }));
-  act(() => f.updateRelay({ status: "ready" }));
+
+  it("moves to the agent another device already claimed", async () => {
+    const f = await hostedFirst();
+    f.enqueue.mockResolvedValue({
+      agent: fizz,
+      channel: fizzDM,
+      state: "sent",
+    });
+    f.mount();
+    expect(
+      await screen.findByRole("textbox", { name: "Message Fizz" }),
+    ).toBeVisible();
+    expect(f.enqueue).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the DM open without an error when the provider fails", async () => {
+    const f = await hostedFirst();
+    f.enqueue.mockRejectedValue(new Error("HTTP 404"));
+    f.mount();
+    await waitFor(() => expect(f.enqueue).toHaveBeenCalledOnce());
+    expect(
+      await screen.findByRole("textbox", { name: "Message Pollen" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+it("does not ask a provider to greet a local first agent or a hosted one not just created", async () => {
+  const local = await fixture();
+  rememberFirstAgent(local.scope, pollen);
+  local.choose(pollen);
+  local.mount();
   expect(
     await screen.findByRole("article", { name: "Welcome to Buzz" }),
   ).toBeVisible();
-  expect(
-    screen.queryByRole("button", { name: "Say hi" }),
-  ).not.toBeInTheDocument();
-  expect(f.send).toHaveBeenCalledOnce();
+  expect(local.enqueue).not.toHaveBeenCalled();
+  cleanup();
+  const hosted = await fixture({ hosted: true, existing: true });
+  hosted.choose(pollen);
+  hosted.mount();
+  await screen.findByRole("textbox", { name: "Message Pollen" });
+  expect(hosted.enqueue).not.toHaveBeenCalled();
 });
 
 it("reuses an existing DM and its ordinary draft after leaving and reopening Bestie", async () => {

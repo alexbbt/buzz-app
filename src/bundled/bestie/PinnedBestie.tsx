@@ -115,6 +115,7 @@ export function PinnedBestie({
         navigator={navigator}
         navigation={navigation}
         icon={icon}
+        agents={agents}
         agent={{ pubkey: saved, name, picture: identity?.avatar }}
         community={connection.origin}
         channel={channel}
@@ -202,6 +203,7 @@ export function PinnedBestie({
           navigator={navigator}
           navigation={navigation}
           icon={icon}
+          agents={agents}
           agent={{ pubkey: agent.pubkey, name, picture: agent.avatar }}
           community={connection.origin}
           channel={undefined}
@@ -229,6 +231,7 @@ function DirectMessage({
   navigator,
   navigation,
   agent,
+  agents,
   community,
   icon,
   channel,
@@ -240,6 +243,7 @@ function DirectMessage({
   navigator: Navigation;
   navigation?: PageNavigation | undefined;
   agent: { pubkey: string; name: string; picture?: string | undefined };
+  agents: Agents;
   community?: string | undefined;
   icon: React.ReactNode;
   channel: ChannelSummary | undefined;
@@ -285,6 +289,7 @@ function DirectMessage({
         navigation={navigation}
         channel={channel}
         agent={agent}
+        agents={agents}
         community={community}
         icon={icon}
       />

@@ -17,7 +17,8 @@ import { Combobox } from "../../shared/design-system/ui/Combobox";
 import { AgentCreateDialog } from "../agents/AgentCreateDialog";
 import { RemoteBestieConfirm, remoteAgent } from "../agents/BestieChoice";
 import { rememberFirstAgent } from "./FirstAgentWelcome";
-import { ONBOARDING_INSTRUCTIONS } from "./onboarding";
+import { FIRST_AGENT_NAME, ONBOARDING_INSTRUCTIONS } from "./onboarding";
+import { selectableAfterRefresh, WELCOME_TIMEOUT_MS } from "./owner-welcome";
 import { EmptyBestieAvatar } from "./EmptyBestieAvatar";
 
 const message = (reason: unknown) =>
@@ -50,6 +51,7 @@ export function BestieChooser({
   const [created, setCreated] = useState("");
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [claiming, setClaiming] = useState(false);
   const [error, setError] = useState("");
   const [remote, setRemote] = useState<{
     pubkey: string;
@@ -108,6 +110,19 @@ export function BestieChooser({
     } finally {
       setRefreshing(false);
     }
+  };
+  /** The agent another device already started onboarding, when it is here. */
+  const claimedAgent = async () => {
+    if (!community) return undefined;
+    const signal = AbortSignal.timeout(WELCOME_TIMEOUT_MS);
+    for (const { remote } of types) {
+      const claim = await remote?.welcome
+        ?.claim({ community, signal })
+        .catch(() => undefined);
+      if (claim && (await selectableAfterRefresh(session, claim.agent)))
+        return claim.agent;
+    }
+    return undefined;
   };
   const available = choices.selectable;
   const keys = available.map((agent) => agent.pubkey);
@@ -239,11 +254,19 @@ export function BestieChooser({
               <Button
                 variant={available.length ? "outline" : "prominent"}
                 size={available.length ? "sm" : "md"}
-                disabled={saving || refreshing}
-                onClick={() => {
-                  setFirstCreation(
-                    firstAgent && !choices.identities.length && !title,
-                  );
+                loading={claiming}
+                disabled={saving || refreshing || claiming}
+                onClick={async () => {
+                  const first =
+                    firstAgent && !choices.identities.length && !title;
+                  if (first) {
+                    setClaiming(true);
+                    const claimed = await claimedAgent()
+                      .catch(() => undefined)
+                      .finally(() => setClaiming(false));
+                    if (claimed) return void choose(claimed);
+                  }
+                  setFirstCreation(first);
                   setCreating(true);
                 }}
               >
@@ -286,6 +309,7 @@ export function BestieChooser({
           hostedInstructions={
             firstCreation ? ONBOARDING_INSTRUCTIONS : undefined
           }
+          hostedName={firstCreation ? FIRST_AGENT_NAME : undefined}
           onClose={() => setCreating(false)}
           onCreated={(agent) => {
             if (firstCreation) rememberFirstAgent(scope, agent.pubkey);

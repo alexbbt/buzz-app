@@ -740,6 +740,80 @@ it.each([
     }),
   );
 });
+const claimed = {
+  agent_pubkey: row.agent_pubkey,
+  channel_id: "dm-1",
+  state: "pending",
+};
+it("reads the owner's welcome claim for a community, and none as an empty answer", async () => {
+  const h = await fixture();
+  vi.mocked(h.host.request).mockResolvedValueOnce(response(claimed));
+  expect(await h.client.ownerWelcome("wss://agent.example", h.signal)).toEqual({
+    agent: row.agent_pubkey,
+    channel: "dm-1",
+    state: "pending",
+  });
+  expect(h.host.request).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      url: "https://builderlab.example/api/goose/v3/beekeeper/get-owner-welcome",
+      body: JSON.stringify({ community_url: "wss://agent.example" }),
+    }),
+  );
+  vi.mocked(h.host.request).mockResolvedValueOnce(response({}));
+  expect(
+    await h.client.ownerWelcome("wss://agent.example", h.signal),
+  ).toBeUndefined();
+});
+it("enqueues the owner's welcome and returns the claim the provider kept", async () => {
+  const h = await fixture();
+  const kept = {
+    ...claimed,
+    agent_pubkey: "ef".repeat(32),
+    channel_id: "dm-2",
+  };
+  vi.mocked(h.host.request).mockResolvedValueOnce(response(kept));
+  expect(
+    await h.client.enqueueOwnerWelcome(
+      {
+        pubkey: row.agent_pubkey,
+        community: "wss://agent.example",
+        channel: "dm-1",
+      },
+      h.signal,
+    ),
+  ).toEqual({ agent: "ef".repeat(32), channel: "dm-2", state: "pending" });
+  expect(h.host.request).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      url: "https://builderlab.example/api/goose/v3/beekeeper/enqueue-owner-welcome",
+      body: JSON.stringify({
+        agent_pubkey: row.agent_pubkey,
+        community_url: "wss://agent.example",
+        channel_id: "dm-1",
+      }),
+    }),
+  );
+});
+it("rejects an invalid welcome and a provider without the route", async () => {
+  const h = await fixture();
+  const welcome = {
+    pubkey: row.agent_pubkey,
+    community: "wss://agent.example",
+    channel: "dm-1",
+  };
+  vi.mocked(h.host.request).mockResolvedValueOnce(
+    response({ channel_id: "dm-1" }),
+  );
+  await expect(h.client.enqueueOwnerWelcome(welcome, h.signal)).rejects.toThrow(
+    "invalid welcome",
+  );
+  vi.mocked(h.host.request).mockResolvedValue(response({}, 404));
+  await expect(h.client.enqueueOwnerWelcome(welcome, h.signal)).rejects.toThrow(
+    "HTTP 404",
+  );
+  await expect(
+    h.client.ownerWelcome("wss://agent.example", h.signal),
+  ).rejects.toThrow("HTTP 404");
+});
 it("does not update the profile to an invalid name", async () => {
   const h = await fixture();
   await expect(

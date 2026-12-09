@@ -3,6 +3,7 @@ import { terminalOutcome } from "../../../features/agents/observer";
 import { retryRead } from "../../../features/relay/read-retry";
 import { invoke } from "@tauri-apps/api/core";
 import { nativeIdentityEnabled } from "../../../features/identity/service";
+import type { WelcomeClaim } from "../../../features/agents/service";
 import type {
   HostResponse,
   NipOaAuthorization,
@@ -92,6 +93,19 @@ function modelSelectionStatus(
     default:
       return "unknown";
   }
+}
+
+function ownerWelcome(result: Record<string, unknown>): WelcomeClaim {
+  const { agent_pubkey: agent, channel_id: channel, state } = result;
+  if (
+    typeof agent !== "string" ||
+    !/^[0-9a-f]{64}$/.test(agent) ||
+    typeof channel !== "string" ||
+    !channel
+  )
+    throw new Error("Builderlab returned an invalid welcome.");
+  // Protobuf JSON can omit an enum's default value.
+  return { agent, channel, state: state === undefined ? "" : String(state) };
 }
 
 export const MAX_INSTRUCTIONS_LENGTH = 20_000;
@@ -239,7 +253,8 @@ export function createAgentClient(
       | "list-agents"
       | "get-agent-turn-status"
       | "list-agent-sessions"
-      | "get-agent-session-messages",
+      | "get-agent-session-messages"
+      | "get-owner-welcome",
     body: unknown,
     signal: AbortSignal,
   ) {
@@ -631,6 +646,36 @@ export function createAgentClient(
           agent_picture_url: profile.picture ?? "",
         },
         signal,
+      );
+    },
+    /** The agent already claimed to greet the owner in `community`, if any. */
+    async ownerWelcome(
+      community: string,
+      signal: AbortSignal,
+    ): Promise<WelcomeClaim | undefined> {
+      const result = await readRequest(
+        "get-owner-welcome",
+        { community_url: community },
+        signal,
+      );
+      return Object.keys(result).length ? ownerWelcome(result) : undefined;
+    },
+    /** Claims the agent's DM for the owner's welcome. Resolves with the claim
+     * kept, which an earlier one for this owner and community outranks. */
+    async enqueueOwnerWelcome(
+      welcome: Readonly<{ pubkey: string; community: string; channel: string }>,
+      signal: AbortSignal,
+    ): Promise<WelcomeClaim> {
+      return ownerWelcome(
+        await request(
+          "enqueue-owner-welcome",
+          {
+            agent_pubkey: welcome.pubkey,
+            community_url: welcome.community,
+            channel_id: welcome.channel,
+          },
+          signal,
+        ),
       );
     },
     async delete(

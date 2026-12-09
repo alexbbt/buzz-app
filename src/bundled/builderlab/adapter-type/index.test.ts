@@ -519,3 +519,45 @@ it("refuses instructions the provider cannot take, and an agent it does not list
     "Agent not found in this Builderlab account.",
   );
 });
+
+it("claims and enqueues the owner's welcome through Beekeeper, never starting sign-in", async () => {
+  const h = await fixture();
+  const claim = {
+    agent_pubkey: pubkey,
+    channel_id: "dm-1",
+    state: "pending",
+  };
+  h.request.mockResolvedValue(response(claim));
+  const signal = new AbortController().signal;
+  expect(
+    await h.remote.welcome?.claim({ community: provision.community, signal }),
+  ).toEqual({ agent: pubkey, channel: "dm-1", state: "pending" });
+  expect(
+    await h.remote.welcome?.enqueue({
+      pubkey,
+      community: provision.community,
+      channel: "dm-1",
+      signal,
+    }),
+  ).toEqual({ agent: pubkey, channel: "dm-1", state: "pending" });
+  expect(h.bodies()).toEqual([
+    { community_url: provision.community },
+    {
+      agent_pubkey: pubkey,
+      community_url: provision.community,
+      channel_id: "dm-1",
+    },
+  ]);
+  h.request.mockClear();
+  h.session.signOut();
+  const acquire = vi.spyOn(h.session, "ensureSignedIn");
+  const welcome = { community: provision.community, signal };
+  await expect(h.remote.welcome?.claim(welcome)).rejects.toThrow(
+    "Sign in to Builderlab first.",
+  );
+  await expect(
+    h.remote.welcome?.enqueue({ ...welcome, pubkey, channel: "dm-1" }),
+  ).rejects.toThrow("Sign in to Builderlab first.");
+  expect(acquire).not.toHaveBeenCalled();
+  expect(h.request).not.toHaveBeenCalled();
+});

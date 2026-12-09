@@ -15,19 +15,22 @@ import type { Agent, Agents } from "../../features/agents/service";
 import type { RelaySession } from "../../features/relay/session";
 import { useFirstAgentWelcome } from "./FirstAgentWelcome";
 import { BestieChooser } from "./BestieChooser";
-import { ONBOARDING_INSTRUCTIONS } from "./onboarding";
+import { FIRST_AGENT_NAME, ONBOARDING_INSTRUCTIONS } from "./onboarding";
 
 vi.mock("../agents/AgentCreateDialog", () => ({
   AgentCreateDialog: ({
     onCreated,
     hostedInstructions,
+    hostedName,
   }: {
     onCreated(agent: { pubkey: string }): void;
     hostedInstructions?: string;
+    hostedName?: string;
   }) => (
     <button
       type="button"
       data-hosted-instructions={hostedInstructions}
+      data-hosted-name={hostedName}
       onClick={() => onCreated({ pubkey: pollen })}
     >
       Finish creation
@@ -51,10 +54,17 @@ function deferred() {
   return { promise, resolve };
 }
 
+const claim = { agent: pollen, channel: "dm", state: "pending" };
+const welcomeType = (read: () => Promise<typeof claim | undefined>) => ({
+  key: "test/hosted",
+  remote: { welcome: { claim: vi.fn(read), enqueue: vi.fn() } },
+});
+
 function fixture(
   write: (agent: string | null) => Promise<void>,
   initial = [{ pubkey: pollen, name: "Pollen", managed: true }],
   place: Agent["place"] = "here",
+  types: readonly unknown[] = empty,
 ) {
   let selectable = initial;
   const listeners = new Set<() => void>();
@@ -92,7 +102,7 @@ function fixture(
   const agents = {
     subscribe: () => () => {},
     snapshot: () => undefined,
-    types: () => empty,
+    types: () => types,
     find: (pubkey: string) => ({ pubkey, place }),
   } as unknown as Agents;
   return {
@@ -110,6 +120,7 @@ function fixture(
         <BestieChooser
           session={session}
           scope="community:viewer"
+          community="wss://community.example"
           agents={agents}
         />,
       ),
@@ -286,13 +297,16 @@ it("keeps a remote choice open for retry after a save fails", async () => {
 });
 
 it("warns after creating a hosted agent without automatically saving it as Bestie", async () => {
-  const f = fixture(async () => {}, undefined, "hosted");
+  const type = welcomeType(async () => claim);
+  const f = fixture(async () => {}, undefined, "hosted", [type]);
   f.mount();
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Create agent" }));
   const finish = screen.getByRole("button", { name: "Finish creation" });
-  // Only a first agent starts with onboarding instructions.
+  // Only a first agent starts with onboarding instructions and a name.
   expect(finish).not.toHaveAttribute("data-hosted-instructions");
+  expect(finish).not.toHaveAttribute("data-hosted-name");
+  expect(type.remote.welcome.claim).not.toHaveBeenCalled();
   await user.click(finish);
   await screen.findByRole("alertdialog", {
     name: "Use Pollen as your bestie?",
@@ -375,6 +389,55 @@ it("offers first-agent setup only after a complete successful inventory read", a
     "data-hosted-instructions",
     ONBOARDING_INSTRUCTIONS,
   );
+  expect(finish).toHaveAttribute("data-hosted-name", FIRST_AGENT_NAME);
+  expect(f.session.mainAgent?.write).not.toHaveBeenCalled();
+});
+
+it("opens the agent another device already claimed instead of creating a second", async () => {
+  const type = welcomeType(async () => claim);
+  const f = fixture(async () => {}, [], "hosted", [type]);
+  vi.mocked(f.session.agentChoices.refresh).mockImplementation(async () =>
+    act(() => {
+      const pollenChoice = [{ pubkey: pollen, name: "Pollen", managed: true }];
+      f.update({ selectable: pollenChoice, identities: pollenChoice });
+    }),
+  );
+  f.mount();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Create an agent" }));
+  await screen.findByRole("alertdialog", {
+    name: "Use Pollen as your bestie?",
+  });
+  expect(type.remote.welcome.claim).toHaveBeenCalledWith(
+    expect.objectContaining({ community: "wss://community.example" }),
+  );
+  expect(
+    screen.queryByRole("button", { name: "Finish creation" }),
+  ).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Use as bestie" }));
+  await waitFor(() =>
+    expect(f.session.mainAgent?.write).toHaveBeenCalledWith(pollen),
+  );
+});
+
+it.each([
+  ["no claim", async () => undefined],
+  ["a claim whose agent isn't here", async () => claim],
+  [
+    "a provider without the route",
+    async (): Promise<undefined> => {
+      throw new Error("HTTP 404");
+    },
+  ],
+])("creates the first agent when there is %s", async (_, read) => {
+  const f = fixture(async () => {}, [], "here", [welcomeType(read)]);
+  f.mount();
+  await userEvent
+    .setup()
+    .click(screen.getByRole("button", { name: "Create an agent" }));
+  expect(
+    await screen.findByRole("button", { name: "Finish creation" }),
+  ).toHaveAttribute("data-hosted-name", FIRST_AGENT_NAME);
   expect(f.session.mainAgent?.write).not.toHaveBeenCalled();
 });
 

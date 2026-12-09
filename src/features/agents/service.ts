@@ -1652,10 +1652,37 @@ export type RemoteAgentType = Readonly<{
       }>,
     ): Promise<void>;
   }>;
+  /** Has the provider greet the owner first in their DM with an agent, and
+   * one claim per owner and community so devices share a single agent. A
+   * provider without it, or that fails, only means no greeting. */
+  welcome?: Readonly<{
+    /** The agent already claimed for the owner in `community`, if any. */
+    claim(
+      input: Readonly<{ community: string; signal: AbortSignal }>,
+    ): Promise<WelcomeClaim | undefined>;
+    /** Claims `pubkey`'s DM `channel` for the owner's welcome, and resolves
+     * with the claim actually kept: an existing claim for this owner and
+     * community wins, so its agent may not be `pubkey`. */
+    enqueue(
+      input: Readonly<{
+        pubkey: string;
+        community: string;
+        channel: string;
+        signal: AbortSignal;
+      }>,
+    ): Promise<WelcomeClaim>;
+  }>;
   /** Stops it and deletes its key. An agent already gone counts as removed. */
   remove(
     input: Readonly<{ pubkey: string; community: string; signal: AbortSignal }>,
   ): Promise<void>;
+}>;
+/** A hosted provider's welcome for an owner: the agent and DM it will greet
+ * them in, and where that is. */
+export type WelcomeClaim = Readonly<{
+  agent: string;
+  channel: string;
+  state: string;
 }>;
 /** A hosted agent's instructions, read and replaced through its provider. */
 export type HostedInstructions = Readonly<{

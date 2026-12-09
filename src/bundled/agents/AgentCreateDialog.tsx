@@ -293,6 +293,7 @@ export function AgentCreateDialog({
   update,
   openSettings,
   hostedInstructions,
+  hostedName,
 }: {
   agents: Agents;
   types: readonly RegisteredAgentType[];
@@ -308,6 +309,9 @@ export function AgentCreateDialog({
   /** Instructions a new agent starts with on a remote (hosted) harness when
    * nothing else supplies them. */
   hostedInstructions?: string | undefined;
+  /** A name a new agent starts with when the form opens on a remote (hosted)
+   * harness and nothing else supplies one. */
+  hostedName?: string | undefined;
   /** Edits `agent` instead, starting from its settings with the request's
    * changes. */
   update?: Readonly<{
@@ -321,11 +325,6 @@ export function AgentCreateDialog({
   const [open, setOpen] = useState(true);
   const [settingsActions, setSettingsActions] = useState<HTMLDivElement | null>(
     null,
-  );
-  const [name, setName] = useState(
-    update
-      ? (update.request.name ?? update.agent.name)
-      : (request?.name ?? draft?.name ?? ""),
   );
   const [avatar, setAvatar] = useState<AvatarSelection>(() => {
     const picture = update
@@ -355,6 +354,14 @@ export function AgentCreateDialog({
   const type =
     choices.find((item) => item.key === typeKey) ??
     (reviewingSettings ? undefined : types[0]);
+  const [name, setName] = useState(
+    update
+      ? (update.request.name ?? update.agent.name)
+      : (request?.name ??
+          draft?.name ??
+          (type?.remote ? hostedName : undefined) ??
+          ""),
+  );
   const migration = (item: RegisteredAgentType | undefined) => {
     if (!edited || !item || item.key === edited.type) return undefined;
     try {
@@ -365,13 +372,16 @@ export function AgentCreateDialog({
   };
   /** The agent's settings in `item`, or a new agent's defaults, with the
    * requested instructions. */
+  const hostedEdited = useRef(false);
   const seed = (item: RegisteredAgentType | undefined, initial = true) => {
     if (!update) {
       const config = startingConfig(item);
       const instructions =
         (initial ? request?.instructions : undefined) ??
         draft?.instructions ??
-        (item?.remote ? hostedInstructions : undefined);
+        (item?.remote && !hostedEdited.current
+          ? hostedInstructions
+          : undefined);
       return instructions && item?.adopt
         ? item.adopt({ instructions }, config)
         : config;
@@ -526,15 +536,18 @@ export function AgentCreateDialog({
   /** `item`'s config for the agent, carrying the owner's edits, including an
    * explicit clear, across harnesses. */
   const carried = (item: RegisteredAgentType) => {
-    // A creation request seeds only the first harness, not later choices.
-    const next = seed(item, false);
     const kept =
       update || !type?.carry ? undefined : type.carry(config).instructions;
+    // An owner's edit or clear of hosted instructions outlasts harness choices.
+    if (hostedInstructions && type?.remote && kept !== hostedInstructions)
+      hostedEdited.current = true;
+    // A creation request seeds only the first harness, not later choices.
+    const next = seed(item, false);
     // Unedited hosted instructions stay with hosted harnesses.
     if (hostedInstructions && kept === hostedInstructions) return next;
     const instructions =
       kept ||
-      ((draft || request || (hostedInstructions && type?.remote)) && type?.carry
+      ((draft || request || hostedEdited.current) && type?.carry
         ? ""
         : undefined);
     return instructions !== undefined && item.adopt
