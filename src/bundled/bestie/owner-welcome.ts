@@ -3,8 +3,12 @@ import type { RemoteAgentType } from "../../features/agents/service";
 import type { RelaySession } from "../../features/relay/session";
 import { adoption } from "../../features/agents/adopt-existing-agent";
 import { followProviderName } from "../../features/agents/provider-name";
-import { chooseDefaultAgent } from "../../features/solo/default-agent";
+import {
+  chooseDefaultAgent,
+  savedAgentStore,
+} from "../../features/solo/default-agent";
 import { readView, writeView } from "../../shared/view-state";
+import { rememberFirstAgent } from "./FirstAgentWelcome";
 
 export type OwnerWelcome = NonNullable<RemoteAgentType["welcome"]>;
 
@@ -67,7 +71,7 @@ export function useOwnerWelcome({
       return;
     attempted.add(id);
     void (async () => {
-      const claimed = await welcome
+      const { claimed, unclaimed } = await welcome
         .enqueue({
           pubkey: agent,
           community,
@@ -75,11 +79,11 @@ export function useOwnerWelcome({
           signal: AbortSignal.timeout(WELCOME_TIMEOUT_MS),
         })
         .then(
-          (claim) => claim.agent,
+          (claim) => ({ claimed: claim.agent, unclaimed: false }),
           (reason: unknown) => {
             const adopted = adoption(reason);
             if (!adopted) throw reason;
-            return adopted.pubkey;
+            return { claimed: adopted.pubkey, unclaimed: true };
           },
         );
       followProviderName(scope, claimed);
@@ -89,6 +93,11 @@ export function useOwnerWelcome({
       if (claimed !== agent) {
         if (!(await selectableAfterRefresh(session, claimed)))
           throw new Error("The claimed agent isn't available yet.");
+        // A Bestie chosen meanwhile is newer, and stays.
+        if (savedAgentStore(session, scope).snapshot() !== agent)
+          throw new Error("The Bestie changed.");
+        // Not greeted yet, so its own DM asks for the greeting.
+        if (unclaimed) rememberFirstAgent(scope, claimed);
         await chooseDefaultAgent(session, scope, claimed);
       }
       writeView(scope, receiptKey(agent), channel);

@@ -685,12 +685,37 @@ describe("a first hosted agent", () => {
       await screen.findByRole("textbox", { name: "Message Fizz" }, slow),
     ).toBeVisible();
     expect(reads).toBe(2);
-    expect(f.enqueue).toHaveBeenCalledOnce();
     expect(f.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({ pubkey: pollen, channel: pollenDM }),
     );
+    // Its device never asked for its greeting, so this one does, once.
+    await waitFor(() => expect(f.enqueue).toHaveBeenCalledTimes(2));
+    expect(f.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pubkey: fizz, channel: fizzDM }),
+    );
     expect(providerNamed(f.scope)).toEqual([fizz]);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    cleanup();
+    f.mount();
+    await screen.findByRole("textbox", { name: "Message Fizz" });
+    expect(f.enqueue).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a Bestie chosen while the welcome was pending", async () => {
+    const f = await hostedFirst();
+    let answer!: (reason: unknown) => void;
+    f.enqueue.mockImplementation(
+      () => new Promise((_, reject) => (answer = reject)),
+    );
+    const refresh = vi.spyOn(f.session.agentChoices, "refresh");
+    f.mount();
+    await waitFor(() => expect(f.enqueue).toHaveBeenCalledOnce());
+    act(() => f.choose(libraryOnly));
+    refresh.mockClear();
+    await act(async () => answer(new AdoptExistingAgent(fizz)));
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    await act(async () => {});
+    expect(readView(f.scope, "solo:default-agent", null)).toBe(libraryOnly);
   });
 
   it("asks again on a later visit while the claimed agent is still missing", async () => {
