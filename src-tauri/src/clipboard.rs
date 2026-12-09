@@ -4,23 +4,68 @@ use std::sync::{
     Mutex,
 };
 
+use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use tauri::Manager as _;
 use zeroize::Zeroizing;
 
 #[derive(Default)]
-pub(crate) struct Clipboard(Mutex<Option<arboard::Clipboard>>, Secrets);
+pub(crate) struct Clipboard {
+    board: Mutex<Option<arboard::Clipboard>>,
+    secrets: Secrets,
+    #[cfg(target_os = "macos")]
+    last_checked_change_count: Mutex<Option<isize>>,
+}
 
 /// Counts successful secret copies: only the latest one's timer may clear.
 /// Written on the main thread with the clipboard held.
 #[derive(Default)]
 struct Secrets(AtomicU64);
 
+/// What the main window learns when checking the clipboard on focus: only a
+/// `buzz://` link, never arbitrary clipboard text.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct ClipboardBuzzLink {
+    pub(crate) changed: bool,
+    pub(crate) link: Option<String>,
+}
+
+/// Matches `parseBuzzLink`'s size bound.
+const MAX_BUZZ_LINK_BYTES: usize = 32_768;
+
+/// Extracts a standalone `buzz://` link from clipboard text; non-links and
+/// multi-word text return `None` so arbitrary clipboard contents never cross IPC.
+pub(crate) fn extract_buzz_link(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_BUZZ_LINK_BYTES
+        || trimmed.chars().any(char::is_whitespace)
+        || !trimmed
+            .get(..7)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("buzz://"))
+    {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
 impl Clipboard {
     pub(crate) fn release(&self) {
-        if let Ok(mut clipboard) = self.0.lock() {
+        if let Ok(mut clipboard) = self.board.lock() {
             clipboard.take();
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn record_checked_change_count(&self, count: isize) {
+        if let Ok(mut last) = self.last_checked_change_count.lock() {
+            *last = Some(count);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn last_checked_change_count(&self) -> Option<isize> {
+        self.last_checked_change_count.lock().ok().and_then(|g| *g)
     }
 }
 
@@ -34,7 +79,7 @@ async fn write<R: tauri::Runtime, T: Send + 'static>(
         let result = (|| {
             let state = handle.state::<Clipboard>();
             let mut stored = state
-                .0
+                .board
                 .lock()
                 .map_err(|_| "Clipboard unavailable".to_owned())?;
             if stored.is_none() {
@@ -42,7 +87,13 @@ async fn write<R: tauri::Runtime, T: Send + 'static>(
                     arboard::Clipboard::new().map_err(|_| "Clipboard unavailable".to_owned())?,
                 );
             }
-            set(stored.as_mut().expect("clipboard initialized"), &state.1)
+            let value = set(
+                stored.as_mut().expect("clipboard initialized"),
+                &state.secrets,
+            )?;
+            #[cfg(target_os = "macos")]
+            state.record_checked_change_count(macos::change_count());
+            Ok(value)
         })();
         let _ = send.send(result);
     })
@@ -119,7 +170,7 @@ pub(crate) async fn clipboard_write_text<R: tauri::Runtime>(
             .await;
             return;
         }
-        if app.state::<Clipboard>().1 .0.load(Ordering::SeqCst) != generation {
+        if app.state::<Clipboard>().secrets.0.load(Ordering::SeqCst) != generation {
             return;
         }
         let Some(reading) = Reading::begin(&READING) else {
@@ -147,6 +198,260 @@ pub(crate) async fn clipboard_write_text<R: tauri::Runtime>(
         }
     });
     Ok(())
+}
+
+/// Checks whether the clipboard holds a standalone `buzz://` link, returning
+/// only that link (never arbitrary clipboard text). On macOS 15.4+, respects
+/// pasteboard access behavior and pre-filters with pattern detection so
+/// background reads never trigger a system paste prompt or read non-URL text.
+#[tauri::command]
+pub(crate) async fn clipboard_read_buzz_link<R: tauri::Runtime>(
+    window: tauri::WebviewWindow<R>,
+) -> Result<ClipboardBuzzLink, String> {
+    if window.label() != "main" {
+        return Err("Main window required".into());
+    }
+    let app = window.app_handle();
+    #[cfg(target_os = "macos")]
+    {
+        macos::read_buzz_link(app).await
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = app;
+        let Some(reading) = Reading::begin(&READING) else {
+            return Ok(ClipboardBuzzLink {
+                changed: false,
+                link: None,
+            });
+        };
+        let read = tauri::async_runtime::spawn_blocking(move || {
+            let _reading = reading;
+            arboard::Clipboard::new()
+                .ok()
+                .and_then(|mut board| board.get_text().ok())
+                .and_then(|text| extract_buzz_link(&text))
+        });
+        match tokio::time::timeout(std::time::Duration::from_secs(2), read).await {
+            Ok(Ok(link)) => Ok(ClipboardBuzzLink {
+                changed: true,
+                link,
+            }),
+            _ => Ok(ClipboardBuzzLink {
+                changed: false,
+                link: None,
+            }),
+        }
+    }
+    #[cfg(windows)]
+    {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let handle = app.clone();
+        if app
+            .run_on_main_thread(move || {
+                let link = (|| {
+                    let state = handle.state::<Clipboard>();
+                    let mut stored = state.board.lock().ok()?;
+                    if stored.is_none() {
+                        *stored = Some(arboard::Clipboard::new().ok()?);
+                    }
+                    let text = stored.as_mut()?.get_text().ok()?;
+                    extract_buzz_link(&text)
+                })();
+                let _ = send.send(link);
+            })
+            .is_err()
+        {
+            return Ok(ClipboardBuzzLink {
+                changed: false,
+                link: None,
+            });
+        }
+        match receive.await {
+            Ok(link) => Ok(ClipboardBuzzLink {
+                changed: true,
+                link,
+            }),
+            Err(_) => Ok(ClipboardBuzzLink {
+                changed: false,
+                link: None,
+            }),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use std::{
+        ffi::{c_char, c_void},
+        sync::Mutex,
+        time::Duration,
+    };
+
+    use block2::RcBlock;
+    use objc2::sel;
+    use objc2_app_kit::{NSPasteboard, NSPasteboardAccessBehavior, NSPasteboardTypeString};
+    use objc2_foundation::{NSError, NSObjectProtocol as _, NSSet, NSString};
+    use tauri::Manager as _;
+
+    use super::{extract_buzz_link, Clipboard, ClipboardBuzzLink};
+
+    pub(super) fn change_count() -> isize {
+        NSPasteboard::generalPasteboard().changeCount()
+    }
+
+    fn probable_web_url_pattern() -> Option<&'static NSString> {
+        extern "C" {
+            fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        }
+        const RTLD_DEFAULT: *mut c_void = -2isize as *mut c_void;
+        // SAFETY: when present (macOS 15.4+), the symbol is a constant NSString pointer.
+        unsafe {
+            let symbol = dlsym(
+                RTLD_DEFAULT,
+                c"NSPasteboardDetectionPatternProbableWebURL".as_ptr(),
+            ) as *const *const NSString;
+            symbol.as_ref().and_then(|name| name.as_ref())
+        }
+    }
+
+    fn has_string_type(pb: &NSPasteboard) -> bool {
+        // SAFETY: NSPasteboardTypeString is an AppKit constant available since macOS 10.6.
+        let string_type = unsafe { NSPasteboardTypeString };
+        pb.types()
+            .is_some_and(|types| types.iter().any(|t| &*t == string_type))
+    }
+
+    fn silent_access_allowed(pb: &NSPasteboard) -> bool {
+        if !pb.respondsToSelector(sel!(accessBehavior)) {
+            return true;
+        }
+        pb.accessBehavior() == NSPasteboardAccessBehavior::AlwaysAllow
+    }
+
+    fn read_buzz_string(pb: &NSPasteboard) -> Option<String> {
+        // SAFETY: NSPasteboardTypeString is an AppKit constant available since macOS 10.6.
+        let text = pb.stringForType(unsafe { NSPasteboardTypeString })?;
+        extract_buzz_link(&text.to_string())
+    }
+
+    enum Preflight {
+        Unchanged,
+        NotALink,
+        Done(Option<String>),
+        Detecting {
+            count: isize,
+            rx: tokio::sync::oneshot::Receiver<bool>,
+        },
+    }
+
+    pub(super) async fn read_buzz_link<R: tauri::Runtime>(
+        app: &tauri::AppHandle<R>,
+    ) -> Result<ClipboardBuzzLink, String> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let handle = app.clone();
+        app.run_on_main_thread(move || {
+            let state = handle.state::<Clipboard>();
+            let pb = NSPasteboard::generalPasteboard();
+            let count = pb.changeCount();
+            let step = if state.last_checked_change_count() == Some(count) {
+                Preflight::Unchanged
+            } else if !has_string_type(&pb) {
+                state.record_checked_change_count(count);
+                Preflight::NotALink
+            } else if !silent_access_allowed(&pb) {
+                Preflight::Unchanged
+            } else if let Some(pattern) = pb
+                .respondsToSelector(sel!(detectPatternsForPatterns:completionHandler:))
+                .then(probable_web_url_pattern)
+                .flatten()
+            {
+                let patterns = NSSet::from_slice(&[pattern]);
+                let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
+                let tx = Mutex::new(Some(tx));
+                let block =
+                    RcBlock::new(move |matched: *mut NSSet<NSString>, err: *mut NSError| {
+                        // SAFETY: AppKit passes valid nullable pointers for the duration of the callback.
+                        let is_url =
+                            err.is_null() && !matched.is_null() && unsafe { &*matched }.count() > 0;
+                        if let Ok(mut slot) = tx.lock() {
+                            if let Some(tx) = slot.take() {
+                                let _ = tx.send(is_url);
+                            }
+                        }
+                    });
+                pb.detectPatternsForPatterns_completionHandler(&patterns, &block);
+                Preflight::Detecting { count, rx }
+            } else {
+                state.record_checked_change_count(count);
+                Preflight::Done(read_buzz_string(&pb))
+            };
+            let _ = send.send(step);
+        })
+        .map_err(|_| "Clipboard unavailable".to_owned())?;
+
+        match receive.await {
+            Ok(Preflight::Unchanged) | Err(_) => Ok(ClipboardBuzzLink {
+                changed: false,
+                link: None,
+            }),
+            Ok(Preflight::NotALink) => Ok(ClipboardBuzzLink {
+                changed: true,
+                link: None,
+            }),
+            Ok(Preflight::Done(link)) => Ok(ClipboardBuzzLink {
+                changed: true,
+                link,
+            }),
+            Ok(Preflight::Detecting { count, rx }) => {
+                match tokio::time::timeout(Duration::from_secs(2), rx).await {
+                    Ok(Ok(false)) => {
+                        let handle = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            handle
+                                .state::<Clipboard>()
+                                .record_checked_change_count(count);
+                        });
+                        Ok(ClipboardBuzzLink {
+                            changed: true,
+                            link: None,
+                        })
+                    }
+                    Ok(Ok(true)) => {
+                        let (send, receive) = tokio::sync::oneshot::channel();
+                        let handle = app.clone();
+                        app.run_on_main_thread(move || {
+                            let state = handle.state::<Clipboard>();
+                            let pb = NSPasteboard::generalPasteboard();
+                            let outcome =
+                                if pb.changeCount() != count || !silent_access_allowed(&pb) {
+                                    ClipboardBuzzLink {
+                                        changed: false,
+                                        link: None,
+                                    }
+                                } else {
+                                    state.record_checked_change_count(count);
+                                    ClipboardBuzzLink {
+                                        changed: true,
+                                        link: read_buzz_string(&pb),
+                                    }
+                                };
+                            let _ = send.send(outcome);
+                        })
+                        .map_err(|_| "Clipboard unavailable".to_owned())?;
+                        Ok(receive.await.unwrap_or(ClipboardBuzzLink {
+                            changed: false,
+                            link: None,
+                        }))
+                    }
+                    _ => Ok(ClipboardBuzzLink {
+                        changed: false,
+                        link: None,
+                    }),
+                }
+            }
+        }
+    }
 }
 
 /// On Linux the clipboard owner can be this app's own GTK main loop: a copy
@@ -341,5 +646,24 @@ mod tests {
         assert!(Reading::begin(&FLAG).is_none());
         drop(stuck);
         assert!(Reading::begin(&FLAG).is_some());
+    }
+
+    #[test]
+    fn extracts_only_standalone_buzz_links() {
+        assert_eq!(
+            extract_buzz_link("  buzz://channel/general \n").as_deref(),
+            Some("buzz://channel/general")
+        );
+        assert_eq!(
+            extract_buzz_link("BUZZ://message?channel=abc&id=123").as_deref(),
+            Some("BUZZ://message?channel=abc&id=123")
+        );
+        assert_eq!(extract_buzz_link("https://example.org"), None);
+        assert_eq!(extract_buzz_link("look at buzz://channel/general"), None);
+        assert_eq!(extract_buzz_link("buzz://channel/general\nmore text"), None);
+        assert_eq!(
+            extract_buzz_link(&format!("buzz://{}", "a".repeat(MAX_BUZZ_LINK_BYTES))),
+            None
+        );
     }
 }

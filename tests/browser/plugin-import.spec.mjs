@@ -154,6 +154,8 @@ async function nativeImports(
       invoke: async (command, args) => {
         window.importCalls.push({ command, args });
         if (command === "deep_link_take") return links.splice(0);
+        if (command === "clipboard_read_buzz_link")
+          return { changed: false, link: null };
         if (command === "deep_link_watch") {
           const wireChannel = args.onEvent.toJSON();
           if (

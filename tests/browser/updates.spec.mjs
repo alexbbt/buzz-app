@@ -67,6 +67,8 @@ async function nativeUpdater(
           if (command === "update_channels") return channels;
           if (command === "deep_link_take") return [];
           if (command === "deep_link_watch") return;
+          if (command === "clipboard_read_buzz_link")
+            return { changed: false, link: null };
           if (command === "plugin_catalog")
             return {
               status: "ready",

@@ -29,6 +29,10 @@ import {
   bindDeepLinks,
   createRejectedLinks,
 } from "../features/navigation/deep-links";
+import {
+  bindClipboardLinks,
+  createClipboardLinks,
+} from "../features/navigation/clipboard-links";
 import { bindSearchUsage } from "../features/search/usage";
 import {
   communityDestination,
@@ -406,13 +410,17 @@ export function createServices() {
   // OS deep links; a no-op in the browser build. Invite admission remains in
   // the join dialog, never in navigation or the native queue.
   const rejectedLinks = createRejectedLinks();
+  const clipboardLinks = createClipboardLinks();
   const deepLinks = {
     ...navigationHost,
     invite: invites.open,
     firstRun: invites.firstRun,
     authorize: externalApps.open,
     rejected: rejectedLinks.reject,
-    accepted: () => rejectedLinks.clear(),
+    accepted: () => {
+      rejectedLinks.clear();
+      clipboardLinks.clear();
+    },
     // As the router decides: Inbox waits on startup and its own activation.
     inbox: {
       status: () =>
@@ -446,6 +454,7 @@ export function createServices() {
     },
   };
   ctx.effect(() => bindDeepLinks(deepLinks, communities));
+  ctx.effect(() => bindClipboardLinks(clipboardLinks, communities));
   // Search ranks places by how often and how recently they were opened.
   ctx.effect(() =>
     bindSearchUsage(navigation, () => {
@@ -505,6 +514,7 @@ export function createServices() {
     communityUnreads,
     invites,
     rejectedLinks,
+    clipboardLinks,
     deepLinks,
     externalApps,
     appearance,

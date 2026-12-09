@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { writeClipboardRichText } from "./clipboard";
+import {
+  clearLastCopiedBuzzLink,
+  lastCopiedBuzzLink,
+  readClipboardBuzzLink,
+  writeClipboardRichText,
+  writeClipboardSecret,
+  writeClipboardText,
+} from "./clipboard";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -33,6 +40,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  clearLastCopiedBuzzLink();
   vi.restoreAllMocks();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
@@ -93,4 +101,47 @@ it("surfaces a refused rich write without silently replacing it with another wri
     writeClipboardRichText("Keep bold", "<strong>Keep bold</strong>"),
   ).rejects.toBe(denied);
   expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+});
+
+it("records the last buzz:// link copied by Buzz and clears it on non-link or secret copies", async () => {
+  const link = "buzz://channel/general";
+  await writeClipboardText(`  ${link}  `);
+  expect(lastCopiedBuzzLink()).toBe(link);
+
+  await writeClipboardText("ordinary text");
+  expect(lastCopiedBuzzLink()).toBeNull();
+
+  await writeClipboardRichText(
+    "BUZZ://channel/general",
+    `<a href="${link}">#general</a>`,
+  );
+  expect(lastCopiedBuzzLink()).toBe(link);
+
+  await writeClipboardSecret("nsec1secret");
+  expect(lastCopiedBuzzLink()).toBeNull();
+});
+
+it("does not overwrite the remembered link when a copy fails", async () => {
+  await writeClipboardText("buzz://channel/general");
+  vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(
+    new Error("denied"),
+  );
+  await expect(writeClipboardText("other text")).rejects.toThrow("denied");
+  expect(lastCopiedBuzzLink()).toBe("buzz://channel/general");
+});
+
+it("reads clipboard buzz links only through the desktop host", async () => {
+  expect(await readClipboardBuzzLink()).toBeNull();
+  expect(invoke).not.toHaveBeenCalled();
+
+  vi.mocked(isTauri).mockReturnValue(true);
+  vi.mocked(invoke).mockResolvedValueOnce({
+    changed: true,
+    link: "buzz://channel/general",
+  });
+  expect(await readClipboardBuzzLink()).toEqual({
+    changed: true,
+    link: "buzz://channel/general",
+  });
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("clipboard_read_buzz_link");
 });
