@@ -41,6 +41,7 @@ import { setDefaultAgent } from "../../features/solo/default-agent";
 import { setThreadPlacementPreference } from "../../features/messages/thread-preferences";
 import { readView, writeView } from "../../shared/view-state";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
+import { providerNamed } from "../../features/agents/provider-name";
 import { rememberFirstAgent } from "./FirstAgentWelcome";
 import type { OwnerWelcome } from "./owner-welcome";
 import { PinnedBestie } from "./PinnedBestie";
@@ -602,6 +603,7 @@ describe("a first hosted agent", () => {
     f.mount();
     await screen.findByRole("textbox", { name: "Message Pollen" });
     await waitFor(() => expect(f.enqueue).toHaveBeenCalledOnce());
+    await waitFor(() => expect(providerNamed(f.scope)).toEqual([pollen]));
     expect(f.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({
         pubkey: pollen,
@@ -660,6 +662,7 @@ describe("a first hosted agent", () => {
     ).toBeVisible();
     expect(reads).toBe(2);
     expect(f.enqueue).toHaveBeenCalledOnce();
+    expect(providerNamed(f.scope)).toEqual([fizz]);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 

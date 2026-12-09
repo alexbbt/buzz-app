@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Agents } from "../../features/agents/service";
 import { useAgentChoices } from "../../features/agents/use-choices";
 import { useAgents } from "../../features/agents/react";
+import { followProviderName } from "../../features/agents/provider-name";
 import { useNamesRevision } from "../../features/identity-names/react";
 import { matchPerson, peopleSearch } from "../../features/search/person-match";
 import { avatarMedia } from "../../shared/avatar-source";
@@ -270,6 +271,7 @@ export function BestieChooser({
                     const claimed = await claimedAgent().finally(() =>
                       setClaiming(false),
                     );
+                    if (claimed) followProviderName(scope, claimed.agent);
                     if (claimed?.here) return void choose(claimed.agent);
                     if (claimed) {
                       setCreated(claimed.agent);

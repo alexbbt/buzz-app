@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import type { RemoteAgentType } from "../../features/agents/service";
 import type { RelaySession } from "../../features/relay/session";
+import { followProviderName } from "../../features/agents/provider-name";
 import { chooseDefaultAgent } from "../../features/solo/default-agent";
 import { readView, writeView } from "../../shared/view-state";
 
@@ -70,6 +71,7 @@ export function useOwnerWelcome({
         channel,
         signal: AbortSignal.timeout(WELCOME_TIMEOUT_MS),
       });
+      followProviderName(scope, claim.agent);
       // Done once this device converged on the claimed agent. Otherwise a later
       // visit asks again: the provider keeps one claim, so repeating is safe.
       if (claim.agent !== agent) {

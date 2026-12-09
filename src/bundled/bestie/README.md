@@ -274,6 +274,11 @@ available; if it never appears, the DM stays and this device asks again on a
 later visit. This converges devices on one DM; it does not stop two devices
 that both read before either claims from each creating an agent. The one that
 lost the race is left as it is, and the owner can delete it.
+The agent the claim names is then shown, here and in Agents, under the name its
+provider publishes in its verified profile, so a rename by reply or later
+follows; this is its name only, kept on this device, nothing is written to its
+listing, and the listing's name shows while no valid profile is read. Other
+agents are unaffected.
 Otherwise **Choose your bestie agent** lets the owner search eligible existing
 agents with avatars, names and short public-key labels, or open the same form.
 Known hosted agents and agents on another device remain eligible, but require

@@ -1,4 +1,5 @@
 import { createHuddleVoices } from "../huddle/voice";
+import { followProviderName } from "./provider-name";
 import type { McpList } from "./mcp-servers";
 import type { RelayData } from "../relay/service";
 import { AcpProcess } from "../agent-harness/acp/process";
@@ -16682,6 +16683,67 @@ it("renames a hosted agent through its provider and relists it; its settings are
   await expect(service.save(hostedKey, { config: {} })).rejects.toThrow(
     /through its provider/,
   );
+});
+
+it("shows a followed hosted agent under its newest verified profile name, writing no listing", async () => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  });
+  vi.stubGlobal("window", {
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  try {
+    const known = new Map<string, { name: string }>();
+    const listeners = new Set<() => void>();
+    const publish = (pubkey: string, name?: string) => {
+      if (name) known.set(pubkey, { name });
+      else known.delete(pubkey);
+      for (const listener of listeners) listener();
+    };
+    const { service, plugin } = await setup({
+      extend: ({ session }) => {
+        Object.assign(session, {
+          profiles: {
+            snapshot: () => new Map(known),
+            subscribe: (listener: () => void) => {
+              listeners.add(listener);
+              return () => listeners.delete(listener);
+            },
+            ensure: vi.fn(async () => {}),
+          },
+        });
+      },
+    });
+    const { type, remote } = cloud();
+    plugin.agents.register(type);
+    const other = "d".repeat(64);
+    await service.create({ type: "example/cloud", name: "My agent" });
+    remote.provision.mockResolvedValueOnce({ pubkey: other });
+    await service.create({ type: "example/cloud", name: "Helper" });
+    await settle();
+    const listings = records.publish.mock.calls.length;
+    const name = (pubkey: string) => service.find(pubkey)?.name;
+    publish(hostedKey, "Juniper");
+    publish(other, "Different");
+    expect([name(hostedKey), name(other)]).toEqual(["My agent", "Helper"]);
+    followProviderName(`https://relay.example.test:${viewer}`, hostedKey);
+    expect([name(hostedKey), name(other)]).toEqual(["Juniper", "Helper"]);
+    // The Bestie choices and shortcut read this same snapshot.
+    expect(
+      service.local().hosted?.find((agent) => agent.pubkey === hostedKey)?.name,
+    ).toBe("Juniper");
+    publish(hostedKey, "Sunny");
+    expect(name(hostedKey)).toBe("Sunny");
+    publish(hostedKey);
+    expect(name(hostedKey)).toBe("My agent");
+    expect(records.publish).toHaveBeenCalledTimes(listings);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("refuses to remove a hosted agent's picture, but still renames one that has none", async () => {
