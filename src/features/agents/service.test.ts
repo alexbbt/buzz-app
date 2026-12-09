@@ -2826,6 +2826,38 @@ describe("a plugin's wake", () => {
         expect(f.activity.reader.work()[0]?.replyPreview).toBe(
           "Preview is ready",
         );
+        // An edit of the previewed reply shows its new text, still as a
+        // brief; an edit of an earlier reply leaves the preview alone.
+        await delivery?.agent.publish({
+          kind: 40003,
+          content: "Preview is live\n\n## Details\n\nLong write-up",
+          tags: [
+            ["h", channel],
+            ["e", brief?.id ?? ""],
+          ],
+        });
+        await delivery?.agent.publish({
+          kind: 40003,
+          content: "Please approve it now",
+          tags: [
+            ["h", channel],
+            ["e", reply?.id ?? ""],
+          ],
+        });
+        expect(f.activity.reader.work()[0]?.replyPreview).toBe(
+          "Preview is live",
+        );
+        // Deleting it leaves no reply to preview, so the alert says done.
+        await delivery?.agent.publish({
+          kind: 5,
+          content: "",
+          tags: [
+            ["h", channel],
+            ["e", brief?.id ?? ""],
+            ["k", "9"],
+          ],
+        });
+        expect(f.activity.reader.work()[0]).not.toHaveProperty("replyPreview");
         const target = completionTarget(work, {
           viewer,
           communityOrigin: "https://buzz.example",

@@ -376,6 +376,22 @@ it("keeps a long reply's spoiler hidden in its completion alert", () => {
   expect(completionBody(done)).not.toContain("PRIVATE_REPLY");
 });
 
+it("follows an edit or delete of the reply its completion alert previews", () => {
+  const activity = createLocalAgentActivity();
+  const work = activity.begin(request());
+  work.reply("first", true, "First draft");
+  work.reply(reply, true, "Working on it…");
+  work.revise("first", "First draft, fixed");
+  expect(activity.reader.work()[0]?.replyPreview).toBe("Working on it…");
+  work.revise(reply, "Shipped the fix");
+  expect(activity.reader.work()[0]?.replyPreview).toBe("Shipped the fix");
+  work.revise(reply);
+  expect(activity.reader.work()[0]).not.toHaveProperty("replyPreview");
+  // A later edit of the deleted reply can't bring it back.
+  work.revise(reply, "Shipped the fix again");
+  expect(activity.reader.work()[0]).not.toHaveProperty("replyPreview");
+});
+
 it("keeps fresh reply correlations when retry replaces the failed attempt", () => {
   vi.useFakeTimers();
   vi.setSystemTime(1_780_000_000_000);

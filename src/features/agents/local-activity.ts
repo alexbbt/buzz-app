@@ -353,6 +353,9 @@ export function createLocalAgentActivity() {
           : input.sourceRootId;
       let accepted = false;
       let invocationRoute: InvocationSubthread | undefined;
+      /** The reply `replyPreview` was taken from, so an edit or delete of it
+       * can change what the completion alert shows. */
+      let previewSource: string | undefined;
       const retain = (item: LocalVisibleMessage) => {
         const omitted = omissions.get(id) ?? { messages: 0, characters: 0 };
         // Each work entry and each emitted conversation have the same bounds.
@@ -717,6 +720,7 @@ export function createLocalAgentActivity() {
               : {};
           if (current.replyMessages?.some((item) => item.id === messageId)) {
             if (userVisible && !current.hasUserVisibleReply) {
+              if (shown.replyPreview) previewSource = messageId;
               entries.set(
                 id,
                 Object.freeze({
@@ -751,6 +755,7 @@ export function createLocalAgentActivity() {
               ...shown,
             }),
           );
+          if (shown.replyPreview) previewSource = messageId;
           clearTimeout(replyTimers.get(id));
           const oldest = replyMessages[0];
           if (oldest)
@@ -764,6 +769,26 @@ export function createLocalAgentActivity() {
                 ),
               ),
             );
+          publish();
+        },
+        /** The agent edited (`preview`) or deleted (none) one of its messages:
+         * when the alert previews it, show the new text, or no reply. */
+        revise: (messageId: string, preview?: string) => {
+          const current = entries.get(id);
+          if (!current || previewSource !== messageId) return;
+          const { replyPreview: _old, ...rest } = current;
+          if (!preview?.trim()) previewSource = undefined;
+          entries.set(
+            id,
+            Object.freeze(
+              preview?.trim()
+                ? {
+                    ...rest,
+                    replyPreview: preview.slice(0, REPLY_PREVIEW_LIMIT),
+                  }
+                : rest,
+            ),
+          );
           publish();
         },
         // Keep the exact request outcome after the harness acknowledges a
