@@ -151,6 +151,9 @@ export type ComposerInputElement = HTMLDivElement & {
   ): boolean;
   toggleFormat(format: ComposerFormat): void;
   insertLineBreak(kind?: "paragraph" | "hard"): boolean;
+  /** Turn an emoticon such as `:D` that ends right at the caret into its
+   * emoji, as typing Space after it does; one undo step. */
+  convertEmoticon(): boolean;
   /** The link edit for the selection, or for the link at a node of the
    * editor, such as one a context menu was opened on. */
   editLink(at?: Node): ComposerLinkEdit | null;
