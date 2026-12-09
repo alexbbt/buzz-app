@@ -3914,7 +3914,9 @@ export function EditableInput({
           ) : host.resource ? (
             <>
               <span className="sr-only">Resource: </span>
-              <span className={styles.resource}>{host.resource.label}</span>
+              {decoration?.content ?? (
+                <span className={styles.resource}>{host.resource.label}</span>
+              )}
             </>
           ) : (
             (decoration?.content ?? host.source)
