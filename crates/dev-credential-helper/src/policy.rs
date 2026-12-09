@@ -137,6 +137,8 @@ pub fn allowed(operation: Operation, service: &str, account: &str) -> bool {
         // The release build's sign-ins, for `me`: read only, like its key.
         "xyz.block.buzz.desktop.federated-session" => operation == Read && hex64(account),
         "xyz.block.buzz.desktop.federated-session.debug" => hex64(account),
+        // `me`'s own sign-ins, apart from plain debug builds'.
+        "xyz.block.buzz.desktop.federated-session.debug-me" => hex64(account),
         "xyz.block.buzz.desktop.jev-key.debug" | "dev.local.buzz.foundation.jev-key.debug" => {
             account == "typesafe"
         }
@@ -234,6 +236,11 @@ mod tests {
             (
                 Delete,
                 "xyz.block.buzz.desktop.federated-session.debug",
+                hex.as_str(),
+            ),
+            (
+                Replace,
+                "xyz.block.buzz.desktop.federated-session.debug-me",
                 hex.as_str(),
             ),
             (
@@ -342,6 +349,11 @@ mod tests {
             (
                 Read,
                 "xyz.block.buzz.desktop.federated-session.debug",
+                "human",
+            ),
+            (
+                Read,
+                "xyz.block.buzz.desktop.federated-session.debug-me",
                 "human",
             ),
             (Read, "xyz.block.buzz.desktop.jev-key", "typesafe"),

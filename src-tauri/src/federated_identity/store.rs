@@ -11,11 +11,19 @@ use zeroize::{Zeroize, Zeroizing};
 /// Not keyed by app identifier: like the human key, every Buzz copy of this
 /// flavour shares each server's session per profile, and Sign out of Buzz
 /// erases them all.
-pub(crate) const SERVICE: &str = if cfg!(debug_assertions) {
-    "xyz.block.buzz.desktop.federated-session.debug"
-} else {
-    RELEASE_SERVICE
-};
+///
+/// `just desktop me` keeps its own: plain debug builds never open the copies
+/// it makes of Buzz.app's sign-ins, so they can't end Buzz.app's sessions.
+pub(crate) fn service() -> &'static str {
+    service_for(buzz_credential_store::reads_release_human())
+}
+fn service_for(me: bool) -> &'static str {
+    match (cfg!(debug_assertions), me) {
+        (false, _) => RELEASE_SERVICE,
+        (true, false) => "xyz.block.buzz.desktop.federated-session.debug",
+        (true, true) => "xyz.block.buzz.desktop.federated-session.debug-me",
+    }
+}
 /// Buzz.app's, which `just desktop me` reads but never writes (`SecureStore::release`).
 const RELEASE_SERVICE: &str = "xyz.block.buzz.desktop.federated-session";
 const MAX_BUNDLE: usize = 1024 * 1024;
@@ -126,17 +134,17 @@ fn error(error: buzz_credential_store::Error) -> &'static str {
     }
 }
 
-/// The OS secure items under `SERVICE`.
+/// The OS secure items under `service()`.
 #[cfg(not(test))]
 mod items {
-    use super::{error, SERVICE};
+    use super::{error, service};
     use std::path::Path;
     use zeroize::Zeroizing;
     pub(super) fn read(
         _: &Path,
         account: &str,
     ) -> Result<Option<Zeroizing<Vec<u8>>>, &'static str> {
-        read_in(SERVICE, account)
+        read_in(service(), account)
     }
     /// Buzz.app's item, for `just desktop me`.
     pub(super) fn read_release(
@@ -162,11 +170,11 @@ mod items {
         expected: Option<&[u8]>,
         replacement: Option<&[u8]>,
     ) -> Result<(), &'static str> {
-        buzz_credential_store::compare_session(SERVICE, account, expected, replacement)
+        buzz_credential_store::compare_session(service(), account, expected, replacement)
             .map_err(error)
     }
     pub(super) fn delete(_: &Path, account: &str) -> Result<(), &'static str> {
-        match buzz_credential_store::delete_session(SERVICE, account) {
+        match buzz_credential_store::delete_session(service(), account) {
             Ok(()) | Err(buzz_credential_store::Error::Absent) => Ok(()),
             Err(value) => Err(error(value)),
         }
@@ -287,7 +295,7 @@ impl SecureStore {
             .transpose()?;
         Ok(Self {
             account,
-            root: root()?,
+            root: root_for(me)?,
             bundled: BUNDLED,
             release,
         })
@@ -658,8 +666,11 @@ pub(crate) fn agent_grant_key(account: &str, owner: &str, agent: &str) -> String
 }
 
 pub(crate) fn root() -> Result<PathBuf, &'static str> {
+    root_for(buzz_credential_store::reads_release_human())
+}
+fn root_for(me: bool) -> Result<PathBuf, &'static str> {
     dirs::data_dir()
-        .map(|path| path.join(format!(".{SERVICE}")))
+        .map(|path| path.join(format!(".{}", service_for(me))))
         .ok_or("storage-unavailable")
 }
 
@@ -715,7 +726,22 @@ pub(crate) fn remove_all(root: PathBuf) -> Result<(), String> {
         }
         // The boot owner's durable pending sign-out fences all app activity.
         items::delete(&root, account)?;
-        fs::remove_file(path).map_err(|_| "Federated session index removal failed")?;
+        fs::remove_file(&path).map_err(|_| "Federated session index removal failed")?;
+        // With its records gone, so are their refusals: a busy or failed
+        // sign-out leaves one, which in `me` would refuse Buzz.app's same
+        // session once the next launch reads it again.
+        let refusals = fs::read_dir(&root).map_err(|_| "Federated session removal failed")?;
+        for refusal in refusals.flatten() {
+            let name = refusal.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(&format!("{account}.")) && name.ends_with(".refused") {
+                match fs::remove_file(refusal.path()) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => return Err("Federated session removal failed".into()),
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -1150,8 +1176,8 @@ mod tests {
         let account = "ab".repeat(32);
         for me in [false, true] {
             let store = SecureStore::open_as(account.clone(), me).unwrap();
-            assert_eq!(store.root, root().unwrap());
-            assert!(store.root.ends_with(format!(".{SERVICE}")));
+            assert_eq!(store.root, root_for(me).unwrap());
+            assert!(store.root.ends_with(format!(".{}", service_for(me))));
             assert_eq!(
                 store.release,
                 me.then(|| dirs::data_dir()
@@ -1159,7 +1185,14 @@ mod tests {
                     .join(".xyz.block.buzz.desktop.federated-session"))
             );
         }
-        assert_ne!(SERVICE, RELEASE_SERVICE);
+        // Plain debug never opens `me`'s copies, so it can't end Buzz.app's
+        // sessions or forget what `me` retired.
+        let services = [service_for(false), service_for(true), RELEASE_SERVICE];
+        assert!(services
+            .iter()
+            .all(|one| services.iter().filter(|other| *other == one).count() == 1));
+        assert_eq!(service(), service_for(false));
+        assert_eq!(root().unwrap(), root_for(false).unwrap());
     }
 
     #[test]
@@ -1298,17 +1331,23 @@ mod tests {
         assert!(me.release_holds(&revision));
         assert!(!me.release_holds(&uuid::Uuid::new_v4().to_string()));
 
-        // Sign out of Buzz erases only this copy, and reads Buzz.app's again.
+        // Sign out of Buzz erases only this copy, and reads Buzz.app's again,
+        // even after a sign-out here that left its refusal behind.
+        me.refuse(&revision).unwrap();
+        let unrelated = debug
+            .path()
+            .join(format!("{}.{revision}.refused", "cd".repeat(32)));
+        fs::write(&unrelated, &revision).unwrap();
         remove_all(debug.path().into()).unwrap();
         assert_eq!(item(&app, &app.account), saved);
         assert!(release
             .path()
             .join(format!("{}.record", app.account))
             .exists());
-        assert_eq!(
-            me.load().unwrap().0.map(|raw| raw.to_vec()),
-            Some(session.clone())
-        );
+        let (raw, refusal) = me.load().unwrap();
+        assert_eq!(raw.map(|raw| raw.to_vec()), Some(session.clone()));
+        assert_eq!(refusal, None);
+        assert!(unrelated.exists());
     }
 
     #[test]
