@@ -349,6 +349,34 @@ test("See all fills the sidebar with pinned and unpinned plugin pages", async ({
     "Reminders",
   ]);
   await expect(actions).toBeHidden();
+
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: viewport.width, height: 320 });
+  const list = page.locator("[data-sidebar-page-rows]");
+  const firstPinned = row("Drafts & sent");
+  const firstBox = await firstPinned.boundingBox();
+  const backBox = await back.boundingBox();
+  if (!firstBox || !backBox)
+    throw new Error("Expected a row and the Plugins header");
+  // Put the clipped first row behind the header, where it could still accept a drop.
+  await list.evaluate(
+    (element, distance) => {
+      element.scrollTop += distance;
+    },
+    firstBox.y + firstBox.height / 2 - (backBox.y + backBox.height / 2),
+  );
+  await expect(firstPinned).not.toBeInViewport({ ratio: 0.5 });
+  // Keep auto-scroll from moving the clipped row while the pointer crosses the top edge.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+  await dragBetween(page, row("Agents"), back);
+  await page.clock.resume();
+  await page.clock.runFor(100);
+  await expect(pinnedOrder).toHaveText([
+    "Drafts & sent",
+    "Agents",
+    "Reminders",
+  ]);
+  await page.setViewportSize(viewport);
   await back.press("Enter");
   await expect(seeAll).toBeFocused();
   await expect(back).toHaveCount(0);

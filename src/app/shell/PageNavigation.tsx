@@ -277,12 +277,26 @@ export function PageNavigation({
         const from = pluginFor(args.active.id);
         if (!from) return [];
         const group = groupFor(from);
+        const viewport = args.droppableContainers
+          .find(({ id }) => id === args.active.id)
+          ?.node.current?.closest("[data-sidebar-page-rows]")
+          ?.getBoundingClientRect();
+        const pointer = args.pointerCoordinates;
+        // Scrolled rows stay mounted behind the Plugins header.
+        const insideViewport =
+          !viewport ||
+          (pointer &&
+            pointer.x >= viewport.left &&
+            pointer.x <= viewport.right &&
+            pointer.y >= viewport.top &&
+            pointer.y <= viewport.bottom);
         return pointerWithin({
           ...args,
           droppableContainers: args.droppableContainers.filter(
             ({ id, node }) => {
               if (node.current?.inert) return false;
               if (id === overflowDropId) return true;
+              if (!insideViewport) return false;
               const canCross =
                 !!reorderOverflow && (group === overflowIds || !!unpinWithUndo);
               if (id === pinBoundaryId) return canCross;
