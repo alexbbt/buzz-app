@@ -3,6 +3,7 @@ import type { DetailsState } from "./DetailsMessage";
 import { AgentConnectionSetup } from "../agents/AgentConnectionSetup";
 import { detailsSheetOverlap, useComposerScope } from "./composer-overlay";
 import { TypingIndicator, useLiveConversationAgents } from "./TypingIndicator";
+import { useLatestMessageName } from "../conversation/typing-presentation";
 import { ActivityGroupPreview } from "./ActivityGroupPreview";
 import { RelayedRunPreview } from "./RelayedRunPreview";
 import { relayedRuns } from "./activity-groups";
@@ -25,6 +26,7 @@ import {
 import { DayDivider } from "./MessageTimestamp";
 import type {
   ConversationExtensions,
+  ConversationKind,
   ConversationWorkspaceProps,
 } from "../conversation/contracts";
 import type { RelaySession } from "../relay/session";
@@ -47,6 +49,7 @@ import { MessageContextMenus } from "./MessageActionBar";
 import {
   continuesMessageGroup,
   newestRow,
+  latestConversationMessage,
   publicMessageNeighbor,
 } from "./message-grouping";
 import { calendarDay } from "../../shared/datetime";
@@ -72,7 +75,10 @@ import {
 } from "./use-reading";
 import { useTrailingSheet } from "./use-trailing-sheet";
 import { useMessageReveal } from "./use-message-reveal";
+import { useArrivalAnnouncement } from "./ArrivalAnnouncement";
+import { useComposerWrites } from "./composer-writes";
 import { useMessageLinkOffer } from "./use-message-link-offer";
+import { glideTarget, useWheelSmoothing } from "./wheel-smoothing";
 import type { PageNavigation } from "../navigation/service";
 import { messageViewKey } from "./view-key";
 import { useKnownAgentPubkeys } from "../agents/use-known";
@@ -87,6 +93,7 @@ import {
 } from "./history-prefetch";
 import { useMessageSelection } from "./use-message-selection";
 import { useMessageVisit } from "./MessageManagement";
+import { useReplyHold } from "./reply-hold";
 
 // Native upward scrolling can start on a focused message link or button.
 // Inner scrollports own the key while they can move. At their top boundary,
@@ -186,6 +193,12 @@ function afterIdle(callback: () => void) {
 // above the reader so a fling on open stays inside loaded rows.
 const FILL_PAGES = 5;
 const READ_AHEAD_SCREENS = 6;
+/** Within the reach of bottom follow. A mouse-wheel glide is judged where it
+ * will come to rest, as its native notch would have landed in one frame. */
+function nearBottom(element: HTMLElement) {
+  const top = glideTarget(element) ?? element.scrollTop;
+  return latestScrollTop(element) - top < 80;
+}
 // A row's content sits below its day divider and byline, and its virtual item
 // adds group spacing. All depend on the row before it, so older rows landing
 // above can remove them. Offsets of the content from the row and item tops.
@@ -256,7 +269,7 @@ function positionAt(
     }) ??
     mounted.find((candidate) => candidate.getBoundingClientRect().bottom > top);
   return {
-    bottom: latestScrollTop(element) - element.scrollTop < 80,
+    bottom: nearBottom(element),
     ...(row?.dataset.messageId
       ? {
           anchor: {
@@ -292,6 +305,8 @@ export type ChannelTimelineProps = {
   chatPresentation?: boolean | undefined;
   /** False: rows open existing threads but offer none to start; see MessageRow. */
   startsThreads?: boolean | undefined;
+  /** For details policies; see MessageRow. */
+  conversationKind?: ConversationKind | undefined;
   onOpenLink(url: string, origin?: MessageLinkOrigin): boolean;
   canOpenLink?: ((target: string) => boolean) | undefined;
   revealMessageId?: string | undefined;
@@ -360,6 +375,7 @@ function Timeline({
   onOpenMediaReview,
   chatPresentation = false,
   startsThreads = true,
+  conversationKind,
 }: ChannelTimelineProps) {
   // Links outside a message row, such as profiles in a membership notice or an
   // activity preview, open over this conversation's view, as a row's do.
@@ -845,7 +861,7 @@ function Timeline({
   const [expandedActivity, setExpandedActivity] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  // Holders are counted per row: a report notice and an image viewer can hold
+  // Holders are counted per row: playing media and an image viewer can hold
   // the same row, and releasing one must not drop the other's pin.
   const [pinnedIds, setPinnedIds] = useState<ReadonlyMap<string, number>>(
     () => new Map(),
@@ -886,12 +902,6 @@ function Timeline({
     const request = presentation.replyRequests.get(id);
     return request ? rowById(request) : undefined;
   };
-  const liveAgents = useLiveConversationAgents(
-    queries,
-    channelId,
-    undefined,
-    false,
-  );
   // Back/Forward to a link's visit returns to where the reader left it instead
   // of replaying the link, unless that place can no longer be shown.
   const [lostPlace, setLostPlace] = useState<AbortSignal>();
@@ -907,6 +917,18 @@ function Timeline({
       : undefined);
   const rows = chronologicalRows;
   const lastPublicMessage = publicMessageNeighbor(rows, rows.length, -1);
+  // The working cue skips membership notes: one landing mid-turn, such as an
+  // agent's addition to a new chat, must not show the same work twice.
+  const cueMessageId = latestConversationMessage(rows)?.id;
+  // The composer's working status follows the same latest message as the cue.
+  useLatestMessageName(queries, channelId, undefined, cueMessageId);
+  const liveAgents = useLiveConversationAgents(
+    queries,
+    channelId,
+    undefined,
+    false,
+    cueMessageId,
+  );
   const intent = useRef(0);
   // Keep expansion pending with scroll restoration until the saved row arrives.
   // Any newer reader intent cancels both, even before the next history update.
@@ -1006,6 +1028,7 @@ function Timeline({
       : [],
   );
   const scroller = useRef<HTMLElement>(null);
+  useWheelSmoothing(scroller, intent);
   const edge = useRef<HTMLDivElement>(null);
   const activityTail = useRef<HTMLDivElement>(null);
   // The trailing card scrolls in its own sheet over the history's end; rows
@@ -1151,8 +1174,10 @@ function Timeline({
   latestPublicId.current = lastPublicMessage?.id;
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
+  // Only the latest message is placed: an older row that opens on its own,
+  // such as one remounting during a scroll, must not take its place.
   const openedDetails = useCallback((id: string) => {
-    autoOpened.current = id;
+    if (id === latestPublicId.current) autoOpened.current = id;
   }, []);
   // Rows the list unmounts come back expanded or folded as they were left.
   const [detailsState] = useState(() => new Map<string, DetailsState>());
@@ -1191,6 +1216,35 @@ function Timeline({
   const roomGap = useRef<number | undefined>(undefined);
   // A held pointer can drag the scrollbar without directional input events.
   const pointerHeld = useRef(false);
+  // A reply-hold release remounts the composer below the history, and the
+  // browser can clamp a history near its end while it lays out the new one,
+  // with no size change for an observer to see. A reader who follows the end
+  // keeps their distance from it; a reader who scrolled further keeps their
+  // place.
+  const replyHeld = useReplyHold().held;
+  const wasHeld = useRef(replyHeld);
+  useLayoutEffect(() => {
+    const released = wasHeld.current && !replyHeld;
+    wasHeld.current = replyHeld;
+    const element = scroller.current;
+    if (!released || !element || !follow.current || !settled.current) return;
+    const end = () =>
+      latestScrollTop(element) + roomFollowOffset(element, roomGap.current);
+    // Measured before the remount, which lands in a later commit.
+    const distance = Math.max(0, end() - element.scrollTop);
+    layoutCorrection.current = true;
+    const restore = () => {
+      if (!follow.current || !settled.current || !layoutCorrection.current)
+        return;
+      const top = end() - distance;
+      if (Math.abs(element.scrollTop - top) > 1) element.scrollTop = top;
+    };
+    // The composer remounts in the commit that follows this one, before
+    // paint; the next frame catches a remount that lands later.
+    queueMicrotask(restore);
+    const frame = requestAnimationFrame(restore);
+    return () => cancelAnimationFrame(frame);
+  }, [replyHeld]);
   // The intent under which reader input last ended: a press in history was
   // released, or scrolling finished with no press held.
   const inputEnded = useRef<number | undefined>(undefined);
@@ -1301,7 +1355,7 @@ function Timeline({
     [rows],
   );
   const updateJumpToLatest = useCallback((element: HTMLElement) => {
-    const bottom = latestScrollTop(element) - element.scrollTop < 80;
+    const bottom = nearBottom(element);
     setShowJumpToLatest(!bottom);
     if (bottom) setNewMessageCount(0);
   }, []);
@@ -1439,6 +1493,31 @@ function Timeline({
     navigation?.target.kind === "conversation" &&
     navigation.target.panel === "members"
   );
+  // A composer-focused opening leaves its own reveal's focus to the composer,
+  // when the conversation has one to take it, and reads the message out instead.
+  const { readingOnly } = useComposerWrites(
+    queries,
+    channelId,
+    chatPresentation,
+  );
+  const composerTakesFocus =
+    navigation?.focus === "composer" &&
+    targetSignal === navigation.signal &&
+    !composerless &&
+    !readingOnly;
+  const [announce, arrivalAnnouncement] = useArrivalAnnouncement(
+    useCallback(
+      (id: string) => rows.find((row) => row.id === id)?.content,
+      [rows],
+    ),
+  );
+  // Once the person moved focus themselves, the message is theirs to find.
+  const announceArrival = useCallback(
+    (row: HTMLElement) => {
+      if (!navigation?.interrupted) announce(row);
+    },
+    [navigation, announce],
+  );
   const linkMessage =
     navigation?.target.kind === "conversation"
       ? navigation.target.messageId
@@ -1470,8 +1549,10 @@ function Timeline({
   }, [navigation, offerMessageLinks, offeringLink, verifiedRoot]);
   useMessageReveal({
     scroller,
-    focus: focusesTarget && inlineTarget?.focus !== false,
+    focus:
+      focusesTarget && inlineTarget?.focus !== false && !composerTakesFocus,
     mark: focusesTarget,
+    arrived: composerTakesFocus ? announceArrival : undefined,
     settled,
     messageId: targetId,
     signal: targetSignal,
@@ -2714,7 +2795,7 @@ function Timeline({
           // to preserve; shifting then can freeze its initial empty range.
           shift={prepend && !!handle.current?.viewportSize}
           bufferSize={1600}
-          // Reflow must not evict the focused control or a row's open report.
+          // Reflow must not evict the focused control or a pinned row.
           keepMounted={keptIndices}
           onResize={() => {
             scheduleFill();
@@ -2836,6 +2917,7 @@ function Timeline({
                   onAutoOpenDetails={openedDetails}
                   detailsState={detailsState}
                   latest={!inside && row.id === lastPublicMessage?.id}
+                  conversationKind={conversationKind}
                   day={!inside && day && !disclosure}
                 />
               );
@@ -2963,6 +3045,7 @@ function Timeline({
           inFlow
           session={queries}
           channelId={channelId}
+          latestMessageId={cueMessageId}
           previousAuthor={
             lastPublicMessage && !lastPublicMessage.membership
               ? lastPublicMessage.authorId
@@ -2973,6 +3056,7 @@ function Timeline({
         />
         <div className={styles.timelineEnd} aria-hidden="true" />
       </div>
+      {arrivalAnnouncement}
       {restSpace}
     </section>
   );
