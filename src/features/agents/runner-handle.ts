@@ -607,6 +607,10 @@ export function createRunnerHandle(
           );
         },
       }),
+      // Only where this host could have granted them to an owner's request.
+      ...(run &&
+        !ownerRequested &&
+        host.workspaces && { workspaceOwnerRequired: true }),
       ...(workspaces && {
         workspaces: {
           list: (signal?: AbortSignal) =>

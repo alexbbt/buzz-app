@@ -605,7 +605,8 @@ export type AgentHandle = Readonly<{
   /** The owner's thread tabs on this device in the agent's community;
    * undefined while it is not connected. */
   tabs(): ReturnType<typeof channelTabs> | undefined;
-  /** On a run's handle only: the owner's sidebar workspaces. */
+  workspaceOwnerRequired?: boolean;
+  /** On an owner-requested turn only: the owner’s sidebar workspaces. */
   workspaces?: Readonly<{
     list(
       signal?: AbortSignal,
