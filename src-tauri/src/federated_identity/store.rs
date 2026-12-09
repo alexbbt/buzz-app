@@ -727,20 +727,28 @@ pub(crate) fn remove_all(root: PathBuf) -> Result<(), String> {
         // The boot owner's durable pending sign-out fences all app activity.
         items::delete(&root, account)?;
         fs::remove_file(&path).map_err(|_| "Federated session index removal failed")?;
-        // With its records gone, so are their refusals: a busy or failed
-        // sign-out leaves one, which in `me` would refuse Buzz.app's same
-        // session once the next launch reads it again.
-        let refusals = fs::read_dir(&root).map_err(|_| "Federated session removal failed")?;
-        for refusal in refusals.flatten() {
-            let name = refusal.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with(&format!("{account}.")) && name.ends_with(".refused") {
-                match fs::remove_file(refusal.path()) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(_) => return Err("Federated session removal failed".into()),
-                }
-            }
+    }
+    // With every record gone, so are the refusals, including those of an
+    // account with no record left: a busy or failed sign-out of a borrowed
+    // session leaves one, which in `me` would refuse Buzz.app's same session
+    // once the next launch reads it again.
+    let refusals = fs::read_dir(&root).map_err(|_| "Federated session removal failed")?;
+    for refusal in refusals.flatten() {
+        let name = refusal.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some((account, rest)) = name.split_once('.') else {
+            continue;
+        };
+        if account.len() != 64
+            || !account.bytes().all(|b| b.is_ascii_hexdigit())
+            || !rest.ends_with(".refused")
+        {
+            continue;
+        }
+        match fs::remove_file(refusal.path()) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err("Federated session removal failed".into()),
         }
     }
     Ok(())
@@ -1334,10 +1342,14 @@ mod tests {
         // Sign out of Buzz erases only this copy, and reads Buzz.app's again,
         // even after a sign-out here that left its refusal behind.
         me.refuse(&revision).unwrap();
-        let unrelated = debug
+        // Also one whose account has no record left, as a busy sign-out of a
+        // borrowed session leaves, and a stray file that isn't a refusal.
+        let orphan = debug
             .path()
             .join(format!("{}.{revision}.refused", "cd".repeat(32)));
-        fs::write(&unrelated, &revision).unwrap();
+        fs::write(&orphan, &revision).unwrap();
+        let stray = debug.path().join(format!("stray.{revision}.refused"));
+        fs::write(&stray, &revision).unwrap();
         remove_all(debug.path().into()).unwrap();
         assert_eq!(item(&app, &app.account), saved);
         assert!(release
@@ -1347,7 +1359,8 @@ mod tests {
         let (raw, refusal) = me.load().unwrap();
         assert_eq!(raw.map(|raw| raw.to_vec()), Some(session.clone()));
         assert_eq!(refusal, None);
-        assert!(unrelated.exists());
+        assert!(!orphan.exists());
+        assert!(stray.exists());
     }
 
     #[test]
