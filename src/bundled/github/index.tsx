@@ -182,12 +182,16 @@ export const apply: PluginModule["apply"] = (ctx) => {
   const code = createCodeReader(gh, gitHubPullBase(ctx.host));
   const comment = gitHubComment(ctx.host);
   // Line links show their lines in the message; a whole-file link shows none,
-  // and opening any file link shows the whole file in the panel.
+  // and opening any file link shows the whole file in the panel. Pull request
+  // lines need gh; without it they keep the default card.
   ctx.conversation.registerLinkPreview({
     id: "code",
     title: "Code viewer",
     placement: "message",
-    matches: (url) => !!parseCodeLink(url)?.lines,
+    matches: (url) => {
+      const link = parseCodeLink(url);
+      return !!link?.lines && (!!gh || link.kind === "blob");
+    },
     component: (props) => (
       <CodeExcerpt {...props} reader={code} comment={comment} />
     ),

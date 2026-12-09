@@ -3,7 +3,13 @@ import { createHash } from "node:crypto";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { parseCodeLink, type Code, type CodeReader } from "./code";
-import { blobUrl, CodeExcerpt, CodeLinkLabel, CodePanel } from "./CodePreview";
+import {
+  blobUrl,
+  CodeExcerpt,
+  CodeLinkLabel,
+  CodePanel,
+  EXCERPT_LINES,
+} from "./CodePreview";
 import type { GitHubComment } from "./gh";
 
 beforeEach(() => {
@@ -101,6 +107,14 @@ it("shows a range's lines with their own numbers, and opens the file from the me
   ).toContain("const v13 = 13;");
   fireEvent.click(screen.getByRole("button", { name: "Open file" }));
   expect(open).toHaveBeenCalledTimes(1);
+  cleanup();
+  // A long range shows its first lines, and says which.
+  const long = Array.from({ length: 300 }, (_, i) => `v${i + 1}`).join("\n");
+  excerpt(
+    `${base}/blob/main/src/a.ts#L1-L300`,
+    reader({ ref: "main", path: "src/a.ts", text: long }),
+  );
+  expect(await screen.findByText(`lines 1–${EXCERPT_LINES}`)).toBeTruthy();
 });
 
 it("shows the whole file in the panel with the linked lines marked", async () => {

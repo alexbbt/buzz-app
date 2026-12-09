@@ -38,6 +38,9 @@ import type { GitHubComment, ReviewComment } from "./gh";
 import { readable } from "./object";
 import styles from "./CodePreview.module.css";
 
+/** The most lines a message shows; Open file shows the rest. */
+export const EXCERPT_LINES = 100;
+
 const span = ({ start, end }: LineRange) =>
   start === end ? `line ${start}` : `lines ${start}–${end}`;
 
@@ -205,11 +208,14 @@ function Excerpt({
     return (
       <p className={styles.notice}>This file no longer has {span(lines)}.</p>
     );
-  const excerpt = { start: lines.start, end: Math.min(lines.end, count) };
-  // The lines a comment posts on, within the file as it is now.
+  const excerpt = {
+    start: lines.start,
+    end: Math.min(lines.end, count, lines.start + EXCERPT_LINES - 1),
+  };
+  // The lines a comment posts on, within those shown.
   const chosen = selected && {
     start: selected.start,
-    end: Math.min(selected.end, count),
+    end: Math.min(selected.end, excerpt.end),
   };
   const threads =
     read.pull && link.kind === "pull"

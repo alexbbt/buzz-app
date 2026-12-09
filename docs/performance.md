@@ -81,7 +81,7 @@ different numbers of rows run the same case.
 | `heapGrowthKBPerMessage`, `nodesDelta`, `listenersDelta` | Background traffic growth, measured after a forced GC |
 | `firstContentMs`, `highlightedMs`, `allHighlightedMs` | Changes: until a file's diff is on screen, until every file on screen that can be highlighted is, and until every such file is (absent when some never are) |
 | `jsHeapMB`, `domNodes`, `rendererRssMB` | Changes: main-thread JS heap after a forced GC, DOM nodes, and the page's renderer process memory, which includes its workers |
-| `highlightedMs` | Code links: from the action until every code link on screen shows highlighted code |
+| `highlightedMs` | Code links: from the end of the click until every code link on screen shows highlighted code |
 
 The task categories overlap, so don't add them up or read them as CPU
 percentages. Frame gaps show main-thread stalls, not compositor frame rate.
