@@ -41,16 +41,12 @@ import {
   type ComponentProps,
   type ComponentType,
   type ReactElement,
-  type RefObject,
 } from "react";
 import type {
   PagePreviewProps,
   RegisteredPage,
 } from "../../features/pages/service";
-import type {
-  PluginOverflowDrag,
-  PluginOverflowHandle,
-} from "../../features/sidebar/plugin-sidebar";
+import type { PluginOverflowDrag } from "../../features/sidebar/plugin-sidebar";
 import type { NavigationOpenOptions } from "../../features/navigation/controller";
 import {
   ContributionBoundary,
@@ -91,7 +87,6 @@ export function PageNavigation({
   overflowDrop?:
     | {
         target: HTMLButtonElement | null;
-        handle: RefObject<PluginOverflowHandle | undefined>;
         onDrag(state: PluginOverflowDrag): void;
       }
     | undefined;
@@ -109,7 +104,6 @@ export function PageNavigation({
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
   );
-  const openOverflow = useRef<() => void>(undefined);
   const [dragging, setDragging] = useState<string>();
   const [over, setOver] = useState<string>();
   const visiblePins = (pinControls?.order ?? []).filter((id) =>
@@ -147,22 +141,6 @@ export function PageNavigation({
     setDragging(undefined);
     setOver(undefined);
     overflowDrop?.onDrag("idle");
-  };
-  const draggingSeeAll = dragging === overflowDropId;
-  const unpin = (entries: readonly RegisteredPage[]) => {
-    const first = entries[0];
-    if (!first) return false;
-    const ids = [...new Set(entries.map(({ pluginId }) => pluginId))];
-    const undo = unpinWithUndo?.(ids);
-    if (!undo) return false;
-    notify(
-      ids.length === 1
-        ? `Unpinned ${presentation(first).label}`
-        : `Unpinned ${ids.length} plugins`,
-      "success",
-      { label: "Undo", onClick: undo },
-    );
-    return true;
   };
   const draggedPlugin = pluginFor(dragging);
   const previewed = (page: RegisteredPage) =>
@@ -250,9 +228,7 @@ export function PageNavigation({
         label={label}
         edge={
           over === page.key &&
-          (draggingSeeAll ||
-            crossesBoundary ||
-            (from >= 0 && from !== index && index >= 0))
+          (crossesBoundary || (from >= 0 && from !== index && index >= 0))
             ? from >= 0 && from < index
               ? "after"
               : "before"
@@ -299,18 +275,13 @@ export function PageNavigation({
       sensors={sensors}
       collisionDetection={(args) => {
         const from = pluginFor(args.active.id);
-        const fromSeeAll = args.active.id === overflowDropId;
-        if (!from && !fromSeeAll) return [];
-        const group = from ? groupFor(from) : undefined;
+        if (!from) return [];
+        const group = groupFor(from);
         return pointerWithin({
           ...args,
           droppableContainers: args.droppableContainers.filter(
             ({ id, node }) => {
               if (node.current?.inert) return false;
-              if (fromSeeAll) {
-                const target = pluginFor(id);
-                return !!target && pinnedIds.has(target);
-              }
               if (id === overflowDropId) return true;
               const canCross =
                 !!reorderOverflow && (group === overflowIds || !!unpinWithUndo);
@@ -324,58 +295,35 @@ export function PageNavigation({
       accessibility={{ container: document.body }}
       onDragStart={({ active }) => {
         setDragging(String(active.id));
-        if (active.id !== overflowDropId) overflowDrop?.onDrag("dragging");
+        overflowDrop?.onDrag("dragging");
       }}
-      onDragOver={({ active, over }) => {
+      onDragOver={({ over }) => {
         setOver(over ? String(over.id) : undefined);
-        if (active.id !== overflowDropId)
-          overflowDrop?.onDrag(
-            over?.id === overflowDropId ? "over" : "dragging",
-          );
+        overflowDrop?.onDrag(over?.id === overflowDropId ? "over" : "dragging");
       }}
       onDragCancel={finishDrag}
-      onDragEnd={({ active, over, delta }) => {
+      onDragEnd={({ active, over }) => {
         const from = pages.find(({ key }) => key === active.id);
         finishDrag();
-        const target = pluginFor(over?.id);
-        if (active.id === overflowDropId) {
-          if (target) {
-            // Clipped pins were already below See all before the drag.
-            const rows = overflowDrop?.target
-              ?.closest("[data-card-body]")
-              ?.querySelectorAll<HTMLElement>("[data-plugin-id]:not([inert])");
-            const visible = new Set(
-              Array.from(rows ?? [], (row) => row.dataset.pluginId),
-            );
-            const crossed = new Set(
-              visiblePins.slice(visiblePins.indexOf(target)),
-            );
-            unpin(
-              pages.filter(
-                ({ pluginId }) =>
-                  visible.has(pluginId) && crossed.has(pluginId),
-              ),
-            );
-          } else {
-            const height = overflowDrop?.target?.offsetHeight;
-            if (height && delta.y >= height && delta.y > Math.abs(delta.x))
-              openOverflow.current?.();
-          }
-          return;
-        }
         if (!from) return;
+        const target = pluginFor(over?.id);
         const atBoundary = over?.id === pinBoundaryId;
         const intoOverflow =
           reorderOverflow &&
           pinnedIds.has(from.pluginId) &&
           (atBoundary || (target && !pinnedIds.has(target)));
         if (over?.id === overflowDropId || intoOverflow) {
-          if (!unpin([from])) return;
+          const undo = unpinWithUndo?.([from.pluginId]);
+          if (!undo) return;
           if (intoOverflow) {
             const next = [...overflowIds];
             next.splice(target ? next.indexOf(target) : 0, 0, from.pluginId);
             reorderOverflow(next);
           }
+          notify(`Unpinned ${presentation(from).label}`, "success", {
+            label: "Undo",
+            onClick: undo,
+          });
           return;
         }
         if (
@@ -393,9 +341,7 @@ export function PageNavigation({
       }}
     >
       {rows}
-      {overflowDrop && (
-        <PluginOverflowTarget {...overflowDrop} openOverflow={openOverflow} />
-      )}
+      {overflowDrop && <PluginOverflowTarget node={overflowDrop.target} />}
     </DndContext>
   );
 }
@@ -413,51 +359,9 @@ function PluginPinBoundary({ edge }: { edge: "before" | "after" | undefined }) {
   );
 }
 
-function PluginOverflowTarget({
-  target,
-  handle,
-  openOverflow,
-}: {
-  target: HTMLButtonElement | null;
-  handle: RefObject<PluginOverflowHandle | undefined>;
-  openOverflow: RefObject<(() => void) | undefined>;
-}) {
-  const { setNodeRef: setDropRef } = useDroppable({
-    id: overflowDropId,
-    disabled: !target,
-  });
-  const { setNodeRef: setDragRef, listeners } = useDraggable({
-    id: overflowDropId,
-    disabled: !target,
-  });
-  useLayoutEffect(() => {
-    setDropRef(target);
-    setDragRef(target);
-  }, [target, setDropRef, setDragRef]);
-  const dragged = useRef(false);
-  useDndMonitor({
-    onDragStart: ({ active }) => {
-      if (active.id === overflowDropId) dragged.current = true;
-    },
-  });
-  // The card renders See all outside this list's DndContext.
-  useLayoutEffect(() => {
-    handle.current = {
-      onPointerDown(event, open) {
-        dragged.current = false;
-        openOverflow.current = open;
-        listeners?.onPointerDown?.(event);
-      },
-      onClickCapture(event) {
-        if (!dragged.current || event.detail === 0) return;
-        event.preventDefault();
-        event.stopPropagation();
-      },
-    };
-    return () => {
-      handle.current = undefined;
-    };
-  }, [handle, listeners, openOverflow]);
+function PluginOverflowTarget({ node }: { node: HTMLButtonElement | null }) {
+  const { setNodeRef } = useDroppable({ id: overflowDropId, disabled: !node });
+  useLayoutEffect(() => setNodeRef(node), [node, setNodeRef]);
   return null;
 }
 
@@ -558,7 +462,8 @@ function PluginPageRow({
         ref={rowRef}
         className="shell-pinned-page"
         data-card-row=""
-        data-plugin-id={pluginId}
+        data-pinned-plugin={pinned ? pluginId : undefined}
+        data-pin-label={pinned ? label : undefined}
         data-show-pin-button={showPinButton || undefined}
         data-two-pin-actions={(showPinButton && reorderable) || undefined}
         data-dragging={drag.isDragging || undefined}

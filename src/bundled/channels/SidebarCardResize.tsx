@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -11,7 +10,6 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { PluginsSidebarContext } from "../../features/sidebar/plugin-sidebar";
 import { readView, subscribeView, writeView } from "../../shared/view-state";
 import { EducationHint } from "../../shared/design-system/ui/EducationHint";
 import { NavigationItem } from "../../shared/design-system/ui/NavigationItem";
@@ -36,6 +34,8 @@ const sizesKey = "sidebar:card-sizes";
 const DEFAULT_SIZE = 7;
 /** The saved size of a card opened full. */
 const ALL = Number.MAX_SAFE_INTEGER;
+/** Pull past the last row to open the full list from the Plugins grip. */
+const openPullDistance = 16;
 /** Where a community stood on the tour, kept once known: "earlier" (from the
  * earlier sidebar, nothing sized yet), "sized" (already sized on the new one),
  * or "answered" (the tour was answered here). */
@@ -186,6 +186,7 @@ export function SidebarCardResize({
   onToggle,
   tidy,
   onSeeMore,
+  onTrimRows,
   hasOverflow = false,
   overflowDropActive,
   overflowTargetRef,
@@ -205,6 +206,8 @@ export function SidebarCardResize({
   tidy?: { key: string; keep(): void } | undefined;
   /** Show every conversation, from "See all" under the last one that shows. */
   onSeeMore?: ((opener: HTMLElement) => void) | undefined;
+  /** A drag that crosses visible rows can remove them from the card. */
+  onTrimRows?: ((rows: readonly HTMLElement[]) => boolean) | undefined;
   /** The full view also includes rows that don't appear in this card. */
   hasOverflow?: boolean | undefined;
   overflowDropActive?: boolean | undefined;
@@ -217,7 +220,6 @@ export function SidebarCardResize({
   away?: boolean;
   children: ReactNode;
 }) {
-  const { overflowHandle } = useContext(PluginsSidebarContext);
   const list = useRef<HTMLDivElement>(null);
   // While the rows are away the card keeps the height it had, and nothing
   // re-measures the empty rows.
@@ -262,14 +264,14 @@ export function SidebarCardResize({
       : onSeeMore && (hasOverflow || shown < count)
         ? "see-all"
         : undefined;
+  const showAll = (opener: HTMLElement) => {
+    setHeldHeight(list.current?.offsetHeight ?? 0);
+    onSeeMore?.(opener);
+  };
   // The last row had focus when its action changed or went away (its last
   // unread was read elsewhere, or a new one arrived): focus moves to the grip
   // beside it, or the card's last row, or its heading, never onto the other
   // action, so Enter can't do something the person didn't choose.
-  const openSeeAll = (opener: HTMLButtonElement) => {
-    setHeldHeight(list.current?.offsetHeight ?? 0);
-    onSeeMore?.(opener);
-  };
   const rowFocused = useRef(false);
   const focusRow = {
     onFocus: () => {
@@ -493,42 +495,26 @@ export function SidebarCardResize({
                   </span>
                 }
                 {...focusRow}
-                onPointerDown={
-                  overflowTargetRef
-                    ? (event) => {
-                        const opener = event.currentTarget;
-                        overflowHandle?.current?.onPointerDown(event, () =>
-                          openSeeAll(opener),
-                        );
-                      }
-                    : undefined
-                }
-                onClickCapture={
-                  overflowTargetRef
-                    ? (event) => {
-                        overflowHandle?.current?.onClickCapture?.(event);
-                      }
-                    : undefined
-                }
-                onClick={(event) => openSeeAll(event.currentTarget)}
+                onClick={(event) => showAll(event.currentTarget)}
               />
             )}
           </div>
         )}
       </div>
-      {/* Only a card with more than one row has anything to hide. */}
-      {count > 1 && (
+      {(count > 1 || (onTrimRows && (count > 0 || hasOverflow))) && (
         <EducationHint
           seen={seen}
           seenKey={gripTipKey}
           // Double-click is offered only when it would show more or fewer
           // rows; a card that already shows everything just resizes.
           content={
-            shown < count
-              ? "Drag to resize · Double-click to expand"
-              : size === ALL && trims > 0
-                ? "Drag to resize · Double-click to collapse"
-                : "Drag to resize"
+            onTrimRows
+              ? "Drag up to unpin · Drag down to see all"
+              : shown < count
+                ? "Drag to resize · Double-click to expand"
+                : size === ALL && trims > 0
+                  ? "Drag to resize · Double-click to collapse"
+                  : "Drag to resize"
           }
         >
           <hr
@@ -536,13 +522,15 @@ export function SidebarCardResize({
             className={styles.cardResize}
             aria-label={`Resize ${label}`}
             aria-orientation="horizontal"
-            aria-valuemin={1}
+            aria-valuemin={count > 0 ? 1 : 0}
             aria-valuemax={count}
             aria-valuenow={shown}
             aria-valuetext={`${shown} of ${count} ${itemLabel}`}
             // Rows past the edge keep the handle showing, so the card reads
             // as having more.
-            data-more={shown < count ? "" : undefined}
+            data-more={
+              shown < count || (onTrimRows && hasOverflow) ? "" : undefined
+            }
             aria-keyshortcuts="Enter"
             tabIndex={0}
             onDoubleClick={toggle}
@@ -585,12 +573,17 @@ export function SidebarCardResize({
               const { pointerId, clientY: startY } = event;
               // The drag moves the edge of the shown rows; a pinned row goes back
               // to its place until the card settles.
+              const visible = onTrimRows
+                ? [
+                    ...rows.querySelectorAll<HTMLElement>("[data-card-row]"),
+                  ].map((row) => (row.inert ? undefined : row))
+                : [];
               const pinned = unpin(rows);
               const ends = stops(rows);
               const start = pinned
                 ? (ends[shown - 1] ?? rows.offsetHeight)
                 : rows.offsetHeight;
-              const [min = 0] = ends;
+              const min = onTrimRows ? 0 : (ends[0] ?? 0);
               const max = ends.at(-1) ?? start;
               // Rows sliding under the pointer must not take hover mid-drag. The
               // grip stays hit-testable, so a double-click still lands on it.
@@ -607,11 +600,8 @@ export function SidebarCardResize({
               let next = start;
               let frame: number | undefined;
               // Where the edge follows the pointer to, with any auto-scroll.
-              const edgeAt = () =>
-                Math.min(
-                  max,
-                  Math.max(min, start + pointerY - startY + carried),
-                );
+              const pulledEdge = () => start + pointerY - startY + carried;
+              const edgeAt = () => Math.min(max, Math.max(min, pulledEdge()));
               // Near or past the list's bottom edge, the edge keeps moving and
               // the list scrolls with it, faster the further in, so the grip
               // stays under the pointer; near the top, the same upward. The
@@ -669,7 +659,9 @@ export function SidebarCardResize({
                 // A click without a drag (half of a double-click) changes nothing.
                 const settles = event.type === "pointerup" && next !== start;
                 const ends = stops(rows);
-                const end = settles ? nearest(ends, next) : start;
+                const end = settles
+                  ? nearest(onTrimRows ? [0, ...ends] : ends, next)
+                  : start;
                 // Hold room for the glide too, so settling upward doesn't slide
                 // the nav down either.
                 setHoldEnd(
@@ -677,7 +669,26 @@ export function SidebarCardResize({
                   held + Math.max(0, start - Math.min(next, end)),
                 );
                 stop.current?.();
+                if (
+                  event.type === "pointerup" &&
+                  onTrimRows &&
+                  onSeeMore &&
+                  pointerY > startY &&
+                  pulledEdge() >= max + openPullDistance
+                ) {
+                  apply(rows, size);
+                  showAll(grip);
+                  return;
+                }
                 if (!settles) return apply(rows, size);
+                if (onTrimRows && pointerY < startY && end < start) {
+                  const crossed = visible.filter(
+                    (row, index): row is HTMLElement =>
+                      !!row && (ends[index] ?? 0) > end,
+                  );
+                  if (!onTrimRows(crossed)) apply(rows, size);
+                  return;
+                }
                 const target = through(ends, end);
                 // Back where it started: nothing to save or learn.
                 if (target === size || Math.min(target, count) === shown)

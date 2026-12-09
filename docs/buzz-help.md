@@ -98,17 +98,17 @@ if that desktop app is up and running.
   **Small** (default), **Medium** and **Large**. Interface size scales them with
   the text.
 - **Left Sidebar**: a stack of cards. The **Plugins** card includes your pinned
-  plugin pages. Drag the bottom grip to change how many rows the card shows.
-  Choose **See all** to browse every plugin page in the sidebar. Hover a row or
-  focus it with the keyboard to show its pin and ⋯ buttons. The pin button
+  plugin pages. Drag the bottom grip up to unpin the rows it crosses.
+  Drag the grip down past the pinned rows or choose **See all** to browse every
+  plugin page. Hover a row or focus it with the keyboard to show its pin and ⋯
+  buttons. The pin button
   adds the page at the end of the pinned group. In the full list,
   drag a row or its ⋯ button to reorder it among pinned or unpinned pages,
   or use **Move up** or **Move down** from its menu. Drag an unpinned page
   above the divider to pin it, or drag a pinned page below the divider to
-  unpin it. In the card, drop a pin onto **See all**, or drag **See all** up
-  above pins to unpin them together. Choose **Undo** in the toast to restore
-  their positions. Drag **See all** down to open the full list. Then come **Solo**,
-  **Favorites**, your workspaces (which organize groups of channels/chats/dms),
+  unpin it. You can also drop a pin from the card onto **See all**. Choose
+  **Undo** in the toast to restore the pins to their previous positions. Then
+  come **Solo**, **Favorites**, your workspaces (which organize groups of channels/chats/dms),
   **Team** and **Direct messages**, with "new" buttons for creating more of the
   same. Cards that plugins add, including extra Solo sections, start at the
   bottom. Drag a card to move it, or choose **Move up** / **Move down** in its

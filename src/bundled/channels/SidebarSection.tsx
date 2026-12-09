@@ -1,4 +1,5 @@
 import { SIDEBAR_PAGES_SECTION } from "../../features/relay/sidebar-preferences";
+import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import { PluginsSidebarContext } from "../../features/sidebar/plugin-sidebar";
 import {
   SidebarViewMenuItems,
@@ -537,6 +538,7 @@ export function SidebarSection({
             overflowTargetRef={
               isPluginsSection ? plugins.setOverflowTarget : undefined
             }
+            unpinPlugins={isPluginsSection ? plugins.unpinPlugins : undefined}
             itemLabel={isPluginsSection ? "plugin pages" : undefined}
           >
             {children}
@@ -578,6 +580,7 @@ function ResizableRows({
   overflowDragging,
   overflowDropActive,
   overflowTargetRef,
+  unpinPlugins,
   itemLabel,
   children,
 }: {
@@ -588,6 +591,9 @@ function ResizableRows({
   overflowDragging?: boolean | undefined;
   overflowDropActive?: boolean | undefined;
   overflowTargetRef?: Ref<HTMLButtonElement> | undefined;
+  unpinPlugins?:
+    | ((ids: readonly string[]) => (() => void) | undefined)
+    | undefined;
   itemLabel?: string | undefined;
   children: ReactNode;
 }) {
@@ -595,6 +601,21 @@ function ResizableRows({
     defaultFull: card === SIDEBAR_PAGES_SECTION,
   });
   const subnav = useSidebarSubnav();
+  const notify = useToastNotification();
+  const trim = (rows: readonly HTMLElement[]) => {
+    const pins = new Map<string, string>();
+    for (const { dataset } of rows) {
+      if (dataset.pinnedPlugin && dataset.pinLabel)
+        pins.set(dataset.pinnedPlugin, dataset.pinLabel);
+    }
+    if (pins.size === 0) return false;
+    const undo = unpinPlugins?.([...pins.keys()]);
+    if (!undo) return false;
+    const label =
+      pins.size === 1 ? pins.values().next().value : `${pins.size} plugins`;
+    notify(`Unpinned ${label}`, "success", { label: "Undo", onClick: undo });
+    return true;
+  };
   return (
     <SidebarCardResize
       label={label}
@@ -605,6 +626,7 @@ function ResizableRows({
       hasOverflow={hasOverflow || overflowDragging}
       overflowDropActive={overflowDropActive}
       overflowTargetRef={overflowTargetRef}
+      onTrimRows={unpinPlugins ? trim : undefined}
       itemLabel={itemLabel}
       onSeeMore={subnav && ((opener) => subnav.show(card, opener))}
       away={subnav?.card === card}
