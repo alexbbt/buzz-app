@@ -27,6 +27,10 @@ import type { Builderlab } from "../builderlab/service";
 import styles from "./GroupsPage.module.css";
 
 type CreateAgent = NonNullable<Builderlab["createGroupAgent"]>;
+type SetupFeedback = { text: string; pending?: boolean };
+type PendingSetup = SetupFeedback & { name: string };
+const pendingActivation =
+  "Ownership is verified. The provider is still activating this agent.";
 
 export function GroupAgents({
   session,
@@ -50,6 +54,7 @@ export function GroupAgents({
   const [profileError, setProfileError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [pendingSetup, setPendingSetup] = useState<PendingSetup>();
   const [inviting, setInviting] = useState<{ pubkey: string; name: string }>();
   const { relay, group } = owner;
   const profiles = useSyncExternalStore(
@@ -112,7 +117,7 @@ export function GroupAgents({
         actions={
           create && canManage ? (
             <Button size="sm" onClick={() => setCreating(true)}>
-              New shared agent
+              {pendingSetup ? "Resume agent setup" : "New shared agent"}
             </Button>
           ) : undefined
         }
@@ -164,6 +169,8 @@ export function GroupAgents({
           community={community}
           owner={owner}
           groupName={groupName}
+          pendingSetup={pendingSetup}
+          onPendingSetup={setPendingSetup}
           close={() => setCreating(false)}
           refresh={() => setAttempt((n) => n + 1)}
         />
@@ -186,6 +193,8 @@ function CreateGroupAgentDialog({
   community,
   owner,
   groupName,
+  pendingSetup,
+  onPendingSetup,
   close,
   refresh,
 }: {
@@ -194,17 +203,20 @@ function CreateGroupAgentDialog({
   community: string;
   owner: GroupAddress;
   groupName: string;
+  pendingSetup: PendingSetup | undefined;
+  onPendingSetup(setup: PendingSetup | undefined): void;
   close(): void;
   refresh(): void;
 }) {
-  const [name, setName] = useState("");
-  const [bound, setBound] = useState(false);
+  const [name, setName] = useState(pendingSetup?.name ?? "");
+  const bound = pendingSetup !== undefined;
   const notify = useToastNotification();
   return (
     <GroupAgentDialog
       title="New shared agent"
       description={`This agent will be owned by ${groupName}.`}
       action={bound ? "Retry setup" : "Create agent"}
+      initialFeedback={pendingSetup}
       enabled={!!name.trim()}
       cancellable
       close={close}
@@ -219,9 +231,10 @@ function CreateGroupAgentDialog({
         signal.throwIfAborted();
         refresh();
         if (result.status === "pending") {
-          setBound(true);
-          return "Ownership is verified. The provider is still activating this agent.";
+          onPendingSetup({ name, text: pendingActivation, pending: true });
+          return pendingActivation;
         }
+        onPendingSetup(undefined);
         notify("Shared agent created.", "success");
       }}
     >
@@ -298,6 +311,7 @@ function GroupAgentDialog({
   description,
   action,
   enabled,
+  initialFeedback,
   cancellable = false,
   close,
   submit,
@@ -307,15 +321,13 @@ function GroupAgentDialog({
   description: string;
   action: string;
   enabled: boolean;
+  initialFeedback?: SetupFeedback | undefined;
   cancellable?: boolean;
   close(): void;
   submit(signal: AbortSignal): Promise<string | undefined>;
   children: ReactNode;
 }) {
-  const [feedback, setFeedback] = useState<{
-    text: string;
-    pending?: boolean;
-  }>();
+  const [feedback, setFeedback] = useState(initialFeedback);
   const [working, setWorking] = useState(false);
   const attempt = useRef<AbortController>(undefined);
   const preventClose = working && !cancellable;

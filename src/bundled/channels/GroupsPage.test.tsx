@@ -730,8 +730,19 @@ it.each([17, "ATTEST_AGENT_STATUS_BOUND_PENDING_ACTIVATION"])(
     expect(
       screen.queryByRole("button", { name: /Invite Helper Bot/ }),
     ).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await user.click(
-      within(dialog).getByRole("button", { name: "Retry setup" }),
+      screen.getByRole("button", { name: "Resume agent setup" }),
+    );
+    const resumed = screen.getByRole("dialog", { name: "New shared agent" });
+    const name = within(resumed).getByRole("textbox", { name: "Name" });
+    expect(name).toHaveValue("Helper Bot");
+    expect(name).toBeDisabled();
+    expect(within(resumed).getByRole("status")).toHaveTextContent(
+      /still activating/,
+    );
+    await user.click(
+      within(resumed).getByRole("button", { name: "Retry setup" }),
     );
     expect(
       await screen.findByRole("button", {
@@ -739,6 +750,9 @@ it.each([17, "ATTEST_AGENT_STATUS_BOUND_PENDING_ACTIVATION"])(
       }),
     ).toBeVisible();
     expect(screen.getByText("Owned by Design reviews")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "New shared agent" }),
+    ).toBeVisible();
   },
 );
 
