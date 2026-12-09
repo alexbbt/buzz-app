@@ -363,6 +363,14 @@ it("registers link previews and withdraws them with their plugin", async () => {
             component: Component,
           } as never),
         ).toThrow(/status|settings/);
+      expect(() =>
+        ctx.conversation.registerLinkPreview({
+          ...base,
+          id: "aside",
+          placement: "aside",
+          component: Component,
+        } as never),
+      ).toThrow(/placement/);
       ctx.conversation.registerLinkPreview({
         ...base,
         order: 100,

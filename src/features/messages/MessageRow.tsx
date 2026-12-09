@@ -1800,6 +1800,18 @@ function MessageRowContent({
                   ) : (
                     body
                   )}
+                  {previewed.length > 0 && (
+                    <LinkDismissalScope row={shown} session={session}>
+                      <LinkPreviews
+                        links={previewed}
+                        messageId={row.id}
+                        registry={linkPreviewRegistry}
+                        onOpenLink={openLink}
+                        settings={extensions?.settings}
+                        placement="message"
+                      />
+                    </LinkDismissalScope>
+                  )}
                   {editedInBubble && shown.edited && <EditedMarker />}
                   {reactionsInBubble && !withoutReactions && reactionContent}
                 </div>

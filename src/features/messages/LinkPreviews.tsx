@@ -140,6 +140,7 @@ export function LinkPreviews({
   registry,
   onOpenLink,
   settings,
+  placement = "below",
 }: {
   links: readonly PreviewLink[];
   /** Absent for a draft's links, which draw only renderers that set `drafts`. */
@@ -148,6 +149,9 @@ export function LinkPreviews({
   onOpenLink(url: string): boolean;
   /** Plugin Settings cards; without them, renderers that need setup draw no card. */
   settings?: LinkPreviewSettings | undefined;
+  /** Draws only the cards of renderers with this placement; a draft's
+   * links draw every placement, since it has no message to draw inside. */
+  placement?: "below" | "message" | undefined;
 }) {
   const renderers = useSyncExternalStore(
     registry?.subscribe ?? noSubscribe,
@@ -174,7 +178,11 @@ export function LinkPreviews({
     .slice(0, MAX_PREVIEWS)
     // The draft shows the card the sent message will, or none: a renderer
     // that skips drafts must not hand its link to a catch-all behind it.
-    .filter(({ renderer }) => messageId !== undefined || renderer.drafts);
+    .filter(({ renderer }) =>
+      messageId === undefined
+        ? renderer.drafts
+        : (renderer.placement ?? "below") === placement,
+    );
   const distinct = [...new Set(matched.map(({ renderer }) => renderer))];
   const identity = distinct.map(contributionKey).join(",");
   // biome-ignore lint/correctness/useExhaustiveDependencies: identity names exactly the registrations in distinct.
