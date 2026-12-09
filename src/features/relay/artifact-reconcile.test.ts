@@ -283,6 +283,101 @@ it.each(["policy_changed", "checkpoint_expired"])(
     );
   },
 );
+it("checks only the saved IDs that the full pass after a reset did not return", async () => {
+  const h = setup();
+  const ids = Array.from(
+    { length: 250 },
+    (_, index) => `22222222-2222-4222-8222-${String(index).padStart(12, "0")}`,
+  );
+  const artifact = (artifactId: string) =>
+    eventDto(
+      signed(keypair(), {
+        kind: 45010,
+        content: "{}",
+        tags: [
+          ["ar", "1"],
+          ["d", artifactId],
+          ["h", channel],
+          ["type", "test.task"],
+          ["op", "create"],
+        ],
+      }),
+    );
+  for (const artifactId of ids)
+    h.rows.set(artifactId, {
+      record: {
+        id: artifactId,
+        channelId: channel,
+        current: { id: `saved-${artifactId}`, content: "saved" },
+        availability: { state: "available" },
+      },
+    });
+  // The relay no longer returns two rows, such as rows whose channel the
+  // reader lost; the full pass returns the other 248 over three pages.
+  const gone = new Set([ids[7], ids[180]]);
+  const returned = ids.filter((artifactId) => !gone.has(artifactId));
+  const upsert = (artifactId: string) => ({
+    type: "upsert" as const,
+    artifactId,
+    event: artifact(artifactId),
+  });
+  h.reader.delta
+    .mockRejectedValueOnce(
+      new ArtifactIncrementalError(
+        "incremental_reset",
+        "Reset",
+        "policy_changed",
+      ),
+    )
+    .mockResolvedValueOnce({
+      ...h.page,
+      changes: returned.slice(0, 100).map(upsert),
+      nextCursor: "second",
+      checkpoint: null,
+    })
+    .mockResolvedValueOnce({
+      ...h.page,
+      changes: returned.slice(100, 200).map(upsert),
+      nextCursor: "third",
+      checkpoint: null,
+    })
+    .mockResolvedValueOnce({
+      ...h.page,
+      changes: returned.slice(200).map(upsert),
+    });
+  await h.delta();
+  expect(h.reader.current.mock.calls.map(([, checked]) => checked)).toEqual([
+    [ids[7], ids[180]],
+  ]);
+  for (const artifactId of ids)
+    expect(h.rows.get(artifactId)?.record.availability.state).toBe(
+      gone.has(artifactId) ? "unavailable" : "available",
+    );
+  expect(h.collection.completeRefresh).toHaveBeenCalledOnce();
+});
+it("checks unseen saved IDs in batches of at most 100 after a reset", async () => {
+  const h = setup();
+  for (let index = 0; index < 201; index++) {
+    const saved = `saved-${String(index).padStart(3, "0")}`;
+    h.rows.set(saved, {
+      record: { id: saved, availability: { state: "available" } },
+    });
+  }
+  h.reader.delta.mockRejectedValueOnce(
+    new ArtifactIncrementalError(
+      "incremental_reset",
+      "Reset",
+      "policy_changed",
+    ),
+  );
+  await h.delta();
+  expect(
+    h.reader.current.mock.calls.map(([, checked]) => checked.length),
+  ).toEqual([100, 100, 1]);
+  expect(
+    new Set(h.reader.current.mock.calls.flatMap(([, checked]) => checked)),
+  ).toEqual(new Set(h.rows.keys()));
+});
 it.each(["success", "bootstrap failure", "revalidation failure"])(
   "recovers a rejected saved checkpoint with %s",
   async (outcome) => {

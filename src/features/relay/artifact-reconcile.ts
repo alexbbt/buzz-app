@@ -72,6 +72,7 @@ async function applyChanges(
   changes: readonly ArtifactIncrementalChange[],
   type: string,
   signal: AbortSignal,
+  seen?: Set<string>,
 ) {
   let records: ReceivedArtifact[] = [];
   let availability: NonNullable<
@@ -110,14 +111,17 @@ async function applyChanges(
     if (change.type !== "removeChannel") pending.add(change.artifactId);
     if (change.type === "upsert") {
       const record = receivedArtifact(change.event, type);
+      seen?.add(record.id);
       records.push(record);
       availability.push({
         id: record.id,
         expectedRevision: record.revision.id,
         value: { state: "available" },
       });
-    } else if (change.type === "remove") await remove(change.artifactId);
-    else {
+    } else if (change.type === "remove") {
+      seen?.delete(change.artifactId);
+      await remove(change.artifactId);
+    } else {
       await flush();
       pending.clear();
       let after: string | undefined;
@@ -174,24 +178,38 @@ async function currentBatch(
     );
   }
 }
+/** Checks the saved IDs that a full pass did not return. Each row the pass
+ * returned was read as current after the pass began, and the new checkpoint
+ * covers every later change, so only the others can be gone. */
 async function revalidateKnown(
   reader: ArtifactIncrementalReader,
   collection: HostArtifactCollection,
   refresh: ArtifactRefresh,
   type: string,
   signal: AbortSignal,
+  seen: ReadonlySet<string>,
 ) {
+  const limit = ARTIFACT_INCREMENTAL_LIMITS.currentRows;
+  let unseen: string[] = [];
+  const check = async () => {
+    await currentBatch(reader, collection, refresh, type, unseen, signal);
+    unseen = [];
+  };
   let after: string | undefined;
   do {
     const page = await collection.knownIds({
       ...(after !== undefined ? { after } : {}),
-      limit: ARTIFACT_INCREMENTAL_LIMITS.currentRows,
+      limit,
     });
     signal.throwIfAborted();
-    if (page.ids.length)
-      await currentBatch(reader, collection, refresh, type, page.ids, signal);
+    for (const id of page.ids) {
+      if (seen.has(id)) continue;
+      unseen.push(id);
+      if (unseen.length === limit) await check();
+    }
     after = page.next;
   } while (after !== undefined);
+  if (unseen.length) await check();
 }
 async function reportFailure(
   collection: HostArtifactCollection,
@@ -264,6 +282,8 @@ export async function reconcileArtifactDelta(
   const refresh = await collection.beginRefresh(sourceFor(type));
   let checkpoint = savedCheckpoint(expected);
   let recovery = checkpoint === undefined;
+  // Rows the full pass returned, so the known-ID check can skip them.
+  const seen = new Set<string>();
   try {
     let next: string;
     while (true) {
@@ -285,7 +305,14 @@ export async function reconcileArtifactDelta(
           if (startedAt !== undefined && page.startedAt !== startedAt)
             throw new Error("Artifact sync capture changes between pages");
           startedAt = page.startedAt;
-          await applyChanges(collection, refresh, page.changes, type, signal);
+          await applyChanges(
+            collection,
+            refresh,
+            page.changes,
+            type,
+            signal,
+            recovery ? seen : undefined,
+          );
           if (page.nextCursor === null) {
             if (!page.checkpoint)
               throw new Error("Artifact sync completion has no checkpoint");
@@ -316,7 +343,7 @@ export async function reconcileArtifactDelta(
       }
     }
     if (recovery)
-      await revalidateKnown(reader, collection, refresh, type, signal);
+      await revalidateKnown(reader, collection, refresh, type, signal, seen);
     signal.throwIfAborted();
     await collection.completeRefresh(
       refresh,
