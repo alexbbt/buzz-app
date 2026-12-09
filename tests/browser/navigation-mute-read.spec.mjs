@@ -1,4 +1,4 @@
-import { openPage } from "./navigation.mjs";
+import { clickSidebarHeadingAction, openPage } from "./navigation.mjs";
 import { test, expect } from "./fixture.mjs";
 import { open } from "./timeline.mjs";
 import { holdReadingFocus, readJournal } from "./reading.mjs";
@@ -400,4 +400,32 @@ test("muted bell stays visible while pressing an unselected channel", async ({
     await expect(beta).toHaveAttribute("aria-current", "page");
     await expect(bell).toBeVisible();
   }
+});
+
+test("workspace menu marks only its conversations as read", async ({
+  page,
+  app,
+}) => {
+  await holdReadingFocus(page);
+  await open(page, app);
+  const beta = page.locator(
+    '[data-sidebar-section="group:work"] [data-channel-id="beta"]',
+  );
+  await expect(
+    beta.getByRole("img", { name: /observed unread messages/ }),
+  ).toHaveCount(1);
+  await clickSidebarHeadingAction(
+    page.getByRole("button", { name: "More actions for Work" }),
+  );
+  await page
+    .getByRole("menuitem", { name: "Mark all as read", exact: true })
+    .click();
+  await expect(page.getByText("Marked all as read.")).toBeVisible();
+  await expect(
+    beta.getByRole("img", { name: /observed unread messages/ }),
+  ).toHaveCount(0);
+  // Alpha sits outside the workspace and stays unread.
+  const frontiers = (await readJournal(page))?.state.frontiers ?? {};
+  expect(frontiers.beta).toBeDefined();
+  expect(frontiers.alpha).toBeUndefined();
 });

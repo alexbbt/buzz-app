@@ -3686,6 +3686,24 @@ it("channel read atomically clears owned marks through the click, preserving oth
   expect(h.session.channels.window("room").rows).toHaveLength(0);
 });
 
+it("mark all limited to channel ids reads only those channels", async () => {
+  const h = setup();
+  h.grant("room");
+  h.grant("other");
+  h.emit([
+    message(h.alice, "room", "one", 11),
+    message(h.alice, "other", "two", 12),
+  ]);
+  clock(0);
+  const unread = h.session.unread;
+  await unread.ensure();
+  expect(await unread.markAllChannelsRead(new Set(["room"]))).toHaveLength(1);
+  expect(h.journal()?.state.frontiers).toEqual({ room: 11 });
+  expect(
+    unread.snapshot({ kind: "channel", channelId: "other" }),
+  ).toMatchObject({ observedCount: 1 });
+});
+
 it("mark all serialises channel reads over listed channels, skips read ones and finishes the sweep past a failure", async () => {
   const h = setup();
   h.grant("room");
