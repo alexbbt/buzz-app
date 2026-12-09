@@ -12,8 +12,8 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   DotsThreeIcon,
+  PinFilledIcon,
   PinIcon,
-  PinOffIcon,
 } from "../../shared/design-system/icons";
 import { DropLine } from "../../shared/design-system/ui/DropLine";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
@@ -361,7 +361,7 @@ function PluginPageRow({
             variant="bare"
             size="compact"
             aria-label={`${pinned ? "Unpin" : "Pin"} ${label}`}
-            icon={pinned ? <PinOffIcon size={15} /> : <PinIcon size={15} />}
+            icon={pinned ? <PinFilledIcon size={15} /> : <PinIcon size={15} />}
             onClick={(event) => {
               const button = event.currentTarget;
               togglePin();
