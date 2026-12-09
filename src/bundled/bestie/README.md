@@ -249,25 +249,31 @@ Unavailable local storage omits this optional decoration without blocking creati
 
 **Getting started.** A first agent created here on a hosted (remote) harness
 starts with a **Getting started** section in its instructions
-(`onboarding.ts`) and the temporary name “My agent”, both visible and editable
-in the creation form; local harnesses get neither, and clearing the
+(`onboarding.ts`) and the temporary name “My agent” (filled when the form
+opens on, or switches to, a hosted harness while the name is empty and
+untouched), both visible and editable in the creation form; local harnesses
+get neither, and clearing the
 instructions survives switching harnesses and back. The section only guides
 what the agent does once its owner picks a setup step (invite a teammate,
 connect an app or a check-in): show what it will do, get a clear yes first, and
 hand off to Buzz when it lacks a tool. The greeting is the provider's. When the
 first verified DM is open and the type offers `remote.welcome`, this device
-asks the provider once per agent and DM to send the agent's first message,
+asks the provider, until a claim is stored for that agent and DM, to send the agent's first message,
 which asks for a name; the owner replies “Call yourself <name>” and the
 provider renames the agent and offers one setup step. Buzz sends no hello and
 parses no name, and shows no local welcome for such an agent. This needs
 provider support: without it, or if the call fails, nothing is shown and the
 DM simply opens. Before creating a first hosted agent, the chooser reads the
-owner's existing claim; if its agent is available it becomes Bestie instead of
-a new one, and if the provider keeps a claim for another agent after this
-device enqueued, that agent becomes Bestie and its DM opens. This converges
-devices on one DM; it does not stop two devices that both read before either
-claims from each creating an agent. The one that lost the race is left as it
-is, and the owner can delete it.
+owner's existing claim. If its agent is available it is offered as Bestie
+(with the usual remote-agent confirmation) instead of creating a new one; if
+it isn't in the inventory yet, the chooser reads again a few times, then shows
+its inline error with **Try again** rather than the create form. If the
+provider keeps a claim for another agent after this device enqueued, that
+agent becomes Bestie and its DM opens, with no confirmation, once it is
+available; if it never appears, the DM stays and this device asks again on a
+later visit. This converges devices on one DM; it does not stop two devices
+that both read before either claims from each creating an agent. The one that
+lost the race is left as it is, and the owner can delete it.
 Otherwise **Choose your bestie agent** lets the owner search eligible existing
 agents with avatars, names and short public-key labels, or open the same form.
 Known hosted agents and agents on another device remain eligible, but require

@@ -393,21 +393,30 @@ it("offers first-agent setup only after a complete successful inventory read", a
   expect(f.session.mainAgent?.write).not.toHaveBeenCalled();
 });
 
-it("opens the agent another device already claimed instead of creating a second", async () => {
+const appearsOnRead = (f: ReturnType<typeof fixture>, read: number) => {
+  let reads = 0;
+  vi.mocked(f.session.agentChoices.refresh).mockImplementation(async () => {
+    if (++reads < read) return;
+    const pollenChoice = [{ pubkey: pollen, name: "Pollen", managed: true }];
+    act(() => f.update({ selectable: pollenChoice, identities: pollenChoice }));
+  });
+  return () => reads;
+};
+const slow = { timeout: 5_000 };
+
+it("opens the agent another device claimed, even if it appears only on a later read, instead of creating a second", async () => {
   const type = welcomeType(async () => claim);
   const f = fixture(async () => {}, [], "hosted", [type]);
-  vi.mocked(f.session.agentChoices.refresh).mockImplementation(async () =>
-    act(() => {
-      const pollenChoice = [{ pubkey: pollen, name: "Pollen", managed: true }];
-      f.update({ selectable: pollenChoice, identities: pollenChoice });
-    }),
-  );
+  const reads = appearsOnRead(f, 2);
   f.mount();
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Create an agent" }));
-  await screen.findByRole("alertdialog", {
-    name: "Use Pollen as your bestie?",
-  });
+  await screen.findByRole(
+    "alertdialog",
+    { name: "Use Pollen as your bestie?" },
+    slow,
+  );
+  expect(reads()).toBe(2);
   expect(type.remote.welcome.claim).toHaveBeenCalledWith(
     expect.objectContaining({ community: "wss://community.example" }),
   );
@@ -420,9 +429,30 @@ it("opens the agent another device already claimed instead of creating a second"
   );
 });
 
+it("offers Try again, not a second agent, while a claimed agent is missing", async () => {
+  const f = fixture(async () => {}, [], "hosted", [
+    welcomeType(async () => claim),
+  ]);
+  const reads = appearsOnRead(f, 4);
+  f.mount();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Create an agent" }));
+  expect(await screen.findByRole("alert", {}, slow)).toHaveTextContent(
+    "isn’t available yet",
+  );
+  expect(reads()).toBe(3);
+  expect(
+    screen.queryByRole("button", { name: "Finish creation" }),
+  ).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByRole("alertdialog", {
+    name: "Use Pollen as your bestie?",
+  });
+  expect(f.session.mainAgent?.write).not.toHaveBeenCalled();
+});
+
 it.each([
   ["no claim", async () => undefined],
-  ["a claim whose agent isn't here", async () => claim],
   [
     "a provider without the route",
     async (): Promise<undefined> => {

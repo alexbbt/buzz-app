@@ -111,7 +111,8 @@ export function BestieChooser({
       setRefreshing(false);
     }
   };
-  /** The agent another device already started onboarding, when it is here. */
+  /** The agent another device already started onboarding, and whether it is
+   * available here yet. */
   const claimedAgent = async () => {
     if (!community) return undefined;
     const signal = AbortSignal.timeout(WELCOME_TIMEOUT_MS);
@@ -119,8 +120,13 @@ export function BestieChooser({
       const claim = await remote?.welcome
         ?.claim({ community, signal })
         .catch(() => undefined);
-      if (claim && (await selectableAfterRefresh(session, claim.agent)))
-        return claim.agent;
+      if (claim)
+        return {
+          agent: claim.agent,
+          here: await selectableAfterRefresh(session, claim.agent).catch(
+            () => false,
+          ),
+        };
     }
     return undefined;
   };
@@ -261,10 +267,17 @@ export function BestieChooser({
                     firstAgent && !choices.identities.length && !title;
                   if (first) {
                     setClaiming(true);
-                    const claimed = await claimedAgent()
-                      .catch(() => undefined)
-                      .finally(() => setClaiming(false));
-                    if (claimed) return void choose(claimed);
+                    const claimed = await claimedAgent().finally(() =>
+                      setClaiming(false),
+                    );
+                    if (claimed?.here) return void choose(claimed.agent);
+                    if (claimed) {
+                      setCreated(claimed.agent);
+                      setError(
+                        "Your agent from another device isn’t available yet. Try again.",
+                      );
+                      return;
+                    }
                   }
                   setFirstCreation(first);
                   setCreating(true);

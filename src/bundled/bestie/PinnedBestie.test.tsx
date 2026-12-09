@@ -121,6 +121,7 @@ const pollenDM = "11111111-1111-4111-8111-111111111111";
 const fizzDM = "22222222-2222-4222-8222-222222222222";
 const libraryDM = "33333333-3333-4333-8333-333333333333";
 const empty: readonly never[] = [];
+const slow = { timeout: 5_000 };
 const contribution = { snapshot: () => empty, subscribe: () => () => {} };
 const extensions = { tools: contribution, inline: contribution };
 function deferred() {
@@ -310,9 +311,27 @@ async function fixture({
   });
   await choices.refresh();
   let ineligibleSnapshot: ReturnType<typeof choices.snapshot> | undefined;
+  const hidden = new Set<string>();
+  let filtered: { base: unknown; key: string; value: unknown } | undefined;
   const agentChoices = {
     ...choices,
-    snapshot: () => ineligibleSnapshot ?? choices.snapshot(),
+    snapshot: () => {
+      const current = ineligibleSnapshot ?? choices.snapshot();
+      if (!hidden.size) return current;
+      const key = [...hidden].join();
+      if (filtered?.base !== current || filtered.key !== key)
+        filtered = {
+          base: current,
+          key,
+          value: {
+            ...current,
+            selectable: current.selectable.filter(
+              (choice) => !hidden.has(choice.pubkey),
+            ),
+          },
+        };
+      return filtered.value as typeof current;
+    },
   };
   native.onRefresh(() => native.set({ status: "ready" }));
   disposals.push(() => {
@@ -419,6 +438,8 @@ async function fixture({
     olderStarted,
     native,
     navigator,
+    hide: (pubkey: string) => hidden.add(pubkey),
+    reveal: (pubkey: string) => hidden.delete(pubkey),
     makePollenIneligible() {
       const current = choices.snapshot();
       ineligibleSnapshot = {
@@ -616,6 +637,60 @@ describe("a first hosted agent", () => {
       await screen.findByRole("textbox", { name: "Message Fizz" }),
     ).toBeVisible();
     expect(f.enqueue).toHaveBeenCalledOnce();
+  });
+
+  it("ends on the claimed agent once it appears on a later inventory read, then stops", async () => {
+    const f = await hostedFirst();
+    f.hide(fizz);
+    let reads = 0;
+    const refresh = f.session.agentChoices.refresh.bind(f.session.agentChoices);
+    vi.spyOn(f.session.agentChoices, "refresh").mockImplementation(
+      async (...args) => {
+        await refresh(...args);
+        if (++reads === 2) f.reveal(fizz);
+      },
+    );
+    f.enqueue.mockImplementation(async () => {
+      reads = 0;
+      return { agent: fizz, channel: fizzDM, state: "sent" };
+    });
+    f.mount();
+    expect(
+      await screen.findByRole("textbox", { name: "Message Fizz" }, slow),
+    ).toBeVisible();
+    expect(reads).toBe(2);
+    expect(f.enqueue).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("asks again on a later visit while the claimed agent is still missing", async () => {
+    const f = await hostedFirst();
+    f.hide(fizz);
+    let reads = 0;
+    const refresh = f.session.agentChoices.refresh.bind(f.session.agentChoices);
+    vi.spyOn(f.session.agentChoices, "refresh").mockImplementation(
+      async (...args) => {
+        await refresh(...args);
+        reads++;
+      },
+    );
+    f.enqueue.mockResolvedValue({
+      agent: fizz,
+      channel: fizzDM,
+      state: "sent",
+    });
+    f.mount();
+    await waitFor(() => expect(reads).toBe(3), slow);
+    expect(
+      await screen.findByRole("textbox", { name: "Message Pollen" }),
+    ).toBeVisible();
+    cleanup();
+    f.reveal(fizz);
+    f.mount();
+    expect(
+      await screen.findByRole("textbox", { name: "Message Fizz" }),
+    ).toBeVisible();
+    expect(f.enqueue).toHaveBeenCalledTimes(2);
   });
 
   it("keeps the DM open without an error when the provider fails, and asks again on a later visit", async () => {

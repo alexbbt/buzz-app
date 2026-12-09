@@ -2178,26 +2178,27 @@ it("keeps requested instructions the owner cleared when choosing a harness", asy
   );
 });
 
+const carrying = (
+  key: string,
+  title: string,
+  remote: boolean,
+): RegisteredAgentType => ({
+  ...notes,
+  key,
+  title,
+  ...(remote && { remote: {} as NonNullable<RegisteredAgentType["remote"]> }),
+  defaults: () => ({ config: { notes: "start", instructions: "" } }),
+  carry: (config) => {
+    const { instructions } = config as Notes;
+    return instructions.trim() ? { instructions } : {};
+  },
+  adopt: (carry, config) => ({
+    ...(config as Notes),
+    instructions: carry.instructions ?? (config as Notes).instructions,
+  }),
+});
+
 it("starts a hosted agent with a temporary name and instructions, keeping an owner’s clear across harness switches", async () => {
-  const carrying = (
-    key: string,
-    title: string,
-    remote: boolean,
-  ): RegisteredAgentType => ({
-    ...notes,
-    key,
-    title,
-    ...(remote && { remote: {} as NonNullable<RegisteredAgentType["remote"]> }),
-    defaults: () => ({ config: { notes: "start", instructions: "" } }),
-    carry: (config) => {
-      const { instructions } = config as Notes;
-      return instructions.trim() ? { instructions } : {};
-    },
-    adopt: (carry, config) => ({
-      ...(config as Notes),
-      instructions: carry.instructions ?? (config as Notes).instructions,
-    }),
-  });
   const { agents, dialog, user } = setup(
     [
       carrying("test/hosted", "Hosted", true),
@@ -2234,6 +2235,40 @@ it("starts a hosted agent with a temporary name and instructions, keeping an own
       config: { notes: "start", instructions: "" },
     }),
   );
+});
+
+it("fills an empty, untouched name when switching to a hosted harness, and keeps a typed one", async () => {
+  const harnesses = [
+    carrying("test/local", "Local", false),
+    carrying("test/hosted", "Hosted", true),
+  ];
+  const hosted = { instructions: "Greet once.", name: "My agent" };
+  const pick = async (
+    user: ReturnType<typeof setup>["user"],
+    dialog: HTMLElement,
+    name: string,
+  ) => {
+    await user.click(within(dialog).getByRole("combobox", { name: "Harness" }));
+    await user.click(await screen.findByRole("option", { name }));
+  };
+  const first = setup(harnesses, undefined, undefined, undefined, hosted);
+  expect(within(first.dialog).getByLabelText("Name")).toHaveValue("");
+  await pick(first.user, first.dialog, "Hosted");
+  expect(within(first.dialog).getByLabelText("Name")).toHaveValue("My agent");
+  cleanup();
+  const second = setup(harnesses, undefined, undefined, undefined, hosted);
+  await second.user.type(within(second.dialog).getByLabelText("Name"), "Nova");
+  await pick(second.user, second.dialog, "Hosted");
+  expect(within(second.dialog).getByLabelText("Name")).toHaveValue("Nova");
+  await pick(second.user, second.dialog, "Local");
+  expect(within(second.dialog).getByLabelText("Name")).toHaveValue("Nova");
+  cleanup();
+  const third = setup(harnesses, undefined, undefined, undefined, hosted);
+  const field = within(third.dialog).getByLabelText("Name");
+  await third.user.type(field, "x");
+  await third.user.clear(field);
+  await pick(third.user, third.dialog, "Hosted");
+  expect(field).toHaveValue("");
 });
 
 it("preserves the existing avatar and requested name when saving a proposed update", async () => {

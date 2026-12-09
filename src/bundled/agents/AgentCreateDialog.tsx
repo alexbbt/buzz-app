@@ -362,6 +362,7 @@ export function AgentCreateDialog({
           (type?.remote ? hostedName : undefined) ??
           ""),
   );
+  const nameTyped = useRef(false);
   const migration = (item: RegisteredAgentType | undefined) => {
     if (!edited || !item || item.key === edited.type) return undefined;
     try {
@@ -569,6 +570,8 @@ export function AgentCreateDialog({
     restoreHarnessFocus.current = item.key;
     setConfigurationReady(false);
     chooseModel(item, carried(item));
+    if (item.remote && hostedName && !name && !nameTyped.current)
+      setName(hostedName);
   };
   /** Automatic, or the harness and model chosen manually. */
   const chooseAutomatic = (on: boolean) => {
@@ -960,6 +963,7 @@ export function AgentCreateDialog({
                       : undefined
                   }
                   onChange={(event) => {
+                    nameTyped.current = true;
                     setName(event.target.value);
                     namePrompt.named(event.target.value);
                     setDirty(true);

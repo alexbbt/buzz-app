@@ -9,24 +9,35 @@ export type OwnerWelcome = NonNullable<RemoteAgentType["welcome"]>;
 /** How long a provider's welcome call may take before it is given up on. */
 export const WELCOME_TIMEOUT_MS = 10_000;
 
+const REFRESH_ATTEMPTS = 3;
+const REFRESH_DELAY_MS = 1_000;
 const receiptKey = (agent: string) => `bestie-owner-welcome.v1:${agent}`;
 const attempted = new Set<string>();
 
-/** Refreshes the account's agents, then says whether `agent` is selectable. */
+/** Whether `agent` is selectable after a fresh read of the account's agents,
+ * reading again a few times after a short delay: an agent another device just
+ * made may take a moment to appear. */
 export async function selectableAfterRefresh(
   session: RelaySession,
   agent: string,
 ) {
-  await session.agentChoices.refresh(true, { fresh: true });
-  return session.agentChoices
-    .snapshot()
-    .selectable.some((choice) => choice.pubkey === agent);
+  for (let attempt = 1; ; attempt++) {
+    await session.agentChoices.refresh(true, { fresh: true });
+    if (
+      session.agentChoices
+        .snapshot()
+        .selectable.some((choice) => choice.pubkey === agent)
+    )
+      return true;
+    if (attempt === REFRESH_ATTEMPTS) return false;
+    await new Promise((resolve) => setTimeout(resolve, REFRESH_DELAY_MS));
+  }
 }
 
 /** Once the first hosted agent's verified DM `channel` is open, asks its
- * provider to greet the owner there until the provider confirms a claim for
- * this agent and DM on this device; a failure is retried on a later visit. If another device already claimed the welcome for
- * another agent, that agent becomes Bestie instead. */
+ * provider to greet the owner there, until this device has converged: the
+ * claim names this agent, or names another that is saved as Bestie instead. A
+ * failure, or a claimed agent not yet available, is retried on a later visit. */
 export function useOwnerWelcome({
   session,
   scope,
@@ -59,14 +70,14 @@ export function useOwnerWelcome({
         channel,
         signal: AbortSignal.timeout(WELCOME_TIMEOUT_MS),
       });
-      // The provider keeps one claim per owner and community, so a failed
-      // call is safe to repeat on a later visit; only a stored claim ends it.
-      writeView(scope, receiptKey(agent), channel);
-      if (
-        claim.agent !== agent &&
-        (await selectableAfterRefresh(session, claim.agent))
-      )
+      // Done once this device converged on the claimed agent. Otherwise a later
+      // visit asks again: the provider keeps one claim, so repeating is safe.
+      if (claim.agent !== agent) {
+        if (!(await selectableAfterRefresh(session, claim.agent)))
+          throw new Error("The claimed agent isn't available yet.");
         await chooseDefaultAgent(session, scope, claim.agent);
+      }
+      writeView(scope, receiptKey(agent), channel);
     })().catch(() => attempted.delete(id));
   }, [session, scope, community, agent, channel, welcome]);
 }
