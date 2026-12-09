@@ -98,7 +98,9 @@ test("pinned pages reorder by dragging and offer Unpin with the move actions", a
   await page.clock.runFor(100);
 
   const seeAll = page.getByRole("button", { name: /^See all in Plugins/ });
-  await dragBetween(page, reminders, seeAll);
+  await dragBetween(page, reminders, seeAll, () =>
+    expect(seeAll.and(page.locator("[data-highlighted]"))).toBeVisible(),
+  );
   await expect(
     page.getByText("Unpinned Reminders", { exact: true }),
   ).toBeVisible();
@@ -214,7 +216,8 @@ test("See all becomes an unpin target when the entire list is pinned", async ({
   await expect(seeAll).toBeHidden();
   const grip = page.getByRole("separator", { name: /^Resize Plugins/ });
   await grip.press("ArrowUp");
-  await expect(seeAll).toBeVisible();
+  // Wait for the resize glide before measuring the drag origin.
+  await seeAll.hover();
   const opener = await seeAll.boundingBox();
   if (!opener) throw new Error("Expected a See all row");
   const openerX = opener.x + opener.width / 2;
@@ -335,7 +338,9 @@ test("See all fills the sidebar with pinned and unpinned plugin pages", async ({
   await row("Agents").hover();
   await agentsActions.click({ trial: true });
   await page.clock.install();
-  await dragBetween(page, agentsActions, row("Reminders"));
+  await dragBetween(page, agentsActions, row("Reminders"), () =>
+    expect(pages.locator('[data-edge="before"]')).toBeVisible(),
+  );
   await page.clock.runFor(100);
   await expect(pinnedOrder).toHaveText([
     "Drafts & sent",
