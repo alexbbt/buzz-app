@@ -108,6 +108,24 @@ test.describe("opened again over a main-pane tab", () => {
   });
 });
 
+// A modal dialog over the page. One animating closed is marked as ending; a
+// retained one is kept inert and hidden.
+const openModal = (page, state = "open") =>
+  page.evaluate((state) => {
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-label", "Fixture dialog");
+    if (state === "closing") dialog.setAttribute("data-ending-style", "");
+    const holder = document.createElement("div");
+    if (state === "retained") {
+      holder.inert = true;
+      holder.setAttribute("aria-hidden", "true");
+    }
+    holder.append(dialog);
+    document.body.append(holder);
+  }, state);
+
 test.describe("the Bestie page waiting for the saved choice", () => {
   async function openReading(page) {
     await page.goto(`${fixture}?account`);
@@ -129,6 +147,19 @@ test.describe("the Bestie page waiting for the saved choice", () => {
     await finishReading(page);
     await expect(composerOf(page)).toBeFocused();
   });
+
+  for (const [state, dialog] of [
+    ["closing", "animating closed"],
+    ["retained", "kept hidden"],
+  ]) {
+    test(`types in the DM past a dialog ${dialog}`, async ({ page }) => {
+      await openReading(page);
+      await openModal(page, state);
+      await finishReading(page);
+      await page.keyboard.type("hello");
+      await expect(composerOf(page)).toHaveText("hello");
+    });
+  }
 
   test("leaves the keys alone after a press on the notice", async ({
     page,
@@ -245,6 +276,18 @@ test.describe("a side-pane tab saved in the DM", () => {
     await page.keyboard.type("q");
     await expect(sidebarSearch(page)).toHaveValue("q");
     await expect(sideTab(page)).toBeVisible();
+  });
+
+  test("Back to the DM leaves the keyboard to a dialog open over it", async ({
+    page,
+  }) => {
+    await leaveWith(page, "profile");
+    // The dialog has not yet moved focus into itself.
+    await openModal(page);
+    await page.evaluate(() => window.bestieFixture.back());
+    await expect(sideTab(page)).toBeVisible();
+    await settle(page);
+    await expect(sideTab(page)).not.toBeFocused();
   });
 });
 

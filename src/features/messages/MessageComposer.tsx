@@ -67,6 +67,7 @@ import type { ChannelMessage } from "../relay/contracts";
 import { useListedChannel } from "../relay/listed-channel";
 import { FileDropOverlay } from "./FileDropOverlay";
 import { useFileDrop } from "./use-file-drop";
+import { behindModal } from "../../shared/design-system/overlayLayer";
 import { Button } from "../../shared/design-system/ui/Button";
 import { LoadingRegion } from "../../shared/design-system/ui/LoadingRegion";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
@@ -1475,9 +1476,8 @@ function Composer({
     const editor = input.current;
     if (!focusRequest || !editor) return;
     // A request can come from a commit before a dialog opened: the dialog
-    // keeps the keyboard.
-    const modal = document.querySelector('dialog[open], [aria-modal="true"]');
-    if (modal && !modal.contains(editor)) return;
+    // keeps the keyboard. One animating closed no longer does.
+    if (behindModal(editor)) return;
     // A new editor starts after its saved draft; a retained editor owns its caret.
     if (!hasFocused.current)
       editor.setSelectionRange(editor.value.length, editor.value.length);

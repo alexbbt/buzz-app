@@ -64,6 +64,7 @@ import {
 } from "../../features/profiles/target";
 import { ConversationPresentation } from "../../features/conversation/ConversationPresentation";
 import { Panel } from "../../shared/design-system/ui/Panel";
+import { behindModal } from "../../shared/design-system/overlayLayer";
 import { COMPANION_SPLIT } from "../../features/panels/PanelFrame";
 import { PanelDock } from "../../features/panels/PanelDock";
 import { usePanelSplit } from "../../features/panels/usePanelSplit";
@@ -467,6 +468,8 @@ export function BestieConversation({
       return;
     paneReturn.current = null;
     visitFocus.current = null;
+    // A dialog that opened over the DM keeps the keyboard for its own handoff.
+    if (behindModal(tab)) return;
     tab.focus({ preventScroll: true });
   });
   // The panels mount again when the DM does: only one that mounts while
