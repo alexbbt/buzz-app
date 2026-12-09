@@ -1,0 +1,21 @@
+# Preview rail: open questions
+
+A review page for the preview rail's open design questions. Every row is the
+real `MessageRow` and composer from the shipped stack; alternatives are
+fixture-only CSS on a wrapper (see `styles.css`), never product code.
+
+```sh
+bin/pnpm exec vite --config tests/fixtures/preview-rail-review/vite.config.mjs
+```
+
+Then open <http://127.0.0.1:1447/tests/fixtures/preview-rail-review.html>.
+Filter with `?show=unavailable|crop|alignment|discoverability|links|video|mixed`
+and `&theme=dark`. The config serves `/api/relay/media` with a tone, so voice
+notes draw their real player.
+
+- `shoot.mjs <dir>` screenshots each section and reports console errors.
+- `tab-check.mjs` reports how much of each focused card shows as Tab walks a
+  rail, in Chromium and WebKit.
+
+Type-check with
+`bin/pnpm exec tsc --project tests/fixtures/preview-rail-review/tsconfig.json --noEmit`.
