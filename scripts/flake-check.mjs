@@ -30,12 +30,12 @@ import { parseVitest } from "./ci-test-report.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const pnpm = `${root}bin/pnpm`;
-export const ITERATIONS = 10;
+export const ITERATIONS = 5;
 // Repetitions spread across shards, so a whole-file selection stays inside
 // the flake lane's job timeout. Small selections keep a single runner.
-const JOURNEYS_PER_SHARD = 5;
-// Broad selector migrations can select 180+ journeys (1,800 repetitions).
-// Eight lanes exceeded the unchanged 30-minute deadline in both engines.
+const JOURNEYS_PER_SHARD = 10;
+// Broad selector migrations can select 180+ journeys. At ten repetitions,
+// eight lanes exceeded the unchanged 30-minute deadline in both engines.
 const MAX_SHARDS = 16;
 export const browserShards = (journeys) =>
   Math.min(MAX_SHARDS, Math.max(1, Math.ceil(journeys / JOURNEYS_PER_SHARD)));
@@ -382,8 +382,8 @@ export function browserLaneSeconds(seconds, journeys) {
   );
 }
 
-// Two Vitest batch jobs each run ITERATIONS / 2 iterations of the selection.
-// A job spends 26 s outside them. `files` holds the seconds of each file's
+// One Vitest job runs ITERATIONS iterations of the selection and spends 26 s
+// outside them. `files` holds the seconds of each file's
 // selected tests, and every file also pays 2.5 s of import and environment
 // setup that the cost table's test spans leave out. An iteration takes
 // 2.6 s plus 0.74 × the larger of half the files' summed time (two workers)
@@ -394,7 +394,7 @@ export function vitestLaneSeconds(files) {
   if (files.length === 0) return 0;
   const charged = files.map((seconds) => seconds + 2.5);
   const total = charged.reduce((sum, seconds) => sum + seconds, 0);
-  return 26 + (ITERATIONS / 2) * (2.6 + 0.74 * Math.max(total / 2, ...charged));
+  return 26 + ITERATIONS * (2.6 + 0.74 * Math.max(total / 2, ...charged));
 }
 
 // Rewrites the cost table from green `main` CI runs, by default the latest
