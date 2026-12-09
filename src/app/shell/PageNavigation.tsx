@@ -69,6 +69,7 @@ export function PageNavigation({
   onSelect,
   previews = false,
   showPinButtons = false,
+  reorderOverflow,
   pinControls,
   overflowDrop,
 }: {
@@ -78,6 +79,7 @@ export function PageNavigation({
   /** Show inactive page previews in this navigation surface on hover-capable devices. */
   previews?: boolean;
   showPinButtons?: boolean;
+  reorderOverflow?: ((ids: readonly string[]) => void) | undefined;
   overflowDrop?:
     | {
         target: HTMLButtonElement | null;
@@ -104,22 +106,31 @@ export function PageNavigation({
   const visiblePins = (pinControls?.order ?? []).filter((id) =>
     pages.some((page) => page.pluginId === id),
   );
-  const movePin = (from: string, to: string | undefined) => {
-    const index = to === undefined ? -1 : visiblePins.indexOf(to);
-    if (
-      !pinControls ||
-      index === -1 ||
-      from === to ||
-      !visiblePins.includes(from)
-    )
+  const pinnedIds = new Set(visiblePins);
+  const overflowIds = reorderOverflow
+    ? [...new Set(pages.map(({ pluginId }) => pluginId))].filter(
+        (id) => !pinnedIds.has(id),
+      )
+    : [];
+  const groupFor = (id: string) =>
+    pinnedIds.has(id) ? visiblePins : overflowIds;
+  const pluginFor = (id: string | number | undefined) =>
+    pages.find(({ key }) => key === id)?.pluginId;
+  const move = (from: string, to: string | undefined) => {
+    const group = groupFor(from);
+    const index = to === undefined ? -1 : group.indexOf(to);
+    if (!pinControls || index < 0 || from === to || !group.includes(from))
       return;
-    const next = visiblePins.filter((id) => id !== from);
+    const next = group.filter((id) => id !== from);
     next.splice(index, 0, from);
+    if (group === overflowIds) {
+      reorderOverflow?.(next);
+      return;
+    }
     let visible = 0;
-    const visibleIds = new Set(visiblePins);
     pinControls.reorder(
       pinControls.order.map((id) =>
-        visibleIds.has(id) ? (next[visible++] ?? id) : id,
+        pinnedIds.has(id) ? (next[visible++] ?? id) : id,
       ),
     );
   };
@@ -196,15 +207,17 @@ export function PageNavigation({
       ) : (
         trigger
       );
-    const index = visiblePins.indexOf(page.pluginId);
     if (!pinControls) return preview(item);
-    const draggingPlugin = pages.find(({ key }) => key === dragging)?.pluginId;
-    const from = draggingPlugin ? visiblePins.indexOf(draggingPlugin) : -1;
+    const group = groupFor(page.pluginId);
+    const index = group.indexOf(page.pluginId);
+    const draggingPlugin = pluginFor(dragging);
+    const from = draggingPlugin ? group.indexOf(draggingPlugin) : -1;
     return (
       <PluginPageRow
         key={page.key}
         id={page.key}
-        pinned={index >= 0}
+        pinned={pinnedIds.has(page.pluginId)}
+        reorderable={index >= 0}
         showPinButton={showPinButtons}
         label={label}
         edge={
@@ -215,16 +228,16 @@ export function PageNavigation({
             : undefined
         }
         moveUp={
-          index > 0
-            ? () => movePin(page.pluginId, visiblePins[index - 1])
-            : undefined
+          index > 0 ? () => move(page.pluginId, group[index - 1]) : undefined
         }
         moveDown={
-          index >= 0 && index < visiblePins.length - 1
-            ? () => movePin(page.pluginId, visiblePins[index + 1])
+          index >= 0 && index < group.length - 1
+            ? () => move(page.pluginId, group[index + 1])
             : undefined
         }
-        togglePin={() => pinControls.change(page.pluginId, index < 0)}
+        togglePin={() =>
+          pinControls.change(page.pluginId, !pinnedIds.has(page.pluginId))
+        }
       >
         {(listeners) => preview(cloneElement(item, listeners))}
       </PluginPageRow>
@@ -234,14 +247,22 @@ export function PageNavigation({
   return (
     <DndContext
       sensors={sensors}
-      collisionDetection={(args) =>
-        pointerWithin({
+      collisionDetection={(args) => {
+        const from = pluginFor(args.active.id);
+        if (!from) return [];
+        const group = groupFor(from);
+        return pointerWithin({
           ...args,
           droppableContainers: args.droppableContainers.filter(
-            ({ node }) => !node.current?.inert,
+            ({ id, node }) => {
+              if (node.current?.inert) return false;
+              if (id === overflowDropId) return true;
+              const target = pluginFor(id);
+              return !!target && groupFor(target) === group;
+            },
           ),
-        })
-      }
+        });
+      }}
       accessibility={{ container: document.body }}
       onDragStart={({ active }) => {
         setDragging(String(active.id));
@@ -265,10 +286,7 @@ export function PageNavigation({
             });
           return;
         }
-        movePin(
-          from.pluginId,
-          pages.find(({ key }) => key === over?.id)?.pluginId,
-        );
+        move(from.pluginId, pluginFor(over?.id));
       }}
     >
       {rows}
@@ -288,6 +306,7 @@ function PluginOverflowTarget({ node }: { node: HTMLButtonElement | null }) {
 function PluginPageRow({
   id,
   pinned,
+  reorderable,
   showPinButton,
   label,
   edge,
@@ -298,6 +317,7 @@ function PluginPageRow({
 }: {
   id: string;
   pinned: boolean;
+  reorderable: boolean;
   showPinButton: boolean;
   label: string;
   edge: "before" | "after" | undefined;
@@ -308,8 +328,11 @@ function PluginPageRow({
     listeners: ReturnType<typeof useDraggable>["listeners"],
   ): ReactElement;
 }) {
-  const drag = useDraggable({ id, disabled: !pinned });
-  const { setNodeRef: setDropRef } = useDroppable({ id, disabled: !pinned });
+  const drag = useDraggable({ id, disabled: !reorderable });
+  const { setNodeRef: setDropRef } = useDroppable({
+    id,
+    disabled: !reorderable,
+  });
   const { setNodeRef: setDragRef } = drag;
   const rowRef = useCallback(
     (node: HTMLElement | null) => {
@@ -350,7 +373,7 @@ function PluginPageRow({
         </MenuIcon>
         {pinned ? "Unpin" : "Pin"}
       </MenuItem>
-      {pinned && (
+      {reorderable && (
         <>
           <MenuSeparator />
           <MenuItem disabled={!moveUp} onClick={moveUp}>
@@ -376,7 +399,7 @@ function PluginPageRow({
         className="shell-pinned-page"
         data-card-row=""
         data-show-pin-button={showPinButton || undefined}
-        data-two-pin-actions={(showPinButton && pinned) || undefined}
+        data-two-pin-actions={(showPinButton && reorderable) || undefined}
         data-dragging={drag.isDragging || undefined}
         onPointerDownCapture={(event) => {
           if (
@@ -400,7 +423,7 @@ function PluginPageRow({
         }}
       >
         {edge && <DropLine edge={edge} />}
-        {children(pinned ? drag.listeners : undefined)}
+        {children(reorderable ? drag.listeners : undefined)}
         {showPinButton && (
           <IconButton
             ref={pinButton}
@@ -426,7 +449,7 @@ function PluginPageRow({
             }}
           />
         )}
-        {(!showPinButton || pinned) && (
+        {(!showPinButton || reorderable) && (
           <MenuRoot
             open={menuOpen}
             triggerId={menuId}

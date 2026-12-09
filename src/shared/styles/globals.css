@@ -361,6 +361,27 @@
         transform: none;
       }
     }
+    .shell-pinned-page:hover:not(
+        :has(> [data-pin-actions][aria-expanded="true"]),
+        html[data-keyboard-navigation] .shell-pinned-page:has(:focus-visible)
+      ) {
+      --action-delay: var(--sidebar-action-hover-delay, var(--duration-fast));
+      --action-fade: var(--sidebar-action-fade-duration, 0ms);
+
+      & > [data-pin-actions] {
+        transition:
+          opacity var(--action-fade) var(--easing-state) var(--action-delay),
+          pointer-events 0s var(--action-delay) allow-discrete;
+      }
+      & .navigation-item-label {
+        transition: mask-image 0s var(--action-delay) allow-discrete;
+      }
+      & .navigation-item-trailing {
+        transition:
+          opacity var(--action-fade) var(--easing-state) var(--action-delay),
+          transform var(--action-fade) var(--easing-state) var(--action-delay);
+      }
+    }
   }
   .shell-pages
     .navigation-item[data-variant="row"]:has(

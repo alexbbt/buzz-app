@@ -100,9 +100,10 @@ if that desktop app is up and running.
 - **Left Sidebar**: a stack of cards. The **Plugins** card includes your pinned
   plugin pages. Drag the bottom grip to change how many rows the card shows.
   Choose **See all** to browse every plugin page in the sidebar. Hover a row or
-  focus it with the keyboard to show its pin button. Drag a pinned row or its
-  ⋯ button in the full list to reorder it, or use **Move up** or **Move down**
-  from its menu. In the card, drop a pin onto **See all** to unpin it. Choose
+  focus it with the keyboard to show its pin and ⋯ buttons. In the full list,
+  drag a row or its ⋯ button to reorder it among pinned or unpinned pages,
+  or use **Move up** or **Move down** from its menu. Drop a pin from the card
+  onto **See all** to unpin it. Choose
   **Undo** in the toast to restore its position. Then come **Solo**,
   **Favorites**, your workspaces (which organize groups of channels/chats/dms),
   **Team** and **Direct messages**, with "new" buttons for creating more of the

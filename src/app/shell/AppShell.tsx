@@ -5,6 +5,7 @@ import {
 import { useToastClearance } from "../../shared/design-system/ui/Toast";
 import { ActivityNavigationProvider } from "./ActivityNavigation";
 import { PageNavigation } from "./PageNavigation";
+import { savePluginOverflowOrder, usePluginOverflowOrder } from "./plugin-pins";
 import {
   navigationOwner,
   listsInSidebar,
@@ -284,6 +285,7 @@ function AppShellContent({
   const [overflowTarget, setOverflowTarget] =
     useState<HTMLButtonElement | null>(null);
   const [overflowDrag, setOverflowDrag] = useState<PluginOverflowDrag>("idle");
+  const overflowOrder = usePluginOverflowOrder();
   // Toggling the sidebar changes only this shell's own state. Keep the
   // navigation element stable across those renders so React skips the whole
   // sidebar subtree instead of re-rendering every row on each click.
@@ -293,9 +295,11 @@ function AppShellContent({
     const sidebarPages = pinnedPages(pluginPages, pluginPins, selected);
     const pins = pinnedPages(pluginPages, pluginPins, "");
     const pinnedKeys = new Set(pins.map(({ key }) => key));
-    const overflow = orderPages(pluginPages).filter(
-      ({ key }) => !pinnedKeys.has(key),
-    );
+    const overflowRank = new Map(overflowOrder.map((id, index) => [id, index]));
+    const rank = (id: string) => overflowRank.get(id) ?? overflowOrder.length;
+    const overflow = orderPages(pluginPages)
+      .filter(({ key }) => !pinnedKeys.has(key))
+      .sort((a, b) => rank(a.pluginId) - rank(b.pluginId));
     const pinControls =
       pluginPins && changePluginPin && reorderPluginPins
         ? {
@@ -312,6 +316,7 @@ function AppShellContent({
           onSelect={onSelect}
           previews={!full}
           showPinButtons={full}
+          reorderOverflow={full ? savePluginOverflowOrder : undefined}
           pinControls={pinControls}
           overflowDrop={
             !full && unpinPluginFromOverflow
@@ -356,6 +361,7 @@ function AppShellContent({
     changePluginPin,
     overflowTarget,
     overflowDrag,
+    overflowOrder,
     unpinPluginFromOverflow,
     managePlugins,
   ]);
