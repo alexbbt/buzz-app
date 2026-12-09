@@ -546,7 +546,7 @@ type Pass = {
   failedAt?: number;
   /** Live was not healthy at some check since its last read began, so the
    * mention pass reads again at the poll's pace, not the backstop's. */
-  degraded?: true;
+  degraded?: boolean;
 };
 
 /** Whether the community's live connection is up and every route on it is
@@ -2017,6 +2017,10 @@ export class AgentRunners {
           continue;
         }
         const attention = mentions ? undefined : agent.attention;
+        // Sampled on every call, so a route that fails and recovers between
+        // reads still brings the next read forward. A new read starts with
+        // what this call saw: it reads only up to a little before now.
+        const degraded = lane === "mentions" && !liveHealthy(community);
         if (
           pass &&
           pass.attention === attention &&
@@ -2024,10 +2028,7 @@ export class AgentRunners {
           pass.epoch === community.connection.epoch &&
           !(pass.failedAt && Date.now() - pass.failedAt >= CATCH_UP_RETRY_MS)
         ) {
-          // Checked on every call, so a route that fails and recovers between
-          // reads still brings the next read forward.
-          if (lane === "mentions" && !liveHealthy(community))
-            pass.degraded = true;
+          if (degraded) pass.degraded = true;
           if (!pass.done) continue;
           const channels = live ?? new Map<string, number>();
           // Read up to the connect, and to when live began to cover it.
@@ -2068,7 +2069,7 @@ export class AgentRunners {
           if (!polled.length) continue;
           const next: Pass = { ...pass, controller: new AbortController() };
           delete next.done;
-          delete next.degraded;
+          next.degraded = degraded;
           if (poll || mentions) delete next.doneAt;
           this.passes.set(key, next);
           // Only one behind holds its live events back, to go on in order.
@@ -2094,6 +2095,7 @@ export class AgentRunners {
           community,
           epoch: community.connection.epoch,
           controller: new AbortController(),
+          degraded,
         };
         this.passes.set(key, next);
         catching(streams);

@@ -14712,6 +14712,33 @@ it("finds mentions the live subscription lost while it stayed connected", async 
     await vi.advanceTimersByTimeAsync(60_000);
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(5));
     expect(heard(run).at(-1)).toBe("lost while limited");
+    // Live again, the read after one that starts healthy waits for the backstop.
+    limited.delete(lobby);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const healthy = mentionReads(session).length;
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(mentionReads(session)).toHaveLength(healthy);
+    // A read that starts while a route is limited stops short of now. The
+    // next read keeps the poll's pace even when the route is live again
+    // before the next check.
+    limited.add(lobby);
+    history.push(mention("lost at a read's start", nowSeconds()));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(mentionReads(session).length).toBeGreaterThan(healthy);
+    expect(run).toHaveBeenCalledTimes(5);
+    limited.delete(lobby);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(run).toHaveBeenCalledTimes(6);
+    expect(heard(run).at(-1)).toBe("lost at a read's start");
+    // A route limited for one check just after a read, and live again before
+    // the poll is due, still brings the next read forward.
+    history.push(mention("lost between reads", nowSeconds()));
+    limited.add(lobby);
+    await vi.advanceTimersByTimeAsync(5_000);
+    limited.delete(lobby);
+    await vi.advanceTimersByTimeAsync(55_000);
+    expect(run).toHaveBeenCalledTimes(7);
+    expect(heard(run).at(-1)).toBe("lost between reads");
   } finally {
     vi.useRealTimers();
   }
