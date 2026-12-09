@@ -2,7 +2,7 @@
 // reads through its Agents handle, files are read as its plugin reads them, and
 // memory is read back through the owner's own session, to whom it is
 // encrypted.
-import type { BuzzClient, Memories } from "./client";
+import type { BuzzClient, Memories, PublishOptions, Template } from "./client";
 import { nativeToolClient } from "../features/agents/tool-operation";
 import { prepareAttachment } from "../features/messages/prepare-attachment";
 import { imageType } from "../features/relay/attachment-limits";
@@ -70,6 +70,19 @@ export function appClient(
   const check = () => {
     options.signal?.throwIfAborted();
     options.check?.();
+  };
+  const publish = (
+    event: Template,
+    publishOptions?: PublishOptions,
+    checkPublish: () => void = check,
+  ) => {
+    checkPublish();
+    // A remote source cannot trigger local managed cleanup.
+    const forwarded =
+      options.localAttachments === false ? undefined : publishOptions;
+    return forwarded
+      ? agent.publish(event, checkPublish, forwarded)
+      : agent.publish(event, checkPublish);
   };
   const tabs = () => {
     check();
@@ -206,6 +219,28 @@ export function appClient(
           check();
           return result;
         },
+        create: async (name: string) => {
+          check();
+          const result = await workspaces.create(name, options.signal);
+          check();
+          return result;
+        },
+        rename: async (workspace: string, name: string) => {
+          check();
+          await workspaces.rename(workspace, name, options.signal);
+          check();
+        },
+        remove: async (workspace: string) => {
+          check();
+          await workspaces.remove(workspace, options.signal);
+          check();
+        },
+        order: async (keys?: readonly string[]) => {
+          check();
+          const result = await workspaces.order(keys, options.signal);
+          check();
+          return result;
+        },
       },
     }),
     pubkey: agent.pubkey,
@@ -279,15 +314,18 @@ export function appClient(
       check();
       return agent.searchProfiles(query, limit);
     },
-    publish: (event, publishOptions) => {
-      check();
-      // A remote source cannot trigger local managed cleanup.
-      const forwarded =
-        options.localAttachments === false ? undefined : publishOptions;
-      return forwarded
-        ? agent.publish(event, check, forwarded)
-        : agent.publish(event, check);
-    },
+    publish: (event, publishOptions) => publish(event, publishOptions),
+    publishChecked: async (event, isCurrent, publishOptions) =>
+      publish(event, publishOptions, () => {
+        check();
+        const current = isCurrent();
+        if (current !== true) {
+          // Observe accidental async failures without accepting an async approval.
+          void Promise.resolve(current).catch(() => undefined);
+          throw new Error("Publication is no longer current");
+        }
+        check();
+      }),
     upload: async (data, mime) => {
       check();
       // An image loses its metadata as the composer's attachments do.

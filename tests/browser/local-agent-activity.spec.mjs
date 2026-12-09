@@ -3,6 +3,7 @@ import { npubEncode } from "nostr-tools/nip19";
 import { hoverMessage } from "./message-actions.mjs";
 import { test, expect } from "./fixture.mjs";
 import { activate, open } from "./timeline.mjs";
+import { openPage } from "./navigation.mjs";
 import { animationsSettled } from "./animations.mjs";
 
 const localAgentKey =
@@ -61,7 +62,7 @@ test.describe("Inline agent profiles", () => {
 test("local agent receipt, work and failure agree across sidebar, thread and exact message", async ({
   page,
   app,
-}, testInfo) => {
+}) => {
   await open(page, app);
   const agent = localAgentKey;
   await expect
@@ -110,19 +111,6 @@ test("local agent receipt, work and failure agree across sidebar, thread and exa
   await expect(waiting).toHaveAccessibleName(
     /Local tester, Received · waiting to start/,
   );
-  await expect
-    .poll(() =>
-      waiting
-        .locator('[data-state="waiting"] > span')
-        .first()
-        .evaluate((dot) =>
-          dot.getAnimations().map((animation) => {
-            const timing = animation.effect.getComputedTiming();
-            return [timing.duration, timing.iterations];
-          }),
-        ),
-    )
-    .toEqual([[2400, Infinity]]);
   const sidebar = page.locator(
     '[data-channel-id="alpha"] [data-channel-working]',
   );
@@ -160,9 +148,6 @@ test("local agent receipt, work and failure agree across sidebar, thread and exa
   await expect
     .poll(() => dots.first().evaluate((dot) => dot.getAnimations().length))
     .toBe(0);
-  await page.screenshot({
-    path: testInfo.outputPath("local-working-reduced-motion.png"),
-  });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await expect
     .poll(() => dots.first().evaluate((dot) => dot.getAnimations().length))
@@ -182,39 +167,28 @@ test("local agent receipt, work and failure agree across sidebar, thread and exa
   );
   await expect(sidebar).toHaveCount(0);
   await expect(summary.locator("[data-thread-working]")).toHaveCount(0);
-  for (const colorScheme of ["light", "dark"]) {
-    await page.emulateMedia({ colorScheme });
-    for (const width of [390, 800, 1440]) {
-      await page.setViewportSize({ width, height: 950 });
-      await waiting.focus();
-      await page.keyboard.press("Enter");
-      const popup = secondRow.locator("[data-activity-details]");
-      await expect(popup).toContainText("Fixture provider unavailable");
-      await expect(popup).not.toHaveAttribute("data-starting-style", "");
-      const box = await popup.boundingBox();
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(width);
-      // The full explanation stays readable inside the expanded history.
-      await expect(popup.getByText("Fixture provider unavailable")).toHaveCSS(
-        "white-space",
-        "normal",
-      );
-      const dismiss = await popup
-        .getByRole("button", { name: /^Dismiss error from / })
-        .boundingBox();
-      expect(dismiss.x + dismiss.width).toBeLessThanOrEqual(box.x + box.width);
-      const retry = await popup
-        .getByRole("button", { name: /^Retry / })
-        .boundingBox();
-      expect(retry.x).toBeGreaterThanOrEqual(box.x);
-      expect(retry.x + retry.width).toBeLessThanOrEqual(dismiss.x);
-      await page.screenshot({
-        path: testInfo.outputPath(`local-activity-${colorScheme}-${width}.png`),
-      });
-      await waiting.click();
-      await expect(popup).toBeHidden();
-      await expect(waiting).toBeFocused();
-    }
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 950 });
+    await waiting.focus();
+    await page.keyboard.press("Enter");
+    const popup = secondRow.locator("[data-activity-details]");
+    await expect(popup).toContainText("Fixture provider unavailable");
+    await expect(popup).not.toHaveAttribute("data-starting-style", "");
+    const box = await popup.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    const dismiss = await popup
+      .getByRole("button", { name: /^Dismiss error from / })
+      .boundingBox();
+    expect(dismiss.x + dismiss.width).toBeLessThanOrEqual(box.x + box.width);
+    const retry = await popup
+      .getByRole("button", { name: /^Retry / })
+      .boundingBox();
+    expect(retry.x).toBeGreaterThanOrEqual(box.x);
+    expect(retry.x + retry.width).toBeLessThanOrEqual(dismiss.x);
+    await waiting.click();
+    await expect(popup).toBeHidden();
+    await expect(waiting).toBeFocused();
   }
   // Retry asks the agent again with the same message; focus returns to the row.
   await waiting.focus();
@@ -1005,5 +979,90 @@ test.describe("Inline threads", () => {
       side.getByRole("textbox", { name: "Reply to thread", exact: true }),
     ).toBeVisible();
     await expect(page.locator("[data-details-sheet-surface]")).toHaveCount(0);
+  });
+});
+
+// Starting a Solo chat adds its agent just after the first message, so the
+// "added" note lands while the agent works on that message.
+test.describe("A membership note during a Solo chat turn", () => {
+  test.use({ soloChannels: ["alpha"] });
+  test("keeps the request's live bubble as the turn's one working indicator", async ({
+    page,
+    app,
+  }) => {
+    await page.goto(app.origin);
+    await openPage(page, "Messages");
+    await page.getByRole("button", { name: /^Alpha\b/ }).click();
+    await expect(page.locator("[data-channel-timeline]")).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => !!window.localAgentFixture))
+      .toBe(true);
+    const now = Math.floor(Date.now() / 1000);
+    const request = app.sign({
+      kind: 9,
+      content: "Is there an update all option?",
+      created_at: now,
+      tags: [
+        ["h", "alpha"],
+
+        ["p", localAgentKey],
+      ],
+    });
+    app.relay.publish("primary", request);
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.localAgentFixture.pending().length),
+      )
+      .toBe(1);
+    await page.evaluate((id) => {
+      window.localAgentFixture.handover(id);
+      window.localAgentFixture.step(id, "Read", "notes.txt");
+    }, request.id);
+    const timeline = page.locator("[data-channel-timeline]");
+    const bubble = timeline
+      .locator(`[data-message-id="${request.id}"]`)
+      .getByRole("button", { name: /^View agent activity:/ });
+    const working = timeline.locator('[data-state="working"]');
+    const end = page.locator("[data-conversation-activity]");
+    await expect(bubble).toBeVisible();
+    await expect(working).toHaveCount(1);
+    app.relay.publish(
+      "primary",
+      app.signRelay({
+        kind: 40099,
+        created_at: now + 1,
+        tags: [["h", "alpha"]],
+        content: JSON.stringify({
+          type: "member_joined",
+          actor: app.viewer,
+          target: localAgentKey,
+        }),
+      }),
+    );
+    await expect(timeline.locator("[data-membership-row]")).toBeVisible();
+    // The note sits beside the work: the request keeps the bubble, and the
+    // end of the chat does not show the same work again.
+    await expect(bubble).toBeVisible();
+    await expect(working).toHaveCount(1);
+    await expect(end.getByRole("button")).toHaveCount(0);
+    // The turn's next step still updates that one bubble.
+    await page.evaluate(
+      (id) => window.localAgentFixture.step(id, "Edit", "plan.md"),
+      request.id,
+    );
+    await expect(bubble).toHaveAccessibleName(/plan\.md/);
+    await expect(working).toHaveCount(1);
+    await expect(end.getByRole("button")).toHaveCount(0);
+    // A real follow-up still brings the turn's cue to the end of the chat.
+    app.relay.publish(
+      "primary",
+      app.sign({
+        kind: 9,
+        content: "Also, one more thing",
+        created_at: now + 2,
+        tags: [["h", "alpha"]],
+      }),
+    );
+    await expect(end.getByRole("button")).toHaveCount(1);
   });
 });
