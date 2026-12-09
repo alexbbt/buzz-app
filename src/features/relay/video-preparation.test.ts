@@ -57,6 +57,13 @@ it("converts audio files only when their name and bytes agree", () => {
     "wav",
   );
   expect(audioUploadDemuxer("Song.M4A", bmff("M4A "))).toBe("mov");
+  // FFmpeg's .m4a exports: a generic major brand, M4A among compatible brands.
+  expect(
+    audioUploadDemuxer(
+      "Export.m4a",
+      bytes("\0\0\0\x1cftypisom\0\0\x02\0isomiso2M4A "),
+    ),
+  ).toBe("mov");
   expect(audioUploadDemuxer("Song.m4a", bmff("isom"))).toBeUndefined();
   expect(audioUploadDemuxer("report.bin", wav)).toBeUndefined();
 });

@@ -123,8 +123,17 @@ export function audioDemuxer(bytes: Uint8Array): string | undefined {
   )
     return "mp3";
   if (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xf6) === 0xf0) return "aac";
-  if (text(4, 8) === "ftyp" && /^(M4A |M4B |F4A |F4B )$/.test(text(8, 12)))
-    return "mov";
+  // Audio MP4s often carry a generic major brand (isom, mp42) and name the
+  // audio brand only among the compatible brands that follow.
+  if (text(4, 8) === "ftyp") {
+    const end = Math.min(
+      bytes.length,
+      new DataView(bytes.buffer, bytes.byteOffset).getUint32(0),
+    );
+    for (let offset = 8; offset + 4 <= end; offset += offset === 8 ? 8 : 4)
+      if (/^(M4A |M4B |F4A |F4B )$/.test(text(offset, offset + 4)))
+        return "mov";
+  }
   if (text(0, 5) === "#!AMR") return "amr";
   return undefined;
 }

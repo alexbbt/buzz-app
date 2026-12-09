@@ -5,7 +5,7 @@ import type {
 import { AttachmentView } from "../conversation/AttachmentView";
 import { AttachmentDownloadContext } from "./AttachmentDownloadContext";
 import { useConversationPresentation } from "../conversation/ConversationPresentation";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { AudioAttachment } from "./AudioAttachment";
 import { FfmpegInstall } from "./FfmpegInstall";
 import { FileTypeIcon } from "./FileTypeIcon";
@@ -297,6 +297,17 @@ function AttachmentItem({
     item.status === "queued" ||
     item.status === "preparing" ||
     item.status === "uploading";
+  // Audio files play in place, as they will once sent.
+  const player =
+    !uploadFailed && !failed && !!source && type.startsWith("audio/");
+  // A retried audio draft becomes its player, which replaces the file tile
+  // that held focus; hand focus on to the player's play control.
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!player || !refocus.current) return;
+    refocus.current = false;
+    previewButton.current?.focus();
+  }, [player]);
   if (item.voice && source && renderers)
     return (
       <motion.li
@@ -354,9 +365,6 @@ function AttachmentItem({
           ))}
       </motion.li>
     );
-  // Audio files play in place, as they will once sent.
-  const player =
-    !uploadFailed && !failed && !!source && type.startsWith("audio/");
   return (
     <motion.li
       layout={!instant}
@@ -377,6 +385,9 @@ function AttachmentItem({
           source={source}
           allowDownload={false}
           compact
+          controlRef={previewButton}
+          // A draft that cannot play shows its file tile, name and status.
+          onUnavailable={() => setFailedSource(source)}
         />
       ) : source && !failed && (image || video) ? (
         <button
@@ -487,8 +498,10 @@ function AttachmentItem({
                 aria-label={`Retry ${item.file.name}`}
                 onClick={(event) => {
                   // Retry replaces this control. Hand off only focus that it owns.
-                  if (document.activeElement === event.currentTarget)
+                  if (document.activeElement === event.currentTarget) {
+                    refocus.current = true;
                     previewButton.current?.focus();
+                  }
                   retry?.(item.id);
                 }}
               >

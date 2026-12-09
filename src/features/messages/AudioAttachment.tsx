@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type Ref,
 } from "react";
 import { useConversationPresentation } from "../conversation/ConversationPresentation";
 import {
@@ -47,6 +48,8 @@ export function AudioAttachment({
   source,
   allowDownload = true,
   compact = false,
+  controlRef,
+  onUnavailable,
   handoff,
   onLent,
 }: {
@@ -56,6 +59,10 @@ export function AudioAttachment({
   /** A draft's player: no name row, and one time that reads as the clip's
    * length until it plays. */
   compact?: boolean;
+  /** The play control, for a caller that hands focus to the player. */
+  controlRef?: Ref<HTMLButtonElement> | undefined;
+  /** Called once when the clip cannot play here. */
+  onUnavailable?: (() => void) | undefined;
   /** A details message's clip: its brief's player is the one live player,
    * and its reader plays it rather than load the clip again. */
   handoff?: PlaybackHandoff | undefined;
@@ -80,6 +87,11 @@ export function AudioAttachment({
   const element = useMediaElementSource(source);
   const elementSource = element.src;
   const failed = failedSource === source || element.unavailable;
+  const unavailable = useRef(onUnavailable);
+  unavailable.current = onUnavailable;
+  useLayoutEffect(() => {
+    if (failed) unavailable.current?.();
+  }, [failed]);
   const live =
     handoff && !failed ? liveKey(handoff, attachment.url) : undefined;
   useLiveMediaOwner(handoff?.reader ? undefined : live, audio, {
@@ -224,6 +236,7 @@ export function AudioAttachment({
       )}
       <span className={styles.audioPlay}>
         <IconButton
+          ref={controlRef}
           size="compact"
           variant="bare"
           type="button"
