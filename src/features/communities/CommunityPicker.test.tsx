@@ -565,7 +565,7 @@ it("marks every channel read through the selected session and reports failures",
   await user.click(
     within(menu).getByRole("menuitem", { name: "Mark all as read" }),
   );
-  await screen.findByText("Couldn’t mark everything as read.");
+  await screen.findByText("Couldn’t mark these as read.");
   expect(h.select).not.toHaveBeenCalled();
 });
 

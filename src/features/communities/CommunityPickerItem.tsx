@@ -63,7 +63,7 @@ export function markAllRead(
 ) {
   return unread.markAllChannelsRead(channelIds).then(
     () => notify("Marked all as read.", "success"),
-    () => notify("Couldn’t mark everything as read.", "error"),
+    () => notify("Couldn’t mark these as read.", "error"),
   );
 }
 
@@ -394,7 +394,7 @@ export function MarkAllReadItem({
   return (
     <>
       <MenuItem
-        disabled={!unread || !!reason}
+        disabled={!!reason}
         aria-describedby={reason ? noteId : undefined}
         onClick={() => {
           if (!unread || reason) return;
