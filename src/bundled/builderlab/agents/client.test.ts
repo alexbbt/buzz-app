@@ -873,6 +873,35 @@ it("reads the owner's welcome claim for a community, and none as an empty answer
     await h.client.ownerWelcome("wss://agent.example", h.signal),
   ).toBeUndefined();
 });
+it("gives up a welcome lookup the provider never answers once its signal aborts", async () => {
+  const h = await fixture();
+  vi.mocked(h.host.request).mockReturnValue(new Promise(() => {}));
+  const controller = new AbortController();
+  const lookup = h.client.ownerWelcome(
+    "wss://agent.example",
+    controller.signal,
+  );
+  const enqueue = h.client.enqueueOwnerWelcome(
+    {
+      pubkey: row.agent_pubkey,
+      community: "wss://agent.example",
+      channel: "dm-1",
+    },
+    controller.signal,
+  );
+  await vi.waitFor(() => expect(h.host.request).toHaveBeenCalledTimes(2));
+  controller.abort(new DOMException("Timed out", "TimeoutError"));
+  const outcome = (call: Promise<unknown>) =>
+    Promise.race([
+      call.then(
+        () => "answered",
+        (error: unknown) => (error as Error).name,
+      ),
+      new Promise((resolve) => setTimeout(resolve, 100, "still waiting")),
+    ]);
+  expect(await outcome(lookup)).toBe("TimeoutError");
+  expect(await outcome(enqueue)).toBe("TimeoutError");
+});
 it("enqueues the owner's welcome and returns the claim the provider kept", async () => {
   const h = await fixture();
   const kept = {

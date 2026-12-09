@@ -1,6 +1,7 @@
 import { transientStatus } from "../../../features/relay/errors";
 import { terminalOutcome } from "../../../features/agents/observer";
 import { retryRead } from "../../../features/relay/read-retry";
+import { abortable } from "../../../features/agent-harness/session-scope";
 import { invoke } from "@tauri-apps/api/core";
 import { nativeIdentityEnabled } from "../../../features/identity/service";
 import type { WelcomeClaim } from "../../../features/agents/service";
@@ -234,15 +235,18 @@ export function createAgentClient(
     );
     let response: HostResponse;
     try {
-      response = await session.request(credential, {
-        path: `/v3/beekeeper/${path}`,
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(body),
-      });
+      response = await abortable(
+        session.request(credential, {
+          path: `/v3/beekeeper/${path}`,
+          method: "POST",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+        }),
+        signal,
+      );
     } catch {
       check(credential, signal);
       throw new BuilderlabUnavailable("Could not reach Builderlab. Try again.");
