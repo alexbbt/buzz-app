@@ -618,15 +618,22 @@ describe("a first hosted agent", () => {
     expect(f.enqueue).toHaveBeenCalledOnce();
   });
 
-  it("keeps the DM open without an error when the provider fails", async () => {
+  it("keeps the DM open without an error when the provider fails, and asks again on a later visit", async () => {
     const f = await hostedFirst();
-    f.enqueue.mockRejectedValue(new Error("HTTP 404"));
+    f.enqueue.mockRejectedValueOnce(new Error("HTTP 404"));
     f.mount();
     await waitFor(() => expect(f.enqueue).toHaveBeenCalledOnce());
     expect(
       await screen.findByRole("textbox", { name: "Message Pollen" }),
     ).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    cleanup();
+    f.mount();
+    await waitFor(() => expect(f.enqueue).toHaveBeenCalledTimes(2));
+    cleanup();
+    f.mount();
+    await screen.findByRole("textbox", { name: "Message Pollen" });
+    expect(f.enqueue).toHaveBeenCalledTimes(2);
   });
 });
 

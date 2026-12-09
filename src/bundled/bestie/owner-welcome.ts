@@ -24,8 +24,8 @@ export async function selectableAfterRefresh(
 }
 
 /** Once the first hosted agent's verified DM `channel` is open, asks its
- * provider to greet the owner there, once per agent and DM on this device,
- * ignoring any failure. If another device already claimed the welcome for
+ * provider to greet the owner there until the provider confirms a claim for
+ * this agent and DM on this device; a failure is retried on a later visit. If another device already claimed the welcome for
  * another agent, that agent becomes Bestie instead. */
 export function useOwnerWelcome({
   session,
@@ -52,7 +52,6 @@ export function useOwnerWelcome({
     )
       return;
     attempted.add(id);
-    writeView(scope, receiptKey(agent), channel);
     void (async () => {
       const claim = await welcome.enqueue({
         pubkey: agent,
@@ -60,11 +59,14 @@ export function useOwnerWelcome({
         channel,
         signal: AbortSignal.timeout(WELCOME_TIMEOUT_MS),
       });
+      // The provider keeps one claim per owner and community, so a failed
+      // call is safe to repeat on a later visit; only a stored claim ends it.
+      writeView(scope, receiptKey(agent), channel);
       if (
         claim.agent !== agent &&
         (await selectableAfterRefresh(session, claim.agent))
       )
         await chooseDefaultAgent(session, scope, claim.agent);
-    })().catch(() => {});
+    })().catch(() => attempted.delete(id));
   }, [session, scope, community, agent, channel, welcome]);
 }
