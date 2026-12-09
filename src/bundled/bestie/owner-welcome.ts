@@ -87,6 +87,8 @@ export function useOwnerWelcome({
     )
       return;
     attempted.add(id);
+    // A greeting can arrive even when its answer is lost, and rename it.
+    followProviderName(scope, agent);
     const unchanged = holdBestie(session, scope, agent);
     void (async () => {
       const { claimed, unclaimed } = await welcome
@@ -104,11 +106,11 @@ export function useOwnerWelcome({
             return { claimed: adopted.pubkey, unclaimed: true };
           },
         );
-      followProviderName(scope, claimed);
       // Done once this device converged on the claimed or first agent.
       // Otherwise a later visit asks again: the provider keeps one claim, so
       // repeating is safe.
       if (claimed !== agent) {
+        followProviderName(scope, claimed);
         if (!(await selectableAfterRefresh(session, claimed)))
           throw new Error("The claimed agent isn't available yet.");
         // A Bestie chosen or removed meanwhile is newer, and stays.

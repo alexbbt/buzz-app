@@ -686,7 +686,7 @@ describe("a first hosted agent", () => {
     ).toBeVisible();
     expect(reads).toBe(2);
     expect(f.enqueue).toHaveBeenCalledOnce();
-    expect(providerNamed(f.scope)).toEqual([fizz]);
+    expect(providerNamed(f.scope)).toEqual([pollen, fizz]);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
@@ -716,7 +716,7 @@ describe("a first hosted agent", () => {
     expect(f.enqueue).toHaveBeenLastCalledWith(
       expect.objectContaining({ pubkey: fizz, channel: fizzDM }),
     );
-    expect(providerNamed(f.scope)).toEqual([fizz]);
+    expect(providerNamed(f.scope)).toEqual([pollen, fizz]);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     cleanup();
     f.mount();
@@ -847,15 +847,19 @@ describe("a first hosted agent", () => {
     expect(f.enqueue).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps the DM open without an error when the provider fails, and asks again on a later visit", async () => {
+  it("keeps the DM open without an error when the provider's answer is lost, and asks again on a later visit", async () => {
     const f = await hostedFirst();
-    f.enqueue.mockRejectedValueOnce(new Error("HTTP 404"));
+    f.enqueue.mockRejectedValueOnce(
+      new DOMException("The operation timed out.", "TimeoutError"),
+    );
     f.mount();
     await waitFor(() => expect(f.enqueue).toHaveBeenCalledOnce());
     expect(
       await screen.findByRole("textbox", { name: "Message Pollen" }),
     ).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // The provider may have greeted it anyway, and been renamed there.
+    expect(providerNamed(f.scope)).toEqual([pollen]);
     cleanup();
     f.mount();
     await waitFor(() => expect(f.enqueue).toHaveBeenCalledTimes(2));
