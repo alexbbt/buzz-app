@@ -388,7 +388,33 @@ test.describe("pages inside one second", () => {
     await open(page, app, { cold: true, hold: true });
     await history(page).hover();
     if (depth === "top") await edge(page, -1);
-    else await wheel(page, -depth);
+    else {
+      // A single wheel gesture can end short on Linux WebKit when newly
+      // rendered rows above measure differently from their estimate; keep
+      // wheeling until the reader reaches `depth` above the bottom or the top.
+      const position = () =>
+        history(page).evaluate((element) => ({
+          top: element.scrollTop,
+          fromBottom:
+            element.scrollHeight - element.scrollTop - element.clientHeight,
+        }));
+      for (let gesture = 0; gesture < 8; gesture++) {
+        const before = await position();
+        if (before.top < 4 || before.fromBottom >= depth - 4) break;
+        const step = Math.min(before.top, depth - before.fromBottom);
+        await wheel(page, -step);
+        const after = await position();
+        expect(
+          after.fromBottom,
+          "reading gesture moves away from bottom",
+        ).toBeGreaterThan(before.fromBottom);
+      }
+      const final = await position();
+      expect(
+        final.top < 4 || final.fromBottom >= depth - 4,
+        `reading position reaches ${depth}px above bottom or the top`,
+      ).toBe(true);
+    }
     expect(app.pending).toHaveLength(1);
     const pending = app.pending.shift();
     // The page starts among the loaded rows of that second.
