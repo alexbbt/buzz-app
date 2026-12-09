@@ -531,6 +531,11 @@ and passes `size: "small"`. Hosts that predate it ignore `rail` and pass no
 8. **Leave room for remove.** When `dismiss` is present, the top-right
    28 × 28 corner holds the remove control.
 
+A message's files and audio clips sit in the same rail, after its link
+cards. An attachment renderer for them can set `rail: true` too: the host
+gives its card the slot and passes `size: "small"` there, and the rules above
+apply. Images and videos stay out of the rail.
+
 `ctx.conversation.ui.SmallCard` follows all of these, so drawing it is the
 simplest way to opt in. Pass it `url`, `open` and `dismiss` from your props,
 then `title`, and optionally `caption`, `image` or `icon` for the tile,
