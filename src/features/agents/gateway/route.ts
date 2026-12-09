@@ -401,13 +401,10 @@ export class GatewayRoutes {
    * now and enables `harness` (`routesHarness`): for what applies to an
    * agent `owner` has yet to create there. With none there, no. */
   harnessIn(origin: string, owner: string, harness: string) {
-    for (const member of this.members.values())
-      if (
-        member.origin === origin &&
-        member.owner === owner &&
-        this.routesHarness(member.key, harness)
-      )
-        return true;
+    for (const member of this.members.values()) {
+      if (member.origin !== origin || member.owner !== owner) continue;
+      if (this.routesHarness(member.key, harness)) return true;
+    }
     return false;
   }
 

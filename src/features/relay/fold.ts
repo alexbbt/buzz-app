@@ -32,7 +32,7 @@ import {
   membershipChange,
 } from "./membership";
 import { reactionTarget } from "./reaction-target";
-import { compareMessages, eventMs } from "./message-order";
+import { compareIds, compareMessages, eventMs } from "./message-order";
 import { freezeArray } from "../../shared/freeze-array.ts";
 const HEX64 = /^[0-9a-f]{64}$/;
 
@@ -178,6 +178,17 @@ export function parseAttachments(
     else result.push({ url, kind: "image" });
   }
   return result;
+}
+
+/** Whether `after` differs from `before` only by links rewritten to `<url>`,
+ * the edit a dismissed link preview publishes; it does not mark a message as
+ * edited. */
+function onlyPreviewsRemoved(before: string, after: string) {
+  const plain = (text: string) =>
+    text
+      .replace(/<([a-z][a-z\d+.-]*:[^\s<>]*)>/gi, "$1")
+      .replace(/\[([a-z][a-z\d+.-]*:[^\s\]]*)\]\(\1\)/gi, "$1");
+  return plain(before) === plain(after);
 }
 
 function parseSummary(
@@ -391,7 +402,7 @@ export function foldMessages(
         (item) =>
           item.kind === 40003 && byAuthor(item, event) && !deleted(item),
       )
-      .sort((a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id));
+      .sort((a, b) => b.created_at - a.created_at || compareIds(a.id, b.id));
     let content = edits[0]?.content ?? event.content;
     if (event.kind === 40002) {
       const body = objectBody(content);
@@ -510,6 +521,16 @@ export function foldMessages(
           ? { notice: "execution-failure" as const }
           : {}),
         ...(pluginRequest ? { pluginRequest: { id: pluginRequest } } : {}),
+        ...(() => {
+          const source = edits[0] ?? event;
+          if (source.pubkey !== event.pubkey) return {};
+          const data = source.tags.filter(
+            (tag) => tag.length === 2 && tag[0] === "message-data",
+          );
+          return data.length === 1 && data[0]?.[1]
+            ? { messageData: data[0][1] }
+            : {};
+        })(),
         ...(event.kind === 40008
           ? {
               diff: Object.freeze({
@@ -525,7 +546,19 @@ export function foldMessages(
               }),
             }
           : {}),
-        ...(edits[0] ? { edited: true as const, editId: edits[0].id } : {}),
+        ...(edits.some((edit, index) => {
+          const shown = (item: EventData) => {
+            if (event.kind !== 40002) return item.content;
+            const body = objectBody(item.content)?.content;
+            return typeof body === "string" ? body : item.content;
+          };
+          const before = shown(edits[index + 1] ?? event);
+          const after = shown(edit);
+          return after === before || !onlyPreviewsRemoved(before, after);
+        })
+          ? { edited: true as const }
+          : {}),
+        ...(edits[0] ? { editId: edits[0].id } : {}),
         ...(projected.seams.length ? { attachmentSeams: projected.seams } : {}),
         mentionReferences: freezeArray([
           ...new Set(
@@ -617,9 +650,7 @@ export function groupReactions(
   return freezeArray(
     [...groups.values()]
       .filter((group) => group.events.length > 0)
-      .sort(
-        (a, b) => a.firstAt - b.firstAt || a.firstId.localeCompare(b.firstId),
-      )
+      .sort((a, b) => a.firstAt - b.firstAt || compareIds(a.firstId, b.firstId))
       .map(({ content, emoji, events }) =>
         Object.freeze({
           content,

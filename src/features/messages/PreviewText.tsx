@@ -13,7 +13,7 @@ import {
 } from "../conversation/LinkLabelContext";
 import { useChannelIdentityNames } from "../identity-names/react";
 import { buzzLinkKind, parseBuzzLink } from "../navigation/buzz-links";
-import { spoilerText } from "../notifications/content";
+import { spoilerText } from "../markdown/plain-text";
 import { profileKey } from "../profiles/target";
 import { PROFILE_CACHE_BASE } from "../relay/budget";
 import type { ChannelMessage, Profile } from "../relay/contracts";
@@ -21,7 +21,11 @@ import type { RelaySession } from "../relay/session";
 import { MatchedLabel } from "../search/MatchedLabel";
 import { linkedSoloChatName } from "../solo/labels";
 import { preparedMarkdown, recentResults } from "./markdown-preparation";
-import { placeholderPattern, protectInlineContent } from "./MessageMarkdown";
+import {
+  fitsMessageBudget,
+  placeholderPattern,
+  protectInlineContent,
+} from "./MessageMarkdown";
 import { placeholder } from "./placeholder-characters";
 import type { AgentLibrary } from "../agents/library";
 import { checkedHandle, profileMentionNames } from "./profile-mentions";
@@ -169,7 +173,8 @@ const mayName = (text: string, labels: Labels) =>
 // therefore off the table; this size cap is the one perf trade-off, and past
 // it a preview loses chips rather than risking wrong ones. The cost is about
 // one extra parse of the body, cached per preview and shared with the
-// conversation's prepared Markdown.
+// conversation's prepared Markdown. When the bound body has GFM syntax, the
+// conversation's budget adds a GFM parse; its verdict is cached by that body.
 const LONGEST_BODY = 16_384;
 
 /**
@@ -200,6 +205,8 @@ function flatParts(
     [],
     prepared.spoilerDelimiters,
   );
+  // Over its budget, the conversation shows the body as text, with no chips.
+  if (!fitsMessageBudget(protectedContent.content)) return undefined;
   const flat = spoilerText(
     protectedContent.content,
     `<${protectedContent.prefix}spoiler${placeholder.end}>`,
@@ -305,13 +312,27 @@ export function PreviewText({
 }) {
   const directory = useReferenceDirectory(session);
   const resolveName = useChannelIdentityNames(session, channelId);
-  const shown = useNearScreen();
   const { content, edited, attachmentSeams: seams } = mentions;
+  const hasMentions =
+    !edited &&
+    (mentions.mentions.length > 0 ||
+      (mentions.mentionReferences?.length ?? 0) > 0);
+  const hasBuzzLink = /buzz:\/\//i.test(text);
+  const mayBind = hasMentions || hasBuzzLink;
+  // Plain previews without mentions or Buzz links never parse Markdown, so
+  // skip scroll-pane geometry reads, IntersectionObserver, and the sync 2nd render.
+  const shown = useNearScreen(mayBind);
   // Binding reruns only when what it reads changes: the body and the names
   // its identities bind by, not every profile the directory loads.
-  const labels = JSON.stringify(
-    mentionLabels(mentionedIds(mentions), directory.profiles, directory.agents),
-  );
+  const labels = hasMentions
+    ? JSON.stringify(
+        mentionLabels(
+          mentionedIds(mentions),
+          directory.profiles,
+          directory.agents,
+        ),
+      )
+    : "[]";
   // Binding parses the body's Markdown, and only for previews on or near the
   // screen whose text can show a name or a channel link. Channel links come
   // from the body's text, not its signed tags, so an edited body keeps them.
@@ -363,6 +384,7 @@ export function PreviewText({
         viewer={session?.viewer}
         resolveName={resolveName}
         signed
+        media={session?.media}
       />
     );
     return positions?.length ? (
@@ -391,6 +413,10 @@ const NEAR = 0.5;
 
 /** The nearest ancestor that scrolls `element`, or none for the window. */
 function scrollPane(element: Element) {
+  const known = element.parentElement?.closest(
+    ".search-palette-scroll, .search-peek-preview",
+  );
+  if (known) return known;
   for (let node = element.parentElement; node; node = node.parentElement)
     if (/auto|scroll|overlay/.test(getComputedStyle(node).overflowY))
       return node;
@@ -400,14 +426,14 @@ function scrollPane(element: Element) {
 /** Whether this preview has been on or near its scroll pane's view. A
  * preview there on its first layout is bound before it paints; the rest bind
  * as they near. */
-function useNearScreen() {
+function useNearScreen(enabled: boolean) {
   const ref = useRef<HTMLSpanElement>(null);
   const [near, setNear] = useState(
     () => typeof IntersectionObserver === "undefined",
   );
   useLayoutEffect(() => {
     const element = ref.current;
-    if (near || !element) return;
+    if (!enabled || near || !element) return;
     const pane = scrollPane(element);
     const view = pane?.getBoundingClientRect() ?? {
       top: 0,
@@ -449,6 +475,6 @@ function useNearScreen() {
     previews.add(element);
     observer.observe(element);
     return release;
-  }, [near]);
+  }, [enabled, near]);
   return { ref, near };
 }
