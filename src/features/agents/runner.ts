@@ -209,6 +209,9 @@ const RATE_WINDOW_MS = 60_000;
 /** Seconds a mention stays worth answering once missed: catch-up and replay
  * pass over older ones rather than answer stale asks. */
 const MISSED_MENTION_MAX_AGE = 60 * 60;
+/** How far past that age an idle mention checkpoint may fall before it moves
+ * up, so an agent nothing mentions saves it only this often. */
+const MISSED_MENTION_STEP = 5 * 60;
 /** How long catch-up waits for room in a full queue before it looks again. */
 const CATCH_UP_WAIT_MS = 1_000;
 /** Missed events one catch-up turn holds at most, and their most JSON
@@ -2033,15 +2036,20 @@ export class AgentRunners {
         ) {
           if (degraded) pass.degraded = true;
           if (!pass.done) continue;
-          // Older mentions are passed over, so the checkpoint stays at most
+          // Older mentions are passed over, so the checkpoint stays about
           // that far behind now even while live is healthy and nothing reads
           // them: what it keeps as heard, and what a reconnect reads, stay
-          // within it.
+          // within it. It stops a second short: one exactly that old is
+          // still given.
           if (lane === "mentions")
             for (const stream of streams) {
               const checkpoint = this.checkpoints[stream.key];
-              const floor = now - MISSED_MENTION_MAX_AGE;
-              if (checkpoint && !checkpoint.upper && checkpoint.through < floor)
+              const floor = now - MISSED_MENTION_MAX_AGE - 1;
+              if (
+                checkpoint &&
+                !checkpoint.upper &&
+                checkpoint.through < floor - MISSED_MENTION_STEP
+              )
                 move(stream.key, { ...checkpoint, through: floor });
             }
           const channels = live ?? new Map<string, number>();

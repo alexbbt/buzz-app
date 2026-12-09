@@ -14766,16 +14766,35 @@ it("keeps its mention checkpoint within an hour of now while live stays healthy"
     }
     expect(run).toHaveBeenCalledTimes(24);
     // Older mentions are passed over, so it keeps none of them as heard.
-    expect(saved()?.through).toBeGreaterThanOrEqual(nowSeconds() - 60 * 60 - 5);
-    expect(saved()?.heard?.length ?? 0).toBeLessThanOrEqual(13);
-    // A reconnect gives one live lost, and none it heard again.
+    expect(saved()?.through).toBeGreaterThanOrEqual(
+      nowSeconds() - 60 * 60 - 6 * 60,
+    );
+    expect(saved()?.heard?.length ?? 0).toBeLessThanOrEqual(15);
+    // Idle, it moves only every few minutes, not on every tick.
+    const throughs = new Set<number | undefined>();
+    for (let tick = 0; tick < 120; tick++) {
+      await vi.advanceTimersByTimeAsync(5_000);
+      throughs.add(saved()?.through);
+    }
+    expect(throughs.size).toBeLessThanOrEqual(3);
+    // A reconnect gives one live lost, one exactly as old as is still given,
+    // and none it heard again.
     history.push(mention("lost"));
-    await vi.advanceTimersByTimeAsync(1_000);
+    // Right as the checkpoint moves up.
+    for (let tick = 0, last = saved()?.through; tick < 120; tick++) {
+      await vi.advanceTimersByTimeAsync(5_000);
+      if (saved()?.through !== last) break;
+    }
+    history.push(
+      ownerMessage("other", "an hour old", nowSeconds() - 60 * 60, [
+        ["p", bot],
+      ]),
+    );
     recover();
-    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(25));
-    expect(heard(run).at(-1)).toBe("lost");
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(26));
+    expect(heard(run).slice(-2).sort()).toEqual(["an hour old", "lost"]);
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(run).toHaveBeenCalledTimes(25);
+    expect(run).toHaveBeenCalledTimes(26);
   } finally {
     vi.useRealTimers();
   }
