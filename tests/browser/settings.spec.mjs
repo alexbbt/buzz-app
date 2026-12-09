@@ -1,7 +1,8 @@
 import { animationsSettled } from "./animations.mjs";
-import { setPluginEnabled } from "./plugin-settings.mjs";
+import { selectPluginTab, setPluginEnabled } from "./plugin-settings.mjs";
 import {
   closeSettings,
+  openManagePlugins,
   openCommunityPicker,
   openSettings,
   selectSettingsSection,
@@ -146,17 +147,17 @@ test("short narrow Settings keeps plugin copy and controls reachable at 200% int
     path: testInfo.outputPath("settings-short-200-percent.png"),
   });
   await toggle.click();
+  await selectPluginTab(page, "Featured");
   await expect(toggle).toHaveAccessibleName("Enable GitHub");
-  await expect(toggle).toBeFocused();
+  await toggle.focus();
   await expect(toggle).toBeEnabled();
   await toggle.press("Space");
+  await selectPluginTab(page, "Installed");
   await expect(toggle).toHaveAccessibleName("Disable GitHub");
-  // Re-enabling GitHub adds its settings card to the stacked navigation above,
-  // which pushes the toggle down.
   await toggle.scrollIntoViewIfNeeded();
   await expect(toggle).toBeInViewport({ ratio: 1 });
-  // Narrow Settings stacks its own navigation above the detail, reachable by
-  // scrolling the modal; wide Settings keeps it beside the detail.
+  await page.getByRole("button", { name: "Go back", exact: true }).click();
+  await expect(settingsDialog(page)).toBeVisible();
   const detail = settingsDialog(page).locator(".buzz-dialog-navigation-detail");
   const stacked = async () => {
     const navigation = await sections.boundingBox();
@@ -299,6 +300,7 @@ test.describe("community administration permissions", () => {
     await expect(settingsDialog(page).locator(":focus")).toHaveCount(1);
     await selectSettingsSection(page, "Manage plugins");
     await setPluginEnabled(page, "Membership", true);
+    await page.getByRole("button", { name: "Go back", exact: true }).click();
     await expect(sections).toContainText("Community admin");
     const membership = sections.getByRole("button", {
       name: "Membership",
@@ -621,53 +623,23 @@ confirmedPresence(
       }
       await plugins.focus();
       await page.keyboard.press("Enter");
-      await expect(plugins).toHaveAttribute("aria-current", "page");
-      await expect(profile).not.toHaveAttribute("aria-current");
-      if (width === 1280) await expect(plugins).toBeFocused();
-      else await expect(detail).toBeFocused();
+      await expect(settingsDialog(page)).toHaveCount(0);
       await expect(profileContent).toHaveCount(0);
-      await expect(pluginContent).toBeVisible();
+      await expect(
+        page.getByRole("main").getByRole("region", { name: "Manage plugins" }),
+      ).toBeVisible();
+      await selectPluginTab(page, "Featured");
       await expect(
         page.getByRole("button", { name: "Enable Workflows", exact: true }),
       ).toBeVisible();
-      const dialog = settingsDialog(page);
-      await expect(dialog).toHaveCSS("background-color", "rgb(255, 255, 255)");
-      const frame = await dialog.boundingBox();
-      expect(frame.height).toBeGreaterThan(700);
-      const navigation = await sections.boundingBox();
-      const scrollport = await detail.boundingBox();
-      expect(navigation).not.toBeNull();
-      expect(scrollport).not.toBeNull();
-      if (width === 1280) {
-        const content = await pluginContent.boundingBox();
-        expect(content).not.toBeNull();
-        expect(navigation.x + navigation.width).toBeLessThan(content.x);
-        // Keyboard focus can scroll this pane; measure its layout inset in
-        // scroll-content coordinates rather than assuming scrollTop is zero.
-        await expect
-          .poll(() =>
-            pluginContent.evaluate((element) => {
-              const pane = element.closest(".buzz-dialog-navigation-detail");
-              return (
-                element.getBoundingClientRect().top -
-                pane.getBoundingClientRect().top +
-                pane.scrollTop
-              );
-            }),
-          )
-          .toBe(32);
-      } else {
-        // Narrow Settings stacks its navigation above the detail.
-        expect(navigation.y + navigation.height).toBeLessThanOrEqual(
-          scrollport.y,
-        );
-        expect(
-          await page.evaluate(() => document.documentElement.scrollWidth),
-        ).toBe(width);
-      }
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(width);
       await page.screenshot({
         path: testInfo.outputPath(`settings-${width}.png`),
       });
+      await page.getByRole("button", { name: "Go back", exact: true }).click();
+      await expect(settingsDialog(page)).toBeVisible();
       await profile.focus();
       await expect(profile).toBeFocused();
       await page.keyboard.press("Enter");
@@ -758,7 +730,7 @@ test("Settings loads and publishes the selected community profile", async ({
   await expect(button(page, "Edit profile")).toHaveCount(0);
   await name.fill("Do not save");
   await expect(name).toHaveValue("Do not save");
-  await button(page, "Manage plugins").click();
+  await button(page, "Appearance").click();
   await expect(name).toBeHidden();
   await button(page, "Profile").click();
   await expect(name).toHaveValue("Do not save");
@@ -982,8 +954,9 @@ test("narrow plugin details moves focus, skips covered rows, and restores the tr
 }, info) => {
   await page.setViewportSize({ width: 480, height: 650 });
   await page.goto(app.origin);
-  await openSettings(page);
-  await selectSettingsSection(page, "Manage plugins");
+  await button(page, "Show navigation").click();
+  await openManagePlugins(page);
+  await expect(button(page, "Show navigation")).toBeVisible();
   for (const mode of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: mode });
     await expect(page.locator("html")).toHaveAttribute("data-color-mode", mode);
@@ -991,9 +964,7 @@ test("narrow plugin details moves focus, skips covered rows, and restores the tr
     await trigger.focus();
     await page.keyboard.press("Enter");
     const pane = page.getByRole("complementary", { name: "GitHub details" });
-    await expect(
-      pane.getByRole("button", { name: "Close plugin details" }),
-    ).toBeFocused();
+    await expect(pane).toBeFocused();
     await expect(trigger).toBeHidden();
     // The covered catalog is hidden from AT; its live feedback must stay exposed.
     await expect(page.getByRole("alert")).toHaveCSS("visibility", "visible");
@@ -1032,6 +1003,7 @@ test("plugin details preserves the catalog scroll position on open and close", a
   await page.goto(app.origin);
   await openSettings(page);
   await selectSettingsSection(page, "Manage plugins");
+  await selectPluginTab(page, "Featured");
   const trigger = button(page, "View Usage details");
   await trigger.scrollIntoViewIfNeeded();
   const place = () =>
@@ -1044,8 +1016,10 @@ test("plugin details preserves the catalog scroll position on open and close", a
   const before = await place();
   expect(before.scrolled).toBe(true);
   await trigger.click();
-  const close = button(page, "Close plugin details");
-  await expect(close).toBeFocused();
+  const close = button(page, "Close Usage tab");
+  await expect(
+    page.getByRole("complementary", { name: "Usage details" }),
+  ).toBeFocused();
   await expect.poll(place).toEqual(before);
   await close.click();
   await expect(trigger).toBeFocused();
@@ -1104,18 +1078,6 @@ test("each Settings section keeps its own scroll place while Settings is open", 
     page.getByRole("region", { name: "Appearance", exact: true }),
   ).toBeVisible();
   await near(appearance);
-  // Side by side, the plugin catalog scrolls in the detail, not the port.
-  await selectSettingsSection(page, "Manage plugins");
-  const catalog = settingsDialog(page).locator(".buzz-settings-page");
-  await catalog.evaluate((element) => {
-    element.scrollTop = 240;
-  });
-  const plugins = await settled(catalog);
-  expect(plugins).toBeGreaterThan(0);
-  await selectSettingsSection(page, "Appearance");
-  await near(appearance);
-  await selectSettingsSection(page, "Manage plugins");
-  await near(plugins, catalog);
   await closeSettings(page);
   await openSettings(page);
   await selectSettingsSection(page, "Shortcuts");

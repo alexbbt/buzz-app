@@ -1,5 +1,8 @@
+import { createContext, useContext } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import type { Context } from "@deepseek-ai/cordis";
+import { Button } from "../../shared/design-system/ui/Button";
+import { InlineHeader } from "../../shared/design-system/ui/Header";
 import { Dialog as SharedDialog } from "../../shared/design-system/ui/Dialog";
 import {
   accessSummary,
@@ -50,6 +53,22 @@ type Phase = "review" | InstallResult | "failed";
 type Node = ReturnType<ReactLike["createElement"]> | string | null;
 export const PLUGIN_ID = "buzz.community-marketplace";
 export const PAGE_ID = "marketplace";
+
+export type MarketplaceSnapshot = {
+  state: { index: Index; live: boolean } | null;
+  community: readonly Listing[];
+};
+export const MarketplaceData = createContext<{
+  snapshot?: MarketplaceSnapshot | undefined;
+  publish?: ((snapshot: MarketplaceSnapshot) => void) | undefined;
+} | null>(null);
+
+export const MarketplaceNavigation = createContext<{
+  slug: string | null;
+  query?: string | undefined;
+  open(slug: string | null, label?: string): void;
+  manage(id: string): void;
+} | null>(null);
 
 const REVALIDATE_MS = 30_000;
 
@@ -259,6 +278,8 @@ export function createViews(
       ...(slug ? { route: { version: 1, params: { slug } } } : {}),
     });
 
+  const useOpen = () => useContext(MarketplaceNavigation)?.open ?? open;
+
   function Art({ listing }: { listing: Listing }) {
     const image = listing.demo?.poster ?? listing.demo?.screenshots?.[0];
     const src = stated(image?.url);
@@ -336,13 +357,27 @@ export function createViews(
     size?: "sm";
     here?: boolean;
   }) {
+    const open = useOpen();
+    const embedded = useContext(MarketplaceNavigation);
     const installed = useInstallationStatus(listing) === "installed";
     const reviewing = usePhase(listing.slug) === "review";
     const add = () => {
       if (!capability) return onManual();
-      if (!here) open(listing.slug);
+      if (!here) open(listing.slug, listing.name);
       void startInstall(listing);
     };
+    if (installed && embedded)
+      return (
+        <button
+          type="button"
+          className="bm-button"
+          data-size={size}
+          data-variant="quiet"
+          onClick={() => embedded.manage(listing.id)}
+        >
+          Manage
+        </button>
+      );
     if (capability && !desktop())
       return size ? null : <DesktopHandoff href={listingLink(listing.slug)} />;
     if (installed && !capability)
@@ -418,12 +453,13 @@ export function createViews(
     cancelled:
       "The review closed before anything was installed. Nothing changed.",
     unavailable:
-      "Buzz couldn't open its install review. Close any other plugin review in Settings, wait a moment, then try again.",
+      "Buzz couldn't open its install review. Close any other plugin review, wait a moment, then try again.",
     failed:
-      "Buzz couldn't use this listing's source. Check its repository, or add it from Settings.",
+      "Buzz couldn't use this listing's source. Check its repository, or add it from Manage plugins.",
   };
 
   function Progress({ listing }: { listing: Listing }) {
+    const embedded = useContext(MarketplaceNavigation);
     const phase = usePhase(listing.slug);
     const on = useInstalled(listing);
     if (!phase) return null;
@@ -461,7 +497,7 @@ export function createViews(
               ? `${listing.name} was ${phase === "updated" ? "updated" : "added"}. ${
                   on
                     ? "It is turned on."
-                    : "Check Settings → Plugins to see whether it is turned on."
+                    : "Check Manage plugins to see whether it is turned on."
                 }`
               : null}
           </Step>
@@ -472,7 +508,7 @@ export function createViews(
           >
             {done
               ? !on
-                ? "Once it is turned on in Settings → Plugins."
+                ? "Once it is turned on in Manage plugins."
                 : listing.setup?.length
                   ? "Once the steps above are done."
                   : "Nothing else to set up."
@@ -490,7 +526,7 @@ export function createViews(
               Try again
             </button>
           </div>
-        ) : done ? (
+        ) : done && !embedded ? (
           <div className="bm-actions">
             <button
               type="button"
@@ -505,7 +541,7 @@ export function createViews(
                 })
               }
             >
-              Manage in Settings
+              Manage plugins
             </button>
           </div>
         ) : null}
@@ -610,14 +646,14 @@ export function createViews(
                 onClose();
               }}
             >
-              Open plugin settings
+              Open Manage plugins
             </button>
           </div>
         }
       >
         <ol>
           <li>
-            Open <strong>Settings → Plugins → Manage plugins</strong> and choose{" "}
+            Open <strong>Plugins → Manage plugins</strong> and choose{" "}
             <strong>Git repository</strong>.
           </li>
           <li>
@@ -664,6 +700,7 @@ export function createViews(
     canShare: boolean;
     onClose(): void;
   }) {
+    const open = useOpen();
     const [everyone, setEveryone] = useState(!canShare);
     const [repository, setRepository] = useState("");
     const [ref, setRef] = useState("");
@@ -938,6 +975,7 @@ export function createViews(
     listing: Listing;
     onManual(listing: Listing): void;
   }) {
+    const open = useOpen();
     const key = authorKey(listing);
     return (
       <div className="bm-card">
@@ -951,7 +989,7 @@ export function createViews(
                 type="button"
                 className="bm-card-open"
                 aria-label={`Details for ${listing.name}`}
-                onClick={() => open(listing.slug)}
+                onClick={() => open(listing.slug, listing.name)}
               >
                 <span className="bm-card-name">{listing.name}</span>
               </button>
@@ -1011,13 +1049,17 @@ export function createViews(
     community,
     onManual,
     onAdd,
+    sharedQuery,
   }: {
     index: Index;
     community: readonly Listing[];
     onManual(listing: Listing): void;
     onAdd(): void;
+    sharedQuery?: string | undefined;
   }) {
-    const [query, setQuery] = useState("");
+    const [localQuery, setQuery] = useState("");
+    const query = sharedQuery ?? localQuery;
+    const GroupHeading = sharedQuery === undefined ? "h2" : "h3";
     const [category, setCategory] = useState<string | null>(null);
     const [sort, setSort] = useState<Sort>("updated");
     const visible = useMemo(
@@ -1039,23 +1081,25 @@ export function createViews(
         : sorts.find((entry) => entry.id === sort)?.label;
     return (
       <>
-        <header className="bm-header">
-          <div>
-            <h1 className="bm-title">Community Marketplace</h1>
-            <p className="bm-subtitle">
-              Open plugins from public Git repositories.
-            </p>
-          </div>
-          <button
-            type="button"
-            className="bm-button"
-            data-size="sm"
-            aria-label="Add your plugin"
-            onClick={onAdd}
-          >
-            Add
-          </button>
-        </header>
+        {sharedQuery === undefined && (
+          <header className="bm-header">
+            <div>
+              <h1 className="bm-title">Community Marketplace</h1>
+              <p className="bm-subtitle">
+                Open plugins from public Git repositories.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="bm-button"
+              data-size="sm"
+              aria-label="Add your plugin"
+              onClick={onAdd}
+            >
+              Add
+            </button>
+          </header>
+        )}
         <div className="bm-toolbar">
           <fieldset className="bm-chips" aria-label="Categories">
             <button
@@ -1092,19 +1136,23 @@ export function createViews(
             ))}
           </fieldset>
         </div>
-        <label className="bm-search">
-          <Search />
-          <input
-            type="search"
-            placeholder="Search plugins"
-            aria-label="Search plugins"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </label>
+        {sharedQuery === undefined && (
+          <label className="bm-search">
+            <Search />
+            <input
+              type="search"
+              placeholder="Search plugins"
+              aria-label="Search plugins"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+        )}
         {here.length ? (
           <>
-            <h2 className="bm-section-title">From this community</h2>
+            <GroupHeading className="bm-section-title">
+              From this community
+            </GroupHeading>
             <div className="bm-grid">
               {here.map((listing) => (
                 <Card
@@ -1116,7 +1164,7 @@ export function createViews(
             </div>
           </>
         ) : null}
-        <h2 className="bm-section-title">{heading}</h2>
+        <GroupHeading className="bm-section-title">{heading}</GroupHeading>
         {visible.length ? (
           <div className="bm-grid">
             {visible.map((listing) => (
@@ -1189,6 +1237,7 @@ export function createViews(
     listing: Listing;
     onManual(listing: Listing): void;
   }) {
+    const open = useOpen();
     const access = accessSummary(listing.host);
     const demo = listing.demo;
     const video = https(demo?.video?.url);
@@ -1363,13 +1412,18 @@ export function createViews(
   }: {
     navigation?: { target: unknown } | undefined;
   }) {
-    const [state, setState] = useState<{ index: Index; live: boolean } | null>(
-      null,
-    );
+    const shared = useContext(MarketplaceData);
+    const sharedDetail = shared?.snapshot !== undefined;
+    const publish = shared?.publish;
+    const [localState, setState] = useState<{
+      index: Index;
+      live: boolean;
+    } | null>(null);
     const [manual, setManual] = useState<Listing | null>(null);
     const [adding, setAdding] = useState(false);
-    const [community, setCommunity] = useState<readonly Listing[]>([]);
+    const [localCommunity, setCommunity] = useState<readonly Listing[]>([]);
     useEffect(() => {
+      if (sharedDetail) return;
       let current = true;
       void loadIndex(ctx.host).then((result) => {
         if (current) setState(result);
@@ -1377,13 +1431,14 @@ export function createViews(
       return () => {
         current = false;
       };
-    }, []);
+    }, [sharedDetail]);
     // Apart from the public index, which never waits on the community's repositories.
     // Read access to a repository follows channel membership, so the shelf is
     // keyed to the channels this person can read now, not just the connection.
     const access = useSyncExternalStore(
-      (listener) => subscribeAccess(relay, listener),
-      () => accessKey(relay),
+      (listener) =>
+        sharedDetail ? () => {} : subscribeAccess(relay, listener),
+      () => (sharedDetail ? "" : accessKey(relay)),
     );
     useEffect(() => {
       setCommunity([]);
@@ -1433,23 +1488,51 @@ export function createViews(
         controller.abort();
       };
     }, [access]);
-    const slug = slugFromTarget(navigation?.target);
+    useEffect(() => {
+      publish?.({ state: localState, community: localCommunity });
+    }, [publish, localState, localCommunity]);
+    const state = shared?.snapshot?.state ?? localState;
+    const community = shared?.snapshot?.community ?? localCommunity;
+    const embedded = useContext(MarketplaceNavigation);
+    const slug = embedded ? embedded.slug : slugFromTarget(navigation?.target);
     const listings = [...(state?.index.plugins ?? []), ...community];
     const listing = slug
       ? listings.find((plugin) => plugin.slug === slug)
       : undefined;
+    const browsingTogether = embedded?.query !== undefined && !listing;
     const outdated =
       !!slug &&
       !listing &&
       slug.startsWith("shared-") &&
       !/^shared-[0-9a-f]{64}$/.test(slug);
     return (
-      <div className="bm-page">
+      <div className="bm-page" data-embedded={embedded ? "" : undefined}>
         <div className="bm-inner">
+          {browsingTogether && (
+            <div className="mb-3">
+              <InlineHeader
+                level={2}
+                title="Community Plugins"
+                actions={
+                  state && (
+                    <Button
+                      size="sm"
+                      aria-label="Add your plugin"
+                      onClick={() => setAdding(true)}
+                    >
+                      Add
+                    </Button>
+                  )
+                }
+              />
+            </div>
+          )}
           {!state ? (
             <p className="bm-empty">Loading the marketplace…</p>
           ) : listing ? (
             <Detail key={listing.slug} listing={listing} onManual={setManual} />
+          ) : sharedDetail ? (
+            <p role="status">This listing is unavailable.</p>
           ) : (
             <>
               {outdated ? (
@@ -1463,6 +1546,7 @@ export function createViews(
                 community={community}
                 onManual={setManual}
                 onAdd={() => setAdding(true)}
+                sharedQuery={embedded?.query}
               />
             </>
           )}

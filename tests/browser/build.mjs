@@ -42,6 +42,7 @@ export async function buildApp(
     startupFailureFixture,
     diagnostics,
     installOnlyRecommendations,
+    publisherCatalog,
   },
   use,
 ) {
@@ -106,6 +107,16 @@ export async function buildApp(
           : []),
       ],
       define: {
+        ...(publisherCatalog
+          ? {
+              "import.meta.env.VITE_BUZZ_PLUGIN_CATALOG_ENABLED": '"1"',
+              "import.meta.env.VITE_BUZZ_PLUGIN_CATALOG_NAME": JSON.stringify(
+                publisherCatalog.name,
+              ),
+              "import.meta.env.VITE_BUZZ_PLUGIN_CATALOG_LEGACY_ID":
+                JSON.stringify(publisherCatalog.legacyId),
+            }
+          : {}),
         "import.meta.env.VITE_BUZZ_INSTALL_ONLY_RECOMMENDATIONS":
           JSON.stringify(JSON.stringify(installOnlyRecommendations)),
         ...(builderlabLogin

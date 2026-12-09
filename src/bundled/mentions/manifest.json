@@ -5,6 +5,6 @@
   "description": "Find and mention people, agents, and teams while composing.",
   "discovery": {
     "category": "communication",
-    "tags": ["Essentials", "messaging", "people"]
+    "tags": ["messaging", "people"]
   }
 }

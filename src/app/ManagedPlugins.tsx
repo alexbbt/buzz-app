@@ -1,3 +1,10 @@
+import { PluginDetailHeader } from "./PluginDetailHeader";
+import { MarketplaceDemo } from "./MarketplaceDemo";
+import { PluginReadme } from "./PluginReadme";
+import {
+  publisherCatalogName,
+  type PublisherMarketplaceListing,
+} from "../features/marketplace/publisher-catalog";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "../shared/design-system/ui/Button";
 import { Dialog } from "../shared/design-system/ui/Dialog";
@@ -46,9 +53,109 @@ const location = (entry: ReviewEntry) =>
           ...(entry.path === "." ? [] : [entry.path]),
         ].join(" · ");
 
+function RecommendationPreview({
+  artwork,
+  demo,
+}: {
+  artwork: string;
+  demo: string;
+}) {
+  const cover = useRef<HTMLSpanElement>(null);
+  const [preview, setPreview] = useState(false);
+  const [playing, setPlaying] = useState(false);
+
+  useEffect(() => {
+    // Keep the preview active over both the details and review actions.
+    const row = cover.current?.closest<HTMLElement>(
+      `.${styles.pluginRecommendationRow}`,
+    );
+    if (!row) return;
+    let timer: number | undefined;
+    function start(event: PointerEvent) {
+      if (
+        event.pointerType !== "mouse" ||
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      )
+        return;
+      timer = window.setTimeout(() => setPreview(true), 250);
+    }
+    function stop() {
+      window.clearTimeout(timer);
+      setPreview(false);
+      setPlaying(false);
+    }
+    row.addEventListener("pointerenter", start);
+    row.addEventListener("pointerleave", stop);
+    row.addEventListener("pointercancel", stop);
+    return () => {
+      window.clearTimeout(timer);
+      row.removeEventListener("pointerenter", start);
+      row.removeEventListener("pointerleave", stop);
+      row.removeEventListener("pointercancel", stop);
+    };
+  }, []);
+
+  return (
+    <span ref={cover} className={styles.pluginRecommendationCover}>
+      <img src={artwork} alt="" />
+      {preview && (
+        <video
+          src={demo}
+          muted
+          autoPlay
+          loop
+          playsInline
+          inert
+          className={playing ? undefined : "opacity-0"}
+          onPlaying={() => setPlaying(true)}
+          onError={() => {
+            setPreview(false);
+            setPlaying(false);
+          }}
+        />
+      )}
+    </span>
+  );
+}
+
+function listingFor(
+  entry: ManagedEntry,
+  listings: readonly PublisherMarketplaceListing[] | null | undefined,
+) {
+  if (!("sha256" in entry)) return undefined;
+  return listings?.find(
+    ({ artifact }) =>
+      artifact.id === entry.id && artifact.sha256 === entry.sha256,
+  );
+}
+
+export function searchManagedPlugins(
+  managed: ManagedPolicy | undefined,
+  listings: readonly PublisherMarketplaceListing[] | null | undefined,
+  query = "",
+) {
+  if (managed?.status !== "ready") return [];
+  const match = query.trim().toLowerCase();
+  return managed.plugins.filter((entry) => {
+    if (!offeredManaged(entry, managed.source)) return false;
+    if (!match) return true;
+    const listing = listingFor(entry, listings);
+    return [
+      entry.id,
+      listing?.name,
+      listing?.tagline,
+      listing?.description,
+    ].some((value) => value?.toLowerCase().includes(match));
+  });
+}
+
 export function ManagedPlugins({
   plugins,
   managed,
+  listings,
+  matchingRows,
+  detailId,
+  onBrowse,
   catalog,
   busy,
   authorizeGit,
@@ -56,6 +163,10 @@ export function ManagedPlugins({
 }: {
   plugins: PluginManager;
   managed: ManagedPolicy | undefined;
+  detailId?: string;
+  matchingRows?: readonly ManagedEntry[];
+  onBrowse?: ((id: string, label: string) => void) | undefined;
+  listings?: readonly PublisherMarketplaceListing[] | null | undefined;
   catalog: Catalog;
   busy: boolean;
   authorizeGit?: Authorize | undefined;
@@ -100,10 +211,64 @@ export function ManagedPlugins({
       onClose={() => setReviewingId(undefined)}
     />
   ) : null;
-  const rows =
-    managed.status === "ready"
-      ? managed.plugins.filter((entry) => offeredManaged(entry, managed.source))
-      : [];
+  const rows = matchingRows ?? searchManagedPlugins(managed, listings);
+  const reviewAction = (entry: ManagedEntry, name: string, compact = false) => {
+    const label =
+      entry.state === "missing"
+        ? "Install"
+        : compact
+          ? "Update"
+          : "Review update";
+    return (
+      <Button
+        size="sm"
+        variant={entry.state === "missing" ? "prominent" : "subtle"}
+        disabled={busy}
+        aria-label={`${label} ${name}`}
+        onClick={(event) => {
+          trigger.current = event.currentTarget;
+          setReviewingId(entry.id);
+        }}
+      >
+        {label}
+      </Button>
+    );
+  };
+  if (detailId !== undefined) {
+    const entry =
+      managed.status === "ready"
+        ? managed.plugins.find((item) => item.id === detailId)
+        : undefined;
+    if (!entry) return <p role="status">This recommendation is unavailable.</p>;
+    const listing = listingFor(entry, listings);
+    const name = listing?.name ?? entry.id;
+    return (
+      <section aria-label={name} className="flex flex-col gap-4">
+        <PluginDetailHeader
+          name={name}
+          description={listing?.tagline || location(entry)}
+          provenance={
+            <>
+              <span className={styles.pluginInstallBadge}>
+                Recommended by {source}
+              </span>
+              {listing && (
+                <span className={styles.pluginInstallBadge}>
+                  {publisherCatalogName}
+                </span>
+              )}
+            </>
+          }
+        />
+        {offeredManaged(entry, source) &&
+          entry.state !== "other" &&
+          reviewAction(entry, name)}
+        {listing && <MarketplaceDemo key={listing.slug} listing={listing} />}
+        {listing?.description && <PluginReadme text={listing.description} />}
+        {review}
+      </section>
+    );
+  }
   const section =
     managed.status === "loading" ? (
       <section
@@ -161,44 +326,74 @@ export function ManagedPlugins({
         <InlineHeader
           id="managed-plugins-title"
           title={
-            rows.length
-              ? `Recommended by ${managed.source}`
-              : "Recommended plugins"
+            <span className={styles.pluginCategoryTitle}>
+              {rows.length
+                ? `Recommended by ${managed.source}`
+                : "Recommended plugins"}
+            </span>
           }
         />
         {rows.length > 0 && (
           <SettingsGroup>
-            {rows.map((entry) => (
-              <PreferenceRow
-                key={entry.id}
-                title={entry.id}
-                subtitle={
-                  entry.state === "other"
-                    ? `Installed from a different source. Remove it to review the recommended version. ${location(entry)}`
-                    : `${entry.state === "outdated" ? "Update recommended. " : ""}${location(entry)}`
-                }
-                trailing={
-                  entry.state === "other" ? undefined : (
-                    <Button
-                      size="sm"
-                      variant={
-                        entry.state === "missing" ? "prominent" : "subtle"
-                      }
-                      disabled={busy}
-                      aria-label={`${entry.state === "missing" ? "Review and install" : "Review update"} ${entry.id}`}
-                      onClick={(event) => {
-                        trigger.current = event.currentTarget;
-                        setReviewingId(entry.id);
-                      }}
-                    >
-                      {entry.state === "missing"
-                        ? "Review and install"
-                        : "Review update"}
-                    </Button>
-                  )
-                }
-              />
-            ))}
+            {rows.map((entry) => {
+              const listing = listingFor(entry, listings);
+              const name = listing?.name ?? entry.id;
+              const description = listing
+                ? listing.tagline || listing.description
+                : location(entry);
+              const status =
+                entry.state === "other"
+                  ? "Installed from a different source. Remove it to review the recommended version."
+                  : entry.state === "outdated"
+                    ? "Update recommended."
+                    : "";
+              const subtitle = [status, description].filter(Boolean).join(" ");
+              return onBrowse ? (
+                <div
+                  key={entry.id}
+                  className={styles.pluginRecommendationRow}
+                  data-review-action={entry.state !== "other" || undefined}
+                >
+                  <PreferenceRow
+                    title={name}
+                    subtitle={subtitle}
+                    aria-label={`View ${name} recommendation`}
+                    aria-description={
+                      [subtitle, listing?.demo && "Video demo"]
+                        .filter(Boolean)
+                        .join(". ") || undefined
+                    }
+                    icon={
+                      listing?.demo &&
+                      listing.artwork && (
+                        <RecommendationPreview
+                          key={listing.demo}
+                          artwork={listing.artwork}
+                          demo={listing.demo}
+                        />
+                      )
+                    }
+                    onClick={() => onBrowse(entry.id, name)}
+                  />
+                  {entry.state !== "other" && (
+                    <div className={styles.pluginRecommendationAction}>
+                      {reviewAction(entry, name, true)}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <PreferenceRow
+                  key={entry.id}
+                  title={name}
+                  subtitle={subtitle}
+                  trailing={
+                    entry.state === "other"
+                      ? undefined
+                      : reviewAction(entry, name)
+                  }
+                />
+              );
+            })}
           </SettingsGroup>
         )}
         {managed.problems.length > 0 && (

@@ -5,7 +5,7 @@
   "description": "Run local Claude coding agents in Buzz.",
   "discovery": {
     "category": "agents",
-    "tags": ["Essentials", "code", "coding-agents"]
+    "tags": ["code", "coding-agents"]
   },
   "host": {
     "networkOrigins": ["https://downloads.claude.ai"],

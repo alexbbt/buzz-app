@@ -5,6 +5,6 @@
   "description": "Host communities and agents with your Builderlab account.",
   "discovery": {
     "category": "agents",
-    "tags": ["Essentials", "builderlab"]
+    "tags": ["builderlab"]
   }
 }

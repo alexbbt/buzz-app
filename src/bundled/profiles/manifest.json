@@ -5,6 +5,6 @@
   "description": "View member and agent profiles and recent activity.",
   "discovery": {
     "category": "people-and-communities",
-    "tags": ["Core", "Essentials", "people"]
+    "tags": ["Core", "people"]
   }
 }

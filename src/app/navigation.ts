@@ -1,3 +1,4 @@
+import { legacyPublisherMarketplaceTarget } from "../features/marketplace/publisher-catalog";
 import {
   useCallback,
   useEffect,
@@ -140,6 +141,27 @@ export function useAppNavigation(
         : target,
       entryId: state.entry.id,
     };
+  // A modal opened from Plugins returns to that page. Back into an older
+  // Settings visit keeps its original workspace instead of treating Plugins
+  // as the opener merely because it was visible immediately before traversal.
+  const settingsOpeners = useRef(new Map<string, OpenTarget>());
+  const lastVisit = useRef({ id: state.entry.id, target });
+  if (lastVisit.current.id !== state.entry.id) {
+    const previous = lastVisit.current;
+    if (
+      target.kind === "settings" &&
+      target.section !== "plugins" &&
+      !state.attempt.traversal
+    ) {
+      const opener =
+        previous.target.kind === "settings" &&
+        previous.target.section === "plugins"
+          ? previous.target
+          : settingsOpeners.current.get(previous.id);
+      if (opener) settingsOpeners.current.set(state.entry.id, opener);
+    }
+    lastVisit.current = { id: state.entry.id, target };
+  }
   const scope = "scope" in target ? target.scope : undefined;
   const pageKey =
     target.kind === "page"
@@ -167,7 +189,10 @@ export function useAppNavigation(
     (client.selected === null || client.selected === departure.communityId);
   let failure: OpenFailure | undefined;
   const legacyHome = target.kind === "home";
-  const legacyPage = useMemo(() => legacyPageTarget(target), [target]);
+  const legacyPage = useMemo(
+    () => legacyPublisherMarketplaceTarget(target) ?? legacyPageTarget(target),
+    [target],
+  );
   const legacyMessagesSettings =
     settings && target.section === "buzz.channels/messages";
   let waiting =
@@ -818,12 +843,15 @@ export function useAppNavigation(
         navigation.dismiss(
           (target) =>
             target.kind === "settings" &&
+            target.section !== "plugins" &&
             settingsDialogKey(target, here) === dialogKey,
           fallback,
         );
-      const previous = lastNonSettings.current;
-      if (previous) {
-        dismiss(previous.target);
+      const opener =
+        settingsOpeners.current.get(navigation.snapshot().entry.id) ??
+        lastNonSettings.current?.target;
+      if (opener) {
+        dismiss(opener);
         return;
       }
       if (!selectedClient.viewer) return;

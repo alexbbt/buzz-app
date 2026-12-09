@@ -1,3 +1,5 @@
+import { marketplaceRoute } from "../features/marketplace/publisher-catalog";
+import { FullPageSurface } from "../shared/design-system/ui/FullPageSurface";
 import { navigationOwner } from "./shell/presentation";
 import { resolveSidebarContext } from "../features/sidebar/contracts";
 // FOUNDATION: Startup, navigation, contributed pages, and built-in Settings.
@@ -71,7 +73,10 @@ import { usePanelLauncher } from "./shell/usePanelLauncher";
 import { PanelLaunchers } from "./shell/PanelLaunchers";
 import { ShellBackdrops } from "../features/backdrops/ShellBackdrops";
 import { PanelCard } from "../features/panels/PanelCard";
-import { targetKey } from "../features/navigation/targets";
+import {
+  targetKey,
+  type UrlPluginSource,
+} from "../features/navigation/targets";
 import { communityDestination } from "../features/communities/destination";
 import {
   joinOpening,
@@ -305,6 +310,7 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
       if (
         next.kind === "settings" &&
         current.kind === "settings" &&
+        next.section !== "plugins" &&
         JSON.stringify(next.scope) === JSON.stringify(current.scope)
       )
         return false;
@@ -337,7 +343,9 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
   const joinShown =
     !!join &&
     join.viewer === client.viewer &&
-    (route.target.kind !== "settings" || settingsFocused);
+    (route.target.kind !== "settings" ||
+      route.target.section === "plugins" ||
+      settingsFocused);
   // The opening's form as last edited (address, code, profile) survives Back
   // and Forward; an emptied address still shows the dialog.
   const joinForm = joinShown
@@ -376,8 +384,25 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
   );
   const restoring = client.status === "loading" || !!connection.restoring;
   const settings = route.target.kind === "settings";
+  const pluginsPage =
+    route.target.kind === "settings" && route.target.section === "plugins";
+  const settingsModal = settings && !pluginsPage;
+  const managePlugins = useMemo(
+    () =>
+      startup === "ready" || startup === "recovery"
+        ? () =>
+            void services.navigation.open({
+              version: 1,
+              kind: "settings",
+              section: "plugins",
+              scope: selectedSettingsScope(services),
+            })
+        : undefined,
+    [services, startup],
+  );
   // Settings must take focus again each time it opens.
-  if (settingsFocused && (!settings || launching)) setSettingsFocused(false);
+  if (settingsFocused && (!settingsModal || launching))
+    setSettingsFocused(false);
   // Someone without a community starts by joining one. Having had one this
   // run keeps the shell; Personal space with memberships is unchanged.
   const [hadCommunity, setHadCommunity] = useState(false);
@@ -550,7 +575,10 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
     () => registerNavigationShortcuts(services.shortcuts, services.navigation),
     [services],
   );
-  const sidebarOwner = navigationOwner(route.pages, workspace.selected);
+  // A direct Plugins visit has no conversation page retained underneath it.
+  const sidebarOwner = pluginsPage
+    ? "buzz.channels/channels"
+    : navigationOwner(route.pages, workspace.selected);
   useLayoutEffect(() => {
     if (parkedKey) return;
     const restore = parkedFocus.current;
@@ -600,6 +628,8 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
     pages: startup === "ready" ? route.pages : noPages,
     selected: workspace.selected,
     onSelect: select,
+    managePlugins,
+    managingPlugins: pluginsPage,
   });
   const presentation = workspace.page
     ? pagePresentation(workspace.page)
@@ -675,7 +705,7 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
   // follows only the open conversation, so AppShell keeps its sidebar subtree
   // when a thread opens or closes there.
   const ownSidebar =
-    workspace.page?.sidebar && pageSidebarReady
+    !pluginsPage && workspace.page?.sidebar && pageSidebarReady
       ? { target: workspace.target, resolve: route.workspaceRequestFor }
       : undefined;
   const conversationKey = targetKey(sidebarTarget(workspace.target));
@@ -689,6 +719,7 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
     services.sidebarSections.contextSnapshot,
   );
   const sidebarAvailable =
+    pluginsPage ||
     !!workspace.page?.sidebar ||
     !!resolveSidebarContext(sidebarContexts, conversationTarget, sidebarOwner);
   const sidebar = useCallback(
@@ -722,12 +753,13 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
         <PrimarySidebar
           {...common}
           target={conversationTarget}
-          pendingReplacement={!!workspace.page?.sidebar}
+          pendingReplacement={!pluginsPage && !!workspace.page?.sidebar}
         />
       );
     },
     [
       ownSidebar,
+      pluginsPage,
       workspace.page,
       route.presented,
       conversationTarget,
@@ -992,6 +1024,86 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
       </LoadingRegion>
     </div>
   );
+  const settingsContent = (
+    <div id="settings-content" className="h-full" tabIndex={-1}>
+      {settingsUnavailable
+        ? destinationFailure
+        : route.waiting
+          ? opening
+          : null}
+      {(!settingsBlocked ||
+        (settingsUnsaved && settingsEditorScope.current === settingsScope)) && (
+        <div
+          className="h-full"
+          hidden={settingsBlocked}
+          inert={settingsBlocked}
+        >
+          <Presented store={route.presented} resolve={route.requestFor}>
+            {(request) => (
+              <Settings
+                agents={services.agents}
+                decisions={services.decisions}
+                speech={services.speech}
+                plugins={plugins}
+                cards={services.settingsCards}
+                pages={services.pages}
+                adminAccess={services.adminAccess}
+                communities={services.communities}
+                identity={services.identity}
+                federatedIdentity={services.federatedIdentity}
+                builderlabIdentity={services.firstRunFederatedIdentity}
+                appearance={services.appearance}
+                shortcuts={services.shortcuts}
+                shortcutBindings={services.shortcutBindings}
+                notifications={services.notifications}
+                updates={services.updates}
+                navigation={request}
+                installRequests={
+                  pluginsPage ? services.pluginInstallRequests : undefined
+                }
+                pluginsPage={pluginsPage}
+                onMarketplaceRoute={(
+                  slug: string | null,
+                  source?: UrlPluginSource,
+                ) =>
+                  void services.navigation.open({
+                    version: 1,
+                    kind: "settings",
+                    section: "plugins",
+                    route: marketplaceRoute(slug),
+                    ...(source ? { pluginImport: source } : {}),
+                    scope: selectedSettingsScope(services),
+                  })
+                }
+                navigationPane
+                onDeparturePending={(pending) => {
+                  const client = services.communities.snapshot();
+                  const attempt = route.state.attempt;
+                  if (pending && client.viewer && client.selected)
+                    setDeparture({
+                      attempt,
+                      viewer: client.viewer,
+                      communityId: client.selected,
+                    });
+                  else if (!pending)
+                    setDeparture((current) =>
+                      current?.attempt === attempt ? null : current,
+                    );
+                }}
+                onSection={openSettingsSection}
+                onPluginImportClosed={() => route.dismissPluginImport(request)}
+                onPluginDetailsClosed={() =>
+                  route.dismissPluginDetails(request)
+                }
+                onProvider={route.setSettingsProvider}
+                onUnsavedChange={setSettingsUnsaved}
+              />
+            )}
+          </Presented>
+        </div>
+      )}
+    </div>
+  );
   return (
     <>
       <SignInEnding identity={services.federatedIdentity} />
@@ -1051,12 +1163,15 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
           pages={startup === "ready" ? route.pages : []}
           pluginPins={pluginNavigation.pins}
           allPlugins={pluginNavigation.allPlugins}
-          selected={workspace.selected}
-          navigationAttempt={workspace.attempt}
+          selected={pluginsPage ? "plugins" : workspace.selected}
+          navigationAttempt={
+            pluginsPage ? route.state.attempt.id : workspace.attempt
+          }
           onSelect={select}
           tone={presentation.tone}
           workspace={
-            startup === "ready" && workspace.page?.layout === "workspace"
+            pluginsPage ||
+            (startup === "ready" && workspace.page?.layout === "workspace")
           }
         >
           <UpdateNotice updates={services.updates} />
@@ -1075,6 +1190,15 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
           <TeamUpdateReview agents={services.agents} />
           <AppOverlays pages={services.pages} />
           <QuickViews pages={services.pages} />
+          {pluginsPage && (
+            <FullPageSurface
+              aria-label="Plugins"
+              data-manage-plugins-page=""
+              style={{ height: "100%" }}
+            >
+              {settingsContent}
+            </FullPageSurface>
+          )}
           {!settings && startup === "recovery" ? (
             <RecoveryScreen plugins={plugins} />
           ) : !settings &&
@@ -1100,13 +1224,15 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
                     const hidden = !!retained && !request;
                     // Continue the Settings cover during readmission. Suspending
                     // the workspace here would restart its exact-message reveal.
-                    const covered = hidden && fromSettings;
+                    const covered = pluginsPage || (hidden && fromSettings);
                     const view = (
                       <PageView
                         page={page}
                         navigation={request ?? retained}
                         onPresentedChange={
-                          current && !hidden ? onPagePresentedChange : undefined
+                          current && !hidden && !pluginsPage
+                            ? onPagePresentedChange
+                            : undefined
                         }
                         companion={
                           key === companionPageKey ? companion : undefined
@@ -1122,7 +1248,7 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
                       <Activity
                         mode={hidden && !covered ? "hidden" : "visible"}
                       >
-                        {projected ? (
+                        {projected || pluginsPage ? (
                           <div
                             className={covered ? undefined : "contents"}
                             hidden={covered}
@@ -1143,7 +1269,7 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
         </AppShell>
         <Dialog
           // The inert launch surface would swallow the modal's initial focus.
-          open={settings && !launching}
+          open={settingsModal && !launching}
           title="Settings"
           visit
           closeLabel="Close Settings"
@@ -1199,70 +1325,7 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
             return document.getElementById("main-content") ?? false;
           }}
         >
-          <div id="settings-content" className="h-full" tabIndex={-1}>
-            {settingsUnavailable
-              ? destinationFailure
-              : route.waiting
-                ? opening
-                : null}
-            {(!settingsBlocked ||
-              (settingsUnsaved &&
-                settingsEditorScope.current === settingsScope)) && (
-              <div
-                className="h-full"
-                hidden={settingsBlocked}
-                inert={settingsBlocked}
-              >
-                <Presented store={route.presented} resolve={route.requestFor}>
-                  {(request) => (
-                    <Settings
-                      agents={services.agents}
-                      decisions={services.decisions}
-                      speech={services.speech}
-                      plugins={plugins}
-                      cards={services.settingsCards}
-                      adminAccess={services.adminAccess}
-                      communities={services.communities}
-                      identity={services.identity}
-                      federatedIdentity={services.federatedIdentity}
-                      builderlabIdentity={services.firstRunFederatedIdentity}
-                      appearance={services.appearance}
-                      shortcuts={services.shortcuts}
-                      shortcutBindings={services.shortcutBindings}
-                      notifications={services.notifications}
-                      updates={services.updates}
-                      navigation={request}
-                      installRequests={services.pluginInstallRequests}
-                      navigationPane
-                      onDeparturePending={(pending) => {
-                        const client = services.communities.snapshot();
-                        const attempt = route.state.attempt;
-                        if (pending && client.viewer && client.selected)
-                          setDeparture({
-                            attempt,
-                            viewer: client.viewer,
-                            communityId: client.selected,
-                          });
-                        else if (!pending)
-                          setDeparture((current) =>
-                            current?.attempt === attempt ? null : current,
-                          );
-                      }}
-                      onSection={openSettingsSection}
-                      onPluginImportClosed={() =>
-                        route.dismissPluginImport(request)
-                      }
-                      onPluginDetailsClosed={() =>
-                        route.dismissPluginDetails(request)
-                      }
-                      onProvider={route.setSettingsProvider}
-                      onUnsavedChange={setSettingsUnsaved}
-                    />
-                  )}
-                </Presented>
-              </div>
-            )}
-          </div>
+          {settingsModal && settingsContent}
           {confirmSettingsDiscard && settings && settingsUnsaved && (
             <AlertDialog
               title="Discard changes?"

@@ -7,6 +7,21 @@ export async function clickSidebarHeadingAction(action) {
   await action.click();
 }
 
+export async function showAllPlugins(page) {
+  await page
+    .getByRole("navigation", { name: "Pages", exact: true })
+    .getByRole("button", { name: "All plugins", exact: true })
+    .press("Enter");
+  return page.getByRole("dialog", { name: "Your plugins", exact: true });
+}
+
+export async function openManagePlugins(page) {
+  const picker = await showAllPlugins(page);
+  await picker
+    .getByRole("button", { name: "Manage plugins", exact: true })
+    .click();
+}
+
 export async function pageChoices(page, query = "") {
   await page.getByRole("button", { name: "Search Buzz", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Search Buzz", exact: true });
@@ -174,14 +189,31 @@ export async function openSettings(page) {
   await expect(settingsDialog(page)).toBeVisible();
 }
 
+export function pluginsPage(page) {
+  return page.locator("[data-manage-plugins-page]");
+}
+
+export async function closePluginsPage(page) {
+  await page.getByRole("button", { name: "Go back", exact: true }).click();
+  await expect(pluginsPage(page)).toBeHidden();
+}
+
 export async function closeSettings(page) {
+  if (await pluginsPage(page).isVisible()) {
+    await closePluginsPage(page);
+    if (!(await settingsDialog(page).isVisible())) return;
+  }
   await settingsDialog(page)
     .getByRole("button", { name: "Close Settings", exact: true })
-    .click();
+    .press("Enter");
   await expect(settingsDialog(page)).toHaveCount(0);
 }
 
 export async function selectSettingsSection(page, name, regionName = name) {
+  if (await pluginsPage(page).isVisible()) {
+    if (regionName === "Manage plugins") return;
+    await openSettings(page);
+  }
   await settingsSections(page)
     .getByRole("button", { name, exact: true })
     .click();

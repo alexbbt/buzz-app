@@ -365,17 +365,21 @@ you or your agents own.
 
 ## Plugins
 
-**Settings → Plugins → Manage plugins** shows which plugins are on, turns them
+**Manage plugins**, in **Plugins → All plugins** in the left sidebar, shows which plugins are on, turns them
 on and off, adds them from a Git repository or a local folder, and updates
 them. Don't assume an
 optional plugin is on. Agents can ask to install or enable one, which you
 approve or decline.
 
-The Community Marketplace is a bundled plugin, off by default. Turn it on in
-**Manage plugins**, then open it from the top bar to browse open plugins from
-public Git repositories and add one with **Add to Buzz**. It also lists plugins
-members keep in the community's git repositories. It connects only to
-`api.github.com` and `raw.githubusercontent.com`.
+**Installed** shows plugins you added and bundled plugins you have on.
+**Featured** shows recommended plugins and bundled plugins available to enable.
+Open plugin details to collect and switch between tabs in the right pane as you browse.
+Open the **Marketplace** tab to browse **Community Plugins**. Distributions with a
+configured catalog show it above the community listings.
+Marketplace search covers both sections. If Community Marketplace is off,
+choose **Enable Marketplace**.
+On desktop, adding a plugin opens Buzz's install review. Marketplace connects
+to `api.github.com` and `raw.githubusercontent.com` for public listings.
 
 The Notes reader is no longer bundled. When it becomes available in the
 Marketplace, install and enable it on desktop to restore **Shared notes**.
@@ -398,8 +402,7 @@ the policy with `buzzodz plugin trust`. Blocked plugins stay listed with the rea
 ## Docs
 
 Docs is a bundled plugin for live Markdown documents shared with people and
-agents. It’s off by default. Enable **Docs** in **Settings → Plugins → Manage
-plugins**, then open it from the dock. Auto-save waits until you pause typing.
+agents. It’s off by default. Enable **Docs** in **Plugins → All plugins → Manage plugins**, then open it from the dock. Auto-save waits until you pause typing.
 You can keep editing while a save is in progress. If a save fails, use Retry save.
 Unsaved drafts survive browsing within the connected session and are cleared
 when you restart the app.

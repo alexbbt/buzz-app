@@ -1,4 +1,8 @@
-import { pluginAction } from "./plugin-settings.mjs";
+import {
+  pluginAction,
+  selectPluginTab,
+  setPluginEnabled,
+} from "./plugin-settings.mjs";
 import { selectCommunity, openCommunityPicker } from "./navigation.mjs";
 import { openChannelDetails } from "./channel-details.mjs";
 import {
@@ -526,12 +530,12 @@ test("joined sidebar and workspace surface, real link panel and compact communit
     await expect(search).toHaveCount(0);
   };
   await projects.click();
+  await selectPluginTab(page, "Featured");
   await expect(projects).toHaveAccessibleName(/^Enable /);
   await expectWorkflowsChoice(0);
   await openSettings(page);
   await selectSettingsSection(page, "Manage plugins");
-  await projects.click();
-  await expect(projects).toHaveAccessibleName(/^Disable /);
+  await setPluginEnabled(page, "Workflows", true);
   await expectWorkflowsChoice(1);
 });
 
@@ -880,10 +884,10 @@ companionTest(
     await enabled.click();
     await expect(retainedLaunch).toHaveCount(0);
     await expect(retainedCompanion).toHaveCount(0);
-    await expect(enabled).toBeFocused();
+    await expect(page.getByRole("tab", { name: "Installed" })).toBeFocused();
     // Wait for the closing dock's removal before the next click.
     await expect(page.locator("[data-panel-dock]")).toHaveCount(0);
-    await enabled.click();
+    await setPluginEnabled(page, "Companion fixture", true);
     await expect(retainedLaunch).toHaveCount(1);
     await expect(retainedCompanion).toHaveCount(0);
     await closeSettings(page);
@@ -1029,14 +1033,10 @@ companionTest(
     await expect(launch).toHaveAttribute("aria-expanded", "false");
     await expect(launch).toBeFocused();
 
-    // Plugin catalogs can outgrow the viewport: reach the toggle with real
-    // input, not scrollIntoView. Narrow modals scroll their stacked navigation
-    // and detail together.
+    // Reach the plugin toggle with real wheel input in the page's scrollport.
     await openSettings(page);
     await selectSettingsSection(page, "Manage plugins");
-    const settingsPage = settingsDialog(page).locator(
-      ".buzz-dialog-navigation-layout",
-    );
+    const settingsPage = page.getByRole("main").locator(".buzz-settings-page");
     await expect(enabled).not.toBeInViewport();
     const viewport = await box(settingsPage);
     await page.mouse.move(
@@ -1071,8 +1071,9 @@ companionTest(
     }
     await expect(enabled).toBeInViewport({ ratio: 1 });
     await enabled.click();
+    await expect(page.getByRole("tab", { name: "Installed" })).toBeFocused();
+    await selectPluginTab(page, "Featured");
     await expect(enabled).toHaveAccessibleName(/^Enable /);
-    await expect(enabled).toBeFocused();
     await expect(retainedLaunch).toHaveCount(0);
     await closeSettings(page);
     await expect(launch).toHaveCount(0);
@@ -1091,7 +1092,7 @@ sidePanelOverlapTest(
     await open(page, app);
     await openSettings(page);
     await selectSettingsSection(page, "Manage plugins");
-    await pluginAction(page, "Side panel fixture").click();
+    await setPluginEnabled(page, "Side panel fixture", true);
     await closeSettings(page);
     await openPage(page, "Messages");
     const sidePanel = page.getByRole("region", {

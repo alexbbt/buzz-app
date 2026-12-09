@@ -1,6 +1,12 @@
 import { expect, test } from "./fixture.mjs";
 import { open } from "./timeline.mjs";
-import { openPage } from "./navigation.mjs";
+import {
+  closeSettings,
+  openManagePlugins,
+  openPage,
+  openSettings,
+  showAllPlugins,
+} from "./navigation.mjs";
 
 test.use({
   productionBroker: true,
@@ -84,4 +90,96 @@ test("the Add your plugin dialog keeps its actions in view in a short window", a
   await expect(dialog.locator(".buzz-dialog-actions")).toBeInViewport({
     ratio: 1,
   });
+});
+
+test("the native Marketplace tab browses listings and details in the Plugins page", async ({
+  page,
+  app,
+}) => {
+  await open(page, app);
+  await openManagePlugins(page);
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Manage plugins" }),
+  ).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Marketplace" }).click();
+  const panel = page.getByRole("tabpanel", { name: "Marketplace" });
+  const listing = panel.getByRole("button", {
+    name: "Details for Counter playground",
+  });
+  await listing.click();
+  const details = page.getByRole("tabpanel", { name: "Counter playground" });
+  await expect(
+    details.getByRole("heading", { name: "Counter playground" }),
+  ).toBeVisible();
+  await expect(listing).toBeVisible();
+  await details.getByRole("button", { name: "All plugins" }).click();
+  await expect(details).toHaveCount(0);
+  await expect(listing).toBeVisible();
+  await page.getByRole("button", { name: "Go back", exact: true }).click();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Manage plugins" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Go forward", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Installed" })).toBeVisible();
+  await openSettings(page);
+  await closeSettings(page);
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Manage plugins" }),
+  ).toBeVisible();
+});
+
+test("a cold Manage plugins visit keeps the regular sidebar", async ({
+  page,
+  app,
+}) => {
+  const target = { version: 1, kind: "settings", section: "plugins" };
+  await page.goto(
+    `${app.origin}/#buzz=${encodeURIComponent(JSON.stringify(target))}`,
+  );
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Manage plugins" }),
+  ).toBeVisible();
+  await expect(page.locator('[data-sidebar-section="pages"]')).toBeVisible();
+  const picker = await showAllPlugins(page);
+  await expect(
+    picker.getByRole("button", { name: "Manage plugins", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+});
+
+test.describe("when Marketplace is off", () => {
+  test.use({ enabledPlugins: [] });
+
+  test("enables the bundled Marketplace from its native tab", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    await openManagePlugins(page);
+    await page.getByRole("tab", { name: "Marketplace" }).click();
+    await page.getByRole("button", { name: "Enable Marketplace" }).click();
+    await expect(
+      page
+        .getByRole("tabpanel", { name: "Marketplace" })
+        .getByRole("button", { name: "Details for Counter playground" }),
+    ).toBeVisible();
+  });
+});
+
+test("opens Manage plugins from the narrow sidebar and closes the drawer", async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, app);
+  await page
+    .getByRole("button", { name: "Show navigation", exact: true })
+    .click();
+  await openManagePlugins(page);
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Manage plugins" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Show navigation", exact: true }),
+  ).toBeVisible();
 });

@@ -1,4 +1,4 @@
-import { pluginAction } from "./plugin-settings.mjs";
+import { setPluginEnabled } from "./plugin-settings.mjs";
 import { expectTabler } from "./tabler.mjs";
 import {
   closeSettings,
@@ -99,7 +99,7 @@ test("unhandled links open externally and disabling GitHub restores the fallback
 
   await openSettings(page);
   await selectSettingsSection(page, "Manage plugins");
-  await pluginAction(page, "GitHub").click();
+  await setPluginEnabled(page, "GitHub", false);
   await closeSettings(page);
   await openMessages(page);
   await expect(panel).toHaveCount(0);
@@ -110,7 +110,7 @@ test("unhandled links open externally and disabling GitHub restores the fallback
 
   await openSettings(page);
   await selectSettingsSection(page, "Manage plugins");
-  await pluginAction(page, "GitHub").click();
+  await setPluginEnabled(page, "GitHub", true);
   await closeSettings(page);
   await openMessages(page);
   await link(page, github).focus();
@@ -437,7 +437,7 @@ test("composer link menu opens the GitHub pane, copies the URL and opens ordinar
 
   await openSettings(page);
   await selectSettingsSection(page, "Manage plugins");
-  await pluginAction(page, "GitHub").click();
+  await setPluginEnabled(page, "GitHub", false);
   await closeSettings(page);
   await openMessages(page);
   await pull.click({ button: "right" });

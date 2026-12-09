@@ -4,6 +4,8 @@ import {
   activate,
   chooseColorMode,
   closeSettings,
+  closePluginsPage,
+  pluginsPage,
   openPage,
   openSettings,
   pageChoice,
@@ -21,10 +23,16 @@ test.use({ historyCounts: { alpha: 0, beta: 0 } });
 // shards schedule them independently instead of keeping this long file serial.
 test.describe.configure({ mode: "parallel" });
 const button = (page, name) => page.getByRole("button", { name, exact: true });
-// A closed plugin dialog returns to Settings, the only remaining modal.
-async function expectOnlySettings(page) {
-  await expect(page.getByRole("dialog")).toHaveCount(1);
-  await expect(settingsDialog(page)).toBeVisible();
+// A closed review returns to the Plugins page.
+async function expectOnlyPluginsPage(page) {
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(pluginsPage(page)).toBeVisible();
+}
+async function openNativePlugins(page, origin) {
+  const target = { version: 1, kind: "settings", section: "plugins" };
+  await page.goto(
+    `${origin}/#buzz=${encodeURIComponent(JSON.stringify(target))}`,
+  );
 }
 async function openPlugins(page, origin) {
   await page.goto(origin);
@@ -184,6 +192,8 @@ async function nativeImports(
           return;
         }
         if (command === "plugin_catalog") return ready();
+        if (command === "plugin_marketplace_catalog")
+          return JSON.stringify(window.publisherMarketplaceCatalog);
         if (command === "plugin_update_check") {
           const plugin = plugins.find(
             (plugin) => plugin.manifest.id === args.id,
@@ -361,6 +371,200 @@ async function nativeImports(
   }, input);
 }
 
+test("Marketplace opens the native install review from the Plugins tab", async ({
+  page,
+  app,
+}) => {
+  await page.addInitScript(() => {
+    window.installedPlugins = [
+      {
+        manifest: {
+          id: "buzz.community-marketplace",
+          name: "Community Marketplace",
+          apiVersion: 1,
+        },
+        source: "bundled",
+        enabled: true,
+        revision: "bundled",
+        previous: null,
+        reloadable: false,
+        error: null,
+      },
+    ];
+  });
+  const path = "examples/plugins/counter";
+  await nativeImports(
+    page,
+    [
+      {
+        path,
+        revision: "one",
+        manifest: {
+          id: "example.counter",
+          name: "Counter playground",
+          apiVersion: 1,
+        },
+      },
+    ],
+    { commit: "b1e3f4c984856804d4042c943118b7d20bd3014b" },
+  );
+  await openNativePlugins(page, app.origin);
+  await page.getByRole("tab", { name: "Marketplace", exact: true }).click();
+  const panel = page.getByRole("tabpanel", { name: "Marketplace" });
+  await button(panel, "Details for Counter playground").click();
+  const detail = page.getByRole("tabpanel", { name: "Counter playground" });
+  await button(detail, "Add to Buzz").click();
+  const review = page.getByRole("dialog", { name: "Add a plugin" });
+  await expect(review.getByLabel("Git or GitHub repository")).toHaveValue(
+    "https://github.com/block/buzz-app",
+  );
+  await button(review, "Find plugins").click();
+  await button(page, "Install plugin").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await button(detail, "Manage").click();
+  await expect(
+    page.getByRole("tab", { name: "Marketplace", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(
+    page.getByRole("complementary", { name: "Counter playground details" }),
+  ).toBeVisible();
+});
+
+const publisherTest = test.extend({
+  publisherCatalog: {
+    name: "Example Publisher Plugins",
+    legacyId: "example.legacy-marketplace",
+  },
+});
+
+publisherTest(
+  "a publisher catalog opens a legacy listing and installs its pinned artifact",
+  async ({ page, app }) => {
+    const id = "example.publisher-listing";
+    const sha256 = "a".repeat(64);
+    const url = "https://plugins.example/artifacts/publisher-listing.json";
+    const link =
+      "buzz://plugin?id=example.legacy-marketplace&page=marketplace&route.slug=publisher-listing";
+    await page.addInitScript(
+      ({ id, sha256, url }) => {
+        window.installedPlugins = [
+          {
+            manifest: { id: "buzz.usage", name: "Usage", apiVersion: 1 },
+            source: "bundled",
+            enabled: false,
+            revision: "bundled",
+            previous: null,
+            reloadable: false,
+            error: null,
+          },
+          {
+            manifest: {
+              id: "buzz.community-marketplace",
+              name: "Community Marketplace",
+              apiVersion: 1,
+            },
+            source: "bundled",
+            enabled: true,
+            revision: "bundled",
+            previous: null,
+            reloadable: false,
+            error: null,
+          },
+        ];
+        window.artifactSha256 = sha256;
+        window.publisherMarketplaceCatalog = {
+          schemaVersion: 1,
+          plugins: [
+            {
+              slug: "publisher-listing",
+              id,
+              name: "Example publisher plugin",
+              tagline: "A released listing",
+              artifact: { url, sha256 },
+            },
+          ],
+        };
+      },
+      { id, sha256, url },
+    );
+    await nativeImports(
+      page,
+      [
+        {
+          path: ".",
+          manifest: { id, name: "Example publisher plugin", apiVersion: 1 },
+          revision: sha256,
+        },
+      ],
+      { warnings: [] },
+    );
+    await openNativePlugins(page, app.origin);
+    await page.getByRole("tab", { name: "Marketplace" }).click();
+    const marketplace = page.getByRole("tabpanel", { name: "Marketplace" });
+    const publisherListing = button(
+      marketplace,
+      "View Example publisher plugin listing",
+    );
+    const communityListing = button(
+      marketplace,
+      "Details for Counter playground",
+    );
+    await expect(
+      marketplace.getByRole("heading", { name: "Example Publisher Plugins" }),
+    ).toBeVisible();
+    await expect(
+      marketplace.getByRole("heading", { name: "Community Plugins" }),
+    ).toBeVisible();
+    await expect(publisherListing).toBeVisible();
+    await expect(communityListing).toBeVisible();
+
+    const search = page.getByRole("searchbox", { name: "Search plugins" });
+    await search.fill("Example publisher plugin");
+    await expect(publisherListing).toBeVisible();
+    await expect(communityListing).toBeHidden();
+    await search.fill("Counter playground");
+    await expect(publisherListing).toBeHidden();
+    await expect(communityListing).toBeVisible();
+    await search.clear();
+    await publisherListing.click();
+    const listing = page.getByRole("region", {
+      name: "Example publisher plugin",
+      exact: true,
+    });
+    await expect(listing).toBeVisible();
+    const detailTabs = page.getByRole("tablist", { name: "Plugin details" });
+    await expect(
+      detailTabs.getByRole("tab", { name: "Example publisher plugin" }),
+    ).toBeVisible();
+    await page.getByRole("tab", { name: "Featured", exact: true }).click();
+    await button(page, "View Usage details").click();
+    await expect(
+      detailTabs.getByRole("tab", { name: "Usage" }),
+    ).toHaveAttribute("aria-selected", "true");
+    await detailTabs
+      .getByRole("tab", { name: "Example publisher plugin" })
+      .click();
+    await expect(listing).toBeVisible();
+    await page.getByRole("tab", { name: "Marketplace", exact: true }).click();
+    await button(listing, "Install").click();
+    const review = page.getByRole("dialog", {
+      name: "Review Example publisher plugin Plugin access",
+    });
+    await expect(review).toContainText(sha256);
+    await expect(review).toContainText(url);
+    await button(review, "Install plugin").click();
+    await expect(review).toBeHidden();
+    await expect(button(listing, "Manage")).toBeVisible();
+    await openPage(page, "Messages");
+    await expect(listing).toBeHidden();
+    await page.evaluate((link) => window.deliverPluginLink(link), link);
+    await expect(listing).toBeVisible();
+    await expect(
+      page.getByRole("tab", { name: "Marketplace" }),
+    ).toHaveAttribute("aria-selected", "true");
+  },
+);
+
 // Scrolling must not change the pixels behind the fixed review title.
 test("scrolling a long update review keeps its heading readable", async ({
   page,
@@ -394,7 +598,7 @@ test("scrolling a long update review keeps its heading readable", async ({
   await page.getByLabel("Git or GitHub repository").fill("example/plugins");
   await button(page, "Find plugins").click();
   await button(page, "Install plugin").click();
-  await expectOnlySettings(page);
+  await expectOnlyPluginsPage(page);
   await button(page, "View Counter playground details").click();
   await page.evaluate(() => {
     window.importCategory = "productivity";
@@ -964,7 +1168,7 @@ test("folder/Git preview selects the exact subfolder and preserves enabled state
   ).toBeChecked();
   await page.getByRole("switch", { name: "Enable plugin" }).uncheck();
   await button(page, "Install plugin").click();
-  await expectOnlySettings(page);
+  await expectOnlyPluginsPage(page);
   await expect(
     page.getByRole("heading", { name: "Example two", level: 3 }),
   ).toHaveCount(0);
@@ -1086,7 +1290,7 @@ test("folder/Git preview selects the exact subfolder and preserves enabled state
   ).toContainText("Plugins aren’t sandboxed");
   await accessDialog.getByRole("button", { name: "Done", exact: true }).click();
   await expect(button(page, "More plugin actions")).toBeFocused();
-  await button(page, "Close plugin details").click();
+  await button(page, "Close Example two tab").click();
   await button(page, "More actions for Example two").click();
   await page
     .getByRole("menuitem", { name: "Review access", exact: true })
@@ -1101,7 +1305,7 @@ test("folder/Git preview selects the exact subfolder and preserves enabled state
           .at(-1).args,
     ),
   ).toEqual({ id: "example.two" });
-  await expectOnlySettings(page);
+  await expectOnlyPluginsPage(page);
   await expect(button(page, "Check for updates")).toHaveCount(0);
   await button(page, "Update Example two").click();
   await expect(button(page, "Change source folder")).toHaveCount(0);
@@ -1128,9 +1332,11 @@ test("folder/Git preview selects the exact subfolder and preserves enabled state
     .getByRole("dialog")
     .screenshot({ path: info.outputPath("plugin-update-review.png") });
   await button(page, "Update").click();
-  await expectOnlySettings(page);
+  await expectOnlyPluginsPage(page);
   await expect(enabled).toHaveAccessibleName("Disable Example two");
-  await expect(button(page, "Close plugin details")).toBeFocused();
+  await expect(
+    page.getByRole("complementary", { name: "Example two details" }),
+  ).toBeFocused();
   await expect(
     page.getByRole("status").filter({ hasText: "Up to date" }),
   ).toBeVisible();
@@ -1201,10 +1407,8 @@ test("folder/Git preview selects the exact subfolder and preserves enabled state
     await expect(rollback).not.toContainText("enabled or disabled");
     const scrim = page.locator(".buzz-dialog-backdrop[data-alert-dialog]");
     await expect(scrim).toBeVisible();
-    // The confirmation scrim must cover Settings, rather than sit behind it.
-    const parentBox = await page
-      .locator('[role="dialog"][data-navigation]')
-      .boundingBox();
+    // The confirmation scrim covers the Plugins page.
+    const parentBox = await pluginsPage(page).boundingBox();
     await expect
       .poll(() =>
         scrim.evaluate(
@@ -1249,7 +1453,7 @@ test("folder/Git preview selects the exact subfolder and preserves enabled state
   });
   await deletion.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(button(page, "More plugin actions")).toBeFocused();
-  await button(page, "Close plugin details").click();
+  await button(page, "Close Example two tab").click();
   await page
     .getByRole("region", { name: "Manage plugins", exact: true })
     .screenshot({ path: info.outputPath("plugin-row-update.png") });
@@ -1308,10 +1512,10 @@ test("folder/Git preview selects the exact subfolder and preserves enabled state
     path: info.outputPath("installed-open-dialog.png"),
   });
   await button(page, "Open in Buzz").click();
-  await expectOnlySettings(page);
+  await expectOnlyPluginsPage(page);
   await expect(pane).toBeVisible();
-  await expect(button(page, "Close plugin details")).toBeFocused();
-  await button(page, "Close plugin details").click();
+  await expect(pane).toBeFocused();
+  await button(page, "Close Example two tab").click();
   await expect(button(page, "View Example two details")).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(pane).toBeVisible();
@@ -1333,11 +1537,10 @@ test("resizing over the catalog keeps focus in visible plugin details", async ({
   await openPlugins(page, app.origin);
   await button(page, "View github details").click();
   const pane = page.getByRole("complementary", { name: "github details" });
-  const close = pane.getByRole("button", { name: "Close plugin details" });
-  await expect(close).toBeFocused();
+  await expect(pane).toBeFocused();
   await pluginAction(page, "github").focus();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(close).toBeFocused();
+  await expect(pane).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(pane).toHaveCount(0);
   await page.setViewportSize({ width: 1440, height: 950 });
@@ -1346,8 +1549,10 @@ test("resizing over the catalog keeps focus in visible plugin details", async ({
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.keyboard.press("Escape");
-  await expectOnlySettings(page);
-  await expect(close).toBeFocused();
+  await expectOnlyPluginsPage(page);
+  await expect(
+    page.locator("[data-plugin-inspector]:focus-within"),
+  ).toHaveCount(1);
 });
 
 test("leaving Settings discards a late preview without installing", async ({
@@ -1430,7 +1635,7 @@ test("checked-in local examples activate and work independently", async ({
       .check();
     await button(page, "Continue").click();
     await button(page, "Install plugin").click();
-    await expectOnlySettings(page);
+    await expectOnlyPluginsPage(page);
     await expect(pluginAction(page, sample.manifest.name)).toHaveAccessibleName(
       `Disable ${sample.manifest.name}`,
     );
@@ -1474,7 +1679,7 @@ test("Retry recovers installed activation without installing or enabling again",
   await button(page, "Add").click();
   await button(page, "Browse plugin folder").click();
   await button(page, "Install plugin").click();
-  await expectOnlySettings(page);
+  await expectOnlyPluginsPage(page);
   await button(page, "View Retry example details").click();
   const pane = page.getByRole("complementary", {
     name: "Retry example details",
@@ -1494,7 +1699,7 @@ test("Retry recovers installed activation without installing or enabling again",
     .poll(() => page.evaluate(() => globalThis.retryAttempts))
     .toBe(2);
   await expect(button(page, "Retry")).toHaveCount(0);
-  await expect(button(page, "Close plugin details")).toBeFocused();
+  await expect(pane).toBeFocused();
   await expect(pane.getByText(/Temporary startup failure/)).toHaveCount(0);
   await expect(button(page, "Disable")).toBeVisible();
   expect(
@@ -1777,7 +1982,7 @@ test("Add keeps a rejected install reachable and retries the same preview", asyn
   await dialog
     .getByRole("button", { name: "Install plugin", exact: true })
     .press("Enter");
-  await expectOnlySettings(page);
+  await expectOnlyPluginsPage(page);
   await expect(pluginAction(page, "Retry plugin")).toHaveAccessibleName(
     "Disable Retry plugin",
   );
@@ -1814,7 +2019,7 @@ for (const source of ["folder", "git"]) {
       await button(page, "Find plugins").click();
     } else await button(page, "Browse plugin folder").click();
     await button(page, "Install plugin").click();
-    await expectOnlySettings(page);
+    await expectOnlyPluginsPage(page);
     await button(page, "View Recovery details").click();
     await page.evaluate(() => {
       window.importCategory = "productivity";
@@ -2047,7 +2252,7 @@ for (const source of ["folder", "git"]) {
       await button(page, "Find plugins").click();
     } else await button(page, "Browse plugin folder").click();
     await button(page, "Install plugin").click();
-    await expectOnlySettings(page);
+    await expectOnlyPluginsPage(page);
     // Observe initial discovery before changing the source. This also proves
     // the real app mounted the background owner, independently of Settings.
     const sourceReads = () =>
@@ -2129,7 +2334,7 @@ test("a background Git update refreshes an already open details pane", async ({
   await page.getByLabel("Git or GitHub repository").fill("example/plugins");
   await button(page, "Find plugins").click();
   await button(page, "Install plugin").click();
-  await expectOnlySettings(page);
+  await expectOnlyPluginsPage(page);
   await button(page, "View Refresh example details").click();
   const pane = page.getByRole("complementary", {
     name: "Refresh example details",
@@ -2161,7 +2366,7 @@ test("a background Git update refreshes an already open details pane", async ({
   ).toBeVisible();
   await expect(pane.getByText("Up to date", { exact: true })).toHaveCount(0);
   await dismissUpdateNotice(page, "Refresh example");
-  await button(page, "Close plugin details").click();
+  await button(page, "Close Refresh example tab").click();
   await expect(button(page, "Update Refresh example")).toBeVisible();
 });
 
@@ -2197,12 +2402,16 @@ async function recommendArtifact(page, sha256 = artifactSha) {
 }
 async function openRecommendedPlugins(page, origin) {
   await page.goto(origin);
-  await openSettings(page);
+  await button(page, "Your profile").press("Enter");
+  await page
+    .getByRole("menuitem", { name: "Settings", exact: true })
+    .press("Enter");
   await selectSettingsSection(
     page,
     "Manage plugins 1 recommended plugin",
     "Manage plugins",
   );
+  await page.getByRole("tab", { name: "Featured", exact: true }).click();
 }
 async function servesArtifact(page) {
   await page.addInitScript((sha) => {
@@ -2222,6 +2431,60 @@ const importCalls = (page) =>
       .map(({ command, args }) => ({ command, args })),
   );
 
+publisherTest(
+  "a Featured demo cover stays icon-sized with a wide poster",
+  async ({ page, app }) => {
+    const poster = "https://plugins.example/demo-poster.svg";
+    await page.route(poster, (route) =>
+      route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" />',
+      }),
+    );
+    await page.addInitScript(
+      ({ poster, url, sha256 }) => {
+        window.publisherMarketplaceCatalog = {
+          schemaVersion: 1,
+          plugins: [
+            {
+              slug: "artifact",
+              id: "example.artifact",
+              name: "Example with video",
+              tagline: "A recommendation with a wide poster",
+              artifact: { url, sha256 },
+              demo: {
+                poster: { url: poster },
+                video: { url: "https://plugins.example/demo.mp4" },
+              },
+            },
+          ],
+        };
+      },
+      { poster, url: artifactUrl, sha256: artifactSha },
+    );
+    await nativeImports(page, artifactPlugin, { warnings: [] });
+    await recommendArtifact(page);
+    await openNativePlugins(page, app.origin);
+    await page.getByRole("tab", { name: "Featured", exact: true }).click();
+    const row = button(page, "View Example with video recommendation");
+    const image = row.locator("img");
+    await expect
+      .poll(() => image.evaluate((element) => element.naturalWidth))
+      .toBe(1600);
+    const bounds = await image.boundingBox();
+    expect(bounds.width).toBe(bounds.height);
+    expect(bounds.width).toBeLessThan(80);
+    await expect(button(page, "Install Example with video")).toBeVisible();
+    const search = page.getByRole("searchbox", { name: "Search plugins" });
+    await search.fill("with video");
+    await expect(row).toBeVisible();
+    await expect(page.getByText("No plugins match")).toHaveCount(0);
+    await search.fill("no matching plugin");
+    await expect(row).toHaveCount(0);
+    await expect(page.getByText("No plugins match")).toBeVisible();
+  },
+);
+
 test("a recommended plugin URL installs the pinned artifact without Git", async ({
   page,
   app,
@@ -2230,14 +2493,17 @@ test("a recommended plugin URL installs the pinned artifact without Git", async 
   await recommendArtifact(page);
   await servesArtifact(page);
   await openRecommendedPlugins(page, app.origin);
-  const recommended = page.getByRole("region", {
+  const curated = page.getByRole("tabpanel", { name: "Featured" });
+  const recommended = curated.getByRole("region", {
     name: "Recommended by Example Org",
     exact: true,
   });
   await expect(recommended).toContainText(artifactUrl);
-  await recommended
-    .getByRole("button", { name: "Review and install example.artifact" })
-    .click();
+  await button(recommended, "View example.artifact recommendation").click();
+  await button(
+    page.getByRole("region", { name: "example.artifact", exact: true }),
+    "Install example.artifact",
+  ).click();
   const review = page.getByRole("dialog", {
     name: "Review Artifact Plugin access",
     exact: true,
@@ -2249,6 +2515,7 @@ test("a recommended plugin URL installs the pinned artifact without Git", async 
     .click();
   await expect(review).toBeHidden();
   await expect(recommended).toBeHidden();
+  await page.getByRole("tab", { name: "Installed", exact: true }).click();
   await expect(pluginAction(page, "Artifact")).toHaveAccessibleName(
     "Disable Artifact",
   );
@@ -2273,9 +2540,7 @@ test("a recommended plugin URL whose download doesn't match its SHA-256 never in
   await recommendArtifact(page, pinned);
   await servesArtifact(page);
   await openRecommendedPlugins(page, app.origin);
-  await page
-    .getByRole("button", { name: "Review and install example.artifact" })
-    .click();
+  await button(page, "Install example.artifact").click();
   const review = page.getByRole("dialog", {
     name: "Review example.artifact",
     exact: true,
@@ -2314,7 +2579,7 @@ test("an artifact link reviews and installs the pinned URL", async ({
     .getByRole("button", { name: "Install plugin", exact: true })
     .click();
   await expect(review).toBeHidden();
-  await settingsDialog(page)
+  await pluginsPage(page)
     .getByRole("button", { name: "View Artifact details", exact: true })
     .click();
   const updates = page.getByRole("region", {
@@ -2386,7 +2651,7 @@ test("a new pinned URL link updates a URL installation without Git discovery", a
     .getByRole("button", { name: "Update", exact: true })
     .click();
   await expect(updateReview).toBeHidden();
-  await settingsDialog(page)
+  await pluginsPage(page)
     .getByRole("button", { name: "View Artifact details", exact: true })
     .click();
   const updates = page.getByRole("region", {
@@ -2467,14 +2732,14 @@ test("a failed update check stays on its Settings row, and Check again clears it
   await expect.poll(checks).toBe(1);
   await openSettings(page);
   await selectSettingsSection(page, "Manage plugins");
-  const status = settingsDialog(page).getByText("Couldn’t check for updates.", {
+  const status = pluginsPage(page).getByText("Couldn’t check for updates.", {
     exact: true,
   });
   await expect(status).toBeVisible();
   // The check that failed in the background raised nothing over the app.
   await expect(notice).toHaveCount(0);
   await expect(page.getByText(/Cannot check/)).toHaveCount(0);
-  const details = settingsDialog(page).locator("details", {
+  const details = pluginsPage(page).locator("details", {
     hasText: "Could not resolve host",
   });
   await expect(details).not.toHaveAttribute("open");
@@ -2489,7 +2754,7 @@ test("a failed update check stays on its Settings row, and Check again clears it
     });
   });
   const again = button(page, "Check again");
-  const checking = settingsDialog(page).locator(
+  const checking = pluginsPage(page).locator(
     '[data-buzz-ui][aria-busy="true"]',
   );
   await again.click();
@@ -2497,7 +2762,7 @@ test("a failed update check stays on its Settings row, and Check again clears it
   await expect(again).toHaveCount(0);
   await expect(checking).toHaveCount(1);
   await expect(
-    settingsDialog(page).getByRole("button", {
+    pluginsPage(page).getByRole("button", {
       name: "View Standup Notes details",
     }),
   ).toBeFocused();
@@ -2590,7 +2855,7 @@ test("one notification-button click opens a review after a concurrent update che
   });
   await manage.focus();
   await manage.press("Enter");
-  await expect(settingsDialog(page)).toBeVisible();
+  await expect(pluginsPage(page)).toBeVisible();
   const details = page.getByRole("complementary", { name: "Notes details" });
   await expect(details).toBeVisible();
   await expect(notice).toBeVisible();
@@ -2600,17 +2865,12 @@ test("one notification-button click opens a review after a concurrent update che
       name: "Check for updates automatically",
     }),
   ).toBeFocused();
-  // Follow the focused menu → details → Settings path while the notice stays above it.
+  // Close the menu and details while the notice stays above the Plugins page.
   await page.keyboard.press("Escape");
   await expect(actions).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(details).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(settingsDialog(page)).toHaveCount(0);
-
-  await openSettings(page);
-  await selectSettingsSection(page, "Manage plugins");
-  const again = settingsDialog(page).getByRole("button", {
+  const again = pluginsPage(page).getByRole("button", {
     name: "Check again",
     exact: true,
   });
@@ -2622,8 +2882,7 @@ test("one notification-button click opens a review after a concurrent update che
   });
   await again.click();
   await expect.poll(checks).toBe(2);
-  await page.keyboard.press("Escape");
-  await expect(settingsDialog(page)).toHaveCount(0);
+  await closeSettings(page);
 
   await page.setViewportSize({ width: 480, height: 700 });
   await page.evaluate(() => {
@@ -2777,7 +3036,7 @@ async function installedDocumentReader(page, app, { clipGuide = false } = {}) {
   await button(page, "Add").click();
   await button(page, "Browse plugin folder").click();
   await button(page, "Install plugin").click();
-  await expectOnlySettings(page);
+  await expectOnlyPluginsPage(page);
   await closeSettings(page);
   await openPage(page, "Documents");
   return page.getByRole("region", {
@@ -3786,10 +4045,13 @@ recordedTest(
     await recommendArtifact(page);
     await nativeImports(page, artifactPlugin, { warnings: [] });
     await openRecommendedPlugins(page, app.origin);
-    await expect(button(page, "Review update example.artifact")).toBeVisible();
+    await expect(
+      button(page, "View example.artifact recommendation"),
+    ).toBeVisible();
+    await page.getByRole("tab", { name: "Installed", exact: true }).click();
     await button(page, "View Artifact details").click();
     await expect(button(page, "Review update")).toBeVisible();
-    await settingsDialog(page).screenshot({
+    await pluginsPage(page).screenshot({
       path: info.outputPath("advisory-pinned-update.png"),
     });
   },
@@ -3809,7 +4071,11 @@ installOnlyTest.describe("install-only recommendations", () => {
       await recommendArtifact(page);
       await servesArtifact(page);
       await openRecommendedPlugins(page, app.origin);
-      await button(page, "Review and install example.artifact").click();
+      await button(page, "View example.artifact recommendation").click();
+      await button(
+        page.getByRole("region", { name: "example.artifact", exact: true }),
+        "Install example.artifact",
+      ).click();
       const review = page.getByRole("dialog", {
         name: "Review Artifact Plugin access",
         exact: true,
@@ -3822,15 +4088,9 @@ installOnlyTest.describe("install-only recommendations", () => {
       ).toEqual([]);
       await button(review, "Install plugin").click();
       await expect(review).toBeHidden();
-      await expect(
-        button(page, "Review and install example.artifact"),
-      ).toHaveCount(0);
-      await expect(
-        settingsDialog(page).getByRole("button", {
-          name: "Manage plugins",
-          exact: true,
-        }),
-      ).toBeVisible();
+      await expect(button(page, "Install example.artifact")).toHaveCount(0);
+      await expect(pluginsPage(page)).toBeVisible();
+      await page.getByRole("tab", { name: "Installed", exact: true }).click();
       await button(page, "View Artifact details").click();
       await expect(
         page.getByRole("region", { name: "Plugin updates", exact: true }),
@@ -3842,9 +4102,11 @@ installOnlyTest.describe("install-only recommendations", () => {
         .getByRole("alertdialog", { name: "Delete Artifact?" })
         .getByRole("button", { name: "Delete plugin", exact: true })
         .click();
+      await page.getByRole("tab", { name: "Featured", exact: true }).click();
       await expect(
-        button(page, "Review and install example.artifact"),
+        button(page, "View example.artifact recommendation"),
       ).toBeVisible();
+      await closePluginsPage(page);
       await expect(
         settingsDialog(page).getByRole("button", {
           name: "Manage plugins 1 recommended plugin",
@@ -3944,7 +4206,10 @@ installOnlyTest.describe("install-only recommendations", () => {
         await expect(
           button(page, "Review update example.artifact"),
         ).toHaveCount(0);
-        await expect(button(page, "Review update example.other")).toBeVisible();
+        await expect(
+          button(page, "View example.other recommendation"),
+        ).toBeVisible();
+        await page.getByRole("tab", { name: "Installed", exact: true }).click();
         await button(page, "View Artifact details").click();
         await expect(
           button(page, enabled ? "Disable" : "Enable"),
@@ -3957,13 +4222,12 @@ installOnlyTest.describe("install-only recommendations", () => {
         if ("url" in updateSource)
           await expect(updates).toContainText(`SHA-256: ${revision}`);
         else await expect(button(page, "Check for updates")).toBeVisible();
-        await settingsDialog(page).screenshot({
+        await pluginsPage(page).screenshot({
           path: info.outputPath("installed-with-unrelated-managed-update.png"),
         });
-        // The independent update notice can sit above Settings' close button.
-        await activate(button(settingsDialog(page), "Close Settings"));
-        await expect(settingsDialog(page)).toHaveCount(0);
-        await button(page, "Your profile").click();
+        await closeSettings(page);
+        // A notice can cover the avatar, which still opens from the keyboard.
+        await button(page, "Your profile").press("Enter");
         const menu = page.getByRole("menuitem", {
           name:
             "repository" in updateSource

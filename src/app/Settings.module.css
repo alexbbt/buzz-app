@@ -39,6 +39,7 @@
   flex-direction: column;
 }
 .detail {
+  --plugin-row-artwork-size: calc(var(--space-8) + var(--space-5));
   overflow-wrap: anywhere;
   padding: var(--space-8) var(--space-6) var(--space-6);
   scroll-padding-block: var(--space-6);
@@ -46,7 +47,7 @@
 }
 
 .detail > * {
-  max-inline-size: 48rem;
+  max-inline-size: var(--settings-content-max-width, 48rem);
   margin-inline: auto;
 }
 
@@ -135,6 +136,31 @@
   padding: var(--dialog-padding);
 }
 
+.navigationPane[data-plugin-page] {
+  height: 100%;
+  margin: 0;
+}
+
+.navigationPane[data-plugin-page] .layout {
+  height: 100%;
+}
+
+.navigationPane[data-plugin-page] .detail[data-integrated] {
+  --settings-content-max-width: 70rem;
+  padding: 0;
+}
+
+.detail > .pluginPage {
+  max-inline-size: none;
+}
+
+.pluginPageContent {
+  box-sizing: border-box;
+  max-inline-size: var(--settings-content-max-width);
+  margin-inline: auto;
+  padding: var(--space-5) var(--space-6) var(--space-6);
+}
+
 .pluginHeading > [class~="buzz-content-header"] {
   margin-block-end: var(--space-6);
 }
@@ -155,6 +181,63 @@
 
 .pluginToolbar > * {
   min-width: 0;
+}
+
+.pluginRecommendationRow {
+  position: relative;
+}
+
+.pluginRecommendationRow > [class~="buzz-preference-row-action"] {
+  width: calc(100% + 2 * var(--settings-group-inset));
+  margin-inline: calc(-1 * var(--settings-group-inset));
+  padding-inline: var(--settings-group-inset);
+}
+
+.pluginRecommendationRow[data-review-action]
+  > [class~="buzz-preference-row-action"] {
+  padding-inline-end: calc(
+    var(--settings-group-inset) +
+    var(--space-16) +
+    var(--space-8)
+  );
+}
+
+.pluginRecommendationAction {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+}
+
+.pluginRecommendationRow [class~="buzz-preference-row-icon"],
+.pluginRecommendationCover {
+  width: var(--plugin-row-artwork-size);
+  height: var(--plugin-row-artwork-size);
+}
+
+.pluginRecommendationCover {
+  position: relative;
+  display: block;
+}
+
+.pluginRecommendationCover > :is(img, video) {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.pluginDemoScrim {
+  background-color: var(--bg-media-glass);
+  color: var(--text-on-media);
+}
+
+.pluginDemoPlay {
+  background-color: var(--bg-media-canvas);
+  color: var(--text-on-media);
 }
 
 .pluginSearch {
@@ -300,10 +383,14 @@
   object-fit: cover;
 }
 
+.pluginRecommendationCover,
 .pluginIcon[data-branded] {
-  --plugin-icon-lighting: url("./plugin-icon-background.svg");
   border-radius: 24%;
   overflow: hidden;
+}
+
+.pluginIcon[data-branded] {
+  --plugin-icon-lighting: url("./plugin-icon-background.svg");
   background-image:
     var(--plugin-icon-lighting),
     var(--plugin-icon-gradient, linear-gradient(transparent, transparent));
@@ -381,8 +468,8 @@
 }
 
 .pluginRow .pluginIcon {
-  width: calc(var(--space-8) + var(--space-5));
-  height: calc(var(--space-8) + var(--space-5));
+  width: var(--plugin-row-artwork-size);
+  height: var(--plugin-row-artwork-size);
   margin-inline-end: var(--space-2);
 }
 
@@ -484,8 +571,11 @@
 .pluginAsideIdentity {
   display: grid;
   min-width: 0;
-  flex: 1;
   gap: var(--space-1);
+}
+
+.pluginAsideHeader > .pluginAsideIdentity {
+  flex: 1;
 }
 
 .pluginAsideIdentity h2,
@@ -663,69 +753,6 @@
   }
 }
 
-.pluginCoreGrid {
-  position: relative;
-}
-
-.pluginCoreGrid > [data-layout="cards"] {
-  --settings-group-inset: 0;
-  grid-template-columns: repeat(
-      auto-fill,
-      minmax(min(100%, max(12rem, calc((100% - 2 * var(--space-4)) / 3))), 1fr)
-    );
-  gap: var(--space-4);
-  grid-auto-rows: 1fr;
-}
-
-.pluginCoreGrid > [data-layout="cards"] > * {
-  display: grid;
-  grid-template-rows: 1fr auto;
-}
-
-.plugin[data-core] {
-  display: grid;
-  grid-template-rows: 1fr auto;
-  margin: 0;
-  border: 0;
-  border-radius: inherit;
-  overflow: hidden;
-}
-
-.plugin[data-core] .pluginRow {
-  border-radius: inherit;
-  grid-area: 1 / 1 / -1 / -1;
-  align-self: stretch;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--space-3);
-  padding: var(--space-6);
-  padding-bottom: calc(var(--space-6) + var(--space-8) + var(--space-5));
-  text-align: center;
-}
-
-.plugin[data-core] .pluginName {
-  @apply text-label font-bold;
-}
-
-.plugin[data-core] .pluginIcon {
-  width: calc(var(--space-16) + var(--space-4));
-  height: calc(var(--space-16) + var(--space-4));
-  margin: 0;
-}
-
-.pluginCoreDescription {
-  color: var(--text-secondary);
-  @apply text-body-sm;
-}
-
-.plugin[data-core] .pluginRowAction {
-  grid-area: 2 / 1;
-  justify-self: center;
-  align-self: center;
-  padding: 0 var(--space-4) var(--space-5);
-}
-
 .pluginAccess {
   margin: 0;
   padding: var(--space-2) var(--settings-group-inset) var(--space-3);
@@ -752,4 +779,33 @@
 
 .pluginRow [class~="buzz-choice-row-content"] {
   grid-template-columns: minmax(0, 1fr);
+}
+
+.pluginInspector {
+  min-width: 0;
+  min-height: 0;
+  border-inline-start: 1px solid var(--border-standard);
+  background: var(--surface-popover);
+}
+
+.pluginInspector .pluginAside {
+  background: transparent;
+  border: 0;
+  animation: none;
+}
+
+.pluginInspector [role="tabpanel"] {
+  overflow: auto;
+}
+
+.pluginInspector [role="tabpanel"] > section {
+  padding: var(--space-4) var(--space-5);
+}
+
+@container (max-width: 36rem) {
+  .navigationPane .layout[data-plugin-detail] > .pluginInspector {
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+  }
 }

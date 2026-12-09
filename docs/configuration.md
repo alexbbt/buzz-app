@@ -31,6 +31,9 @@ token or other secret in one**. Open-source builds leave them all unset.
 | `BUZZ_BUILDERLAB_APPS_DOMAIN` | The Apps cookie domain for in-app SSO, for Builderlab deployments other than the public one. Empty disables SSO. |
 | `BUZZ_BUILDERLAB_APPS_CONTROL_PLANE` | The Apps control plane origin, for deployments the built-in table doesn't list. |
 | `BUZZ_BUILD_MANAGED_PLUGINS_URL` | An `https` URL of a version 1 [managed plugin policy](managed-plugins.md#packaged-policy), used when no `managed-plugins.json` exists. |
+| `BUZZ_BUILD_PLUGIN_CATALOG_URL` | Optional HTTPS Artifactory storage endpoint with `?lastModified` for the desktop Marketplace catalog. Catalog files are fetched from the same origin and checked against the SHA-256 in the published filename. Desktop distributions with video demos must allow their media path in `app.security.csp` using a Tauri `--config` override. |
+| `BUZZ_BUILD_PLUGIN_CATALOG_NAME` | Optional heading for the configured Marketplace catalog. Defaults to **Publisher Plugins**. |
+| `BUZZ_BUILD_PLUGIN_CATALOG_LEGACY_ID` | Optional plugin ID whose old `marketplace` page and listing links should open the configured catalog. |
 | `BUZZ_BUILD_INSTALL_ONLY_RECOMMENDATIONS` | JSON source/id selectors for [install-only plugin recommendations](managed-plugins.md#install-only-recommendations), including local and cached policies. |
 | `BUZZ_BUILD_REPOSITORY_ACCESS` | Default [repository access rules](repository-access.md#default-rules). |
 | `BUZZ_DATABRICKS_HOST` | An `https://` Databricks workspace URL passed to every bundled goose as `DATABRICKS_HOST`. Only the host; model and sign-in stay goose's. |
