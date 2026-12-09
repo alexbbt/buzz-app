@@ -286,26 +286,72 @@ export async function reconcileArtifactCurrent(
     throw error;
   }
 }
+/** A full pass that the caller does not admit now; it tries again later. The
+ * saved checkpoint and rows stay as they are. */
+export class ArtifactFullPassDeferred extends Error {
+  constructor() {
+    super("Artifact full pass deferred");
+  }
+}
+/** Progress of an unfinished full pass, kept between tries so the next try
+ * continues from the last page that committed rather than from the first. */
+export type ArtifactFullPass = {
+  /** The saved checkpoint the relay refused, which the pass replaces. */
+  refused: string | undefined;
+  cursor: string | undefined;
+  startedAt: string | undefined;
+  /** Rows the pass returned, so the known-ID check can skip them. */
+  seen: Set<string>;
+};
+function restart(pass: ArtifactFullPass) {
+  pass.cursor = undefined;
+  pass.startedAt = undefined;
+  pass.seen.clear();
+}
 export async function reconcileArtifactDelta(
   reader: ArtifactIncrementalReader,
   collection: HostArtifactCollection,
   type: string,
   signal: AbortSignal,
-  options: { reportFailure?: boolean } = {},
+  options: {
+    reportFailure?: boolean;
+    /** Admits a full pass, after the relay refused a saved checkpoint or
+     * with none saved: returns its release, or nothing to defer it. */
+    admitFullPass?: (refused: boolean) => (() => void) | undefined;
+    pass?: ArtifactFullPass;
+  } = {},
 ) {
   const expected = await collection.checkpoint();
   signal.throwIfAborted();
   const refresh = await collection.beginRefresh(sourceFor(type));
-  let checkpoint = savedCheckpoint(expected);
+  const pass = options.pass ?? {
+    refused: undefined,
+    cursor: undefined,
+    startedAt: undefined,
+    seen: new Set<string>(),
+  };
+  // A pass that replaces a refused checkpoint continues without sending it
+  // again; any other saved checkpoint starts a new capture.
+  const resuming = expected !== null && pass.refused === expected;
+  if (!resuming) {
+    pass.refused = undefined;
+    restart(pass);
+  }
+  let checkpoint = resuming ? undefined : savedCheckpoint(expected);
   let recovery = checkpoint === undefined;
-  // Rows the full pass returned, so the known-ID check can skip them.
-  const seen = new Set<string>();
+  let release: (() => void) | undefined;
+  const admit = (refused: boolean) => {
+    if (release || !options.admitFullPass) return;
+    release = options.admitFullPass(refused);
+    if (!release) throw new ArtifactFullPassDeferred();
+  };
   try {
+    if (recovery) admit(false);
     let next: string;
     while (true) {
-      let cursor: string | undefined;
+      let cursor = recovery ? pass.cursor : undefined;
       try {
-        let startedAt: string | undefined;
+        let startedAt = recovery ? pass.startedAt : undefined;
         const cursors = new Set<string>();
         while (true) {
           const position =
@@ -343,7 +389,7 @@ export async function reconcileArtifactDelta(
             page.changes,
             type,
             signal,
-            recovery ? seen : undefined,
+            recovery ? pass.seen : undefined,
           );
           if (page.nextCursor === null) {
             if (!page.checkpoint)
@@ -355,9 +401,21 @@ export async function reconcileArtifactDelta(
             throw new Error("Artifact sync page cursor repeats");
           cursors.add(page.nextCursor);
           cursor = page.nextCursor;
+          if (recovery) {
+            pass.cursor = cursor;
+            pass.startedAt = startedAt;
+          }
         }
         break;
       } catch (error) {
+        // The relay refuses a pass's cursor only for good; the next try
+        // starts that pass again.
+        if (
+          recovery &&
+          error instanceof ArtifactIncrementalError &&
+          ["incremental_reset", "incremental_invalid"].includes(error.code)
+        )
+          restart(pass);
         if (
           !(error instanceof ArtifactIncrementalError) ||
           (error.code !== "incremental_reset" &&
@@ -370,12 +428,24 @@ export async function reconcileArtifactDelta(
           recovery
         )
           throw error;
+        // A deferred pass leaves the refused checkpoint unmarked, so the
+        // next try sends it again and asks for admission again.
+        admit(true);
         checkpoint = undefined;
         recovery = true;
+        restart(pass);
+        pass.refused = expected ?? undefined;
       }
     }
     if (recovery)
-      await revalidateKnown(reader, collection, refresh, type, signal, seen);
+      await revalidateKnown(
+        reader,
+        collection,
+        refresh,
+        type,
+        signal,
+        pass.seen,
+      );
     signal.throwIfAborted();
     await collection.completeRefresh(
       refresh,
@@ -385,14 +455,19 @@ export async function reconcileArtifactDelta(
       },
       signal,
     );
+    pass.refused = undefined;
+    restart(pass);
   } catch (error) {
-    await reportFailure(
-      collection,
-      refresh,
-      error,
-      signal,
-      options.reportFailure === true,
-    );
+    if (!(error instanceof ArtifactFullPassDeferred))
+      await reportFailure(
+        collection,
+        refresh,
+        error,
+        signal,
+        options.reportFailure === true,
+      );
     throw error;
+  } finally {
+    release?.();
   }
 }

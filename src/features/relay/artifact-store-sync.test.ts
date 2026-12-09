@@ -27,7 +27,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
-function setup() {
+function setup(reader: object = {}) {
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0);
   vi.stubGlobal("navigator", {
@@ -41,7 +41,7 @@ function setup() {
   let online = true;
   let scoped = true;
   const session = {
-    artifactIncremental: {},
+    artifactIncremental: reader,
     live: {
       snapshot: () => ({ status: online ? "connected" : "retrying" }),
       subscribe: (listener: () => void) => {
@@ -98,15 +98,23 @@ function setup() {
       },
     } as unknown as ArtifactStorageService,
   );
-  const add = (version = 1) => {
+  const add = (
+    version = 1,
+    options: { name?: string; collection?: object } = {},
+  ) => {
     const controller = new AbortController();
     const collection = { applyBatch: vi.fn(async () => {}) };
+    const name = options.name ?? "tasks";
     opened({
       viewer: "viewer",
       relay: "https://relay.test",
       owner: "test.plugin",
-      definition: { name: "tasks", type: "test.task", version },
-      collection,
+      definition: {
+        name,
+        type: options.name ? `test.${name}` : "test.task",
+        version,
+      },
+      collection: options.collection ?? collection,
       signal: controller.signal,
     } as unknown as OpenArtifactCollection);
     return { controller, collection };
@@ -491,7 +499,7 @@ it("keeps a failed delta retry round ahead of queued live reads", async () => {
   h.confirmed(event);
   await vi.advanceTimersByTimeAsync(7000);
   expect(reconcileArtifactDelta).toHaveBeenCalledTimes(4);
-  expect(vi.mocked(reconcileArtifactDelta).mock.calls[3]?.[4]).toEqual({
+  expect(vi.mocked(reconcileArtifactDelta).mock.calls[3]?.[4]).toMatchObject({
     reportFailure: true,
   });
   expect(reconcileArtifactCurrent).not.toHaveBeenCalled();
@@ -520,4 +528,115 @@ it("requests a current read from the existing outbox acceptance observer", async
     expect.any(AbortSignal),
     expect.anything(),
   );
+});
+
+it("bounds full passes when the relay refuses every saved checkpoint", async () => {
+  const actual = await vi.importActual<typeof import("./artifact-reconcile")>(
+    "./artifact-reconcile",
+  );
+  vi.mocked(reconcileArtifactDelta).mockImplementation(
+    actual.reconcileArtifactDelta,
+  );
+  const progress = (checkpoint: string) =>
+    JSON.stringify({ protocol: "incremental-v1", checkpoint });
+  const saved = new Map<string, string | null>();
+  const sent: {
+    name: string;
+    at: number;
+    position: string;
+    refused: boolean;
+  }[] = [];
+  let running = 0;
+  let mostRunning = 0;
+  let issued = 0;
+  // An access change somewhere in the community each minute: the relay
+  // refuses every checkpoint issued before the latest one.
+  const stamp = () => Math.floor(Date.now() / 60_000);
+  const reader = {
+    delta: vi.fn(
+      async (
+        query: { "#type": string[] },
+        position: { checkpoint?: string; cursor?: string },
+      ) => {
+        const read = {
+          name: query["#type"][0]?.replace("test.", "") ?? "",
+          at: Date.now(),
+          position: position.cursor
+            ? "cursor"
+            : position.checkpoint
+              ? "checkpoint"
+              : "full",
+          refused:
+            position.checkpoint !== undefined &&
+            Number(position.checkpoint.split(":")[1]) !== stamp(),
+        };
+        sent.push(read);
+        if (read.refused)
+          throw new ArtifactIncrementalError(
+            "incremental_reset",
+            "Reset",
+            "policy_changed",
+            409,
+          );
+        const full = position.checkpoint === undefined;
+        if (full) {
+          running++;
+          mostRunning = Math.max(mostRunning, running);
+          await new Promise((resolve) => setTimeout(resolve, 2_000));
+          running--;
+        }
+        return {
+          startedAt: "2026-10-21T12:00:00Z",
+          overlapSeconds: 120,
+          changes: [],
+          nextCursor: null,
+          checkpoint: `${issued++}:${stamp()}`,
+        };
+      },
+    ),
+    current: vi.fn(),
+  };
+  const h = setup(reader);
+  const names = ["a", "b", "c"];
+  for (const name of names) {
+    saved.set(name, progress("old:-1"));
+    h.add(1, {
+      name,
+      collection: {
+        checkpoint: async () => saved.get(name) ?? null,
+        beginRefresh: async (source: string) => ({
+          source,
+          generation: "generation",
+        }),
+        knownIds: async () => ({ ids: [] }),
+        applyBatch: async () => {},
+        setRefreshError: vi.fn(async () => {}),
+        completeRefresh: async (
+          _refresh: unknown,
+          checkpoint: { next: string },
+        ) => {
+          saved.set(name, checkpoint.next);
+        },
+      },
+    });
+  }
+  await vi.advanceTimersByTimeAsync(30 * 60_000);
+  for (const name of names) {
+    const own = sent.filter((read) => read.name === name);
+    const full = own.filter((read) => read.position === "full");
+    // One full pass at the start and at most one per ten minutes after it,
+    // never at the minute cadence of the access changes.
+    expect(full.length).toBeGreaterThanOrEqual(3);
+    expect(full.length).toBeLessThanOrEqual(4);
+    for (let index = 1; index < full.length; index++)
+      expect(
+        (full[index]?.at ?? 0) - (full[index - 1]?.at ?? 0),
+      ).toBeGreaterThanOrEqual(10 * 60_000);
+    // A deferred collection does not send its refused checkpoint at each
+    // repair interval: about two per full pass, not thirty in total.
+    const refused = own.filter((read) => read.refused);
+    expect(refused.length).toBeLessThanOrEqual(2 * full.length + 2);
+    expect(own.length).toBeLessThan(30);
+  }
+  expect(mostRunning).toBe(1);
 });

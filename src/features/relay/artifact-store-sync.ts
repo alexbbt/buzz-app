@@ -6,6 +6,8 @@ import type {
 import { hasEventProof } from "./events";
 import type { RelaySession } from "./session";
 import {
+  ArtifactFullPassDeferred,
+  type ArtifactFullPass,
   reconcileArtifactDelta,
   reconcileArtifactCurrent,
 } from "./artifact-reconcile";
@@ -17,6 +19,13 @@ import { transportPartition } from "./partition";
 import { RECOVERY_DELAYS_MS } from "./recovery";
 
 const REPAIR_MS = 60_000;
+/** Shortest time between the full passes of one collection. The relay
+ * refuses every saved checkpoint after any access change in the community,
+ * which can be each minute; each refusal needs a full pass. */
+export const FULL_PASS_INTERVAL_MS = 10 * 60_000;
+/** Wait before a collection asks again while another collection's full pass
+ * runs. */
+const FULL_PASS_BUSY_MS = 5_000;
 type Group = {
   key: string;
   scope: string;
@@ -31,6 +40,10 @@ export function provideArtifactStoreSync(
   storage: ArtifactStorageService,
 ) {
   const groups = new Map<string, Group>();
+  // One full pass at a time across collections, and the time each
+  // collection's last full pass completed, kept past a group's end.
+  let fullPassRunning = false;
+  const fullPassDone = new Map<string, number>();
   function ensureGroup(
     viewer: string,
     relay: string,
@@ -109,6 +122,40 @@ export function provideArtifactStoreSync(
     let notBefore = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let batch: AbortController | undefined;
+    // While a full pass is deferred, the refused checkpoint is not sent again.
+    let deferredUntil = 0;
+    let admitted = false;
+    const pass: ArtifactFullPass = {
+      refused: undefined,
+      cursor: undefined,
+      startedAt: undefined,
+      seen: new Set(),
+    };
+    // The interval applies to a refused checkpoint only: a collection with
+    // none saved, such as after a plugin's schema change, has no capture.
+    const admitFullPass = (refused: boolean) => {
+      const now = Date.now();
+      const done = fullPassDone.get(group.key);
+      if (refused && done !== undefined && now - done < FULL_PASS_INTERVAL_MS) {
+        deferredUntil = done + FULL_PASS_INTERVAL_MS;
+        return;
+      }
+      if (fullPassRunning) {
+        deferredUntil =
+          now +
+          FULL_PASS_BUSY_MS +
+          Math.floor(Math.random() * FULL_PASS_BUSY_MS);
+        return;
+      }
+      fullPassRunning = true;
+      admitted = true;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        fullPassRunning = false;
+      };
+    };
     const active = () => {
       const now = ctx.relay.snapshot();
       return (
@@ -159,6 +206,10 @@ export function provideArtifactStoreSync(
         schedule(notBefore - Date.now());
         return;
       }
+      if (!dirty.size && Date.now() < deferredUntil) {
+        schedule(deferredUntil - Date.now());
+        return;
+      }
       clearTimeout(timer);
       timer = undefined;
       const current = session;
@@ -174,16 +225,18 @@ export function provideArtifactStoreSync(
       ]);
       running = (async () => {
         try {
-          if (requested) {
+          if (requested && Date.now() >= deferredUntil) {
             requested = false;
+            admitted = false;
             try {
               await reconcileArtifactDelta(
                 reader,
                 entry.collection,
                 entry.definition.type,
                 signal,
-                { reportFailure: retry >= 3 },
+                { reportFailure: retry >= 3, admitFullPass, pass },
               );
+              if (admitted) fullPassDone.set(group.key, Date.now());
             } catch (error) {
               requested = true;
               throw error;
@@ -215,7 +268,9 @@ export function provideArtifactStoreSync(
           retry = 0;
           notBefore = 0;
         } catch (error) {
-          if (
+          if (error instanceof ArtifactFullPassDeferred) {
+            schedule(Math.max(0, deferredUntil - Date.now()));
+          } else if (
             error instanceof Error &&
             error.message === "Artifact collection version changed"
           ) {

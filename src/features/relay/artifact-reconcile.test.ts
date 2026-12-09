@@ -4,6 +4,8 @@ import type {
   HostArtifactCollection,
 } from "../artifact-storage/types";
 import {
+  ArtifactFullPassDeferred,
+  type ArtifactFullPass,
   reconcileArtifactDelta,
   reconcileArtifactCurrent,
 } from "./artifact-reconcile";
@@ -731,4 +733,159 @@ it("cancels before a late local completion", async () => {
   });
   await expect(h.delta()).rejects.toMatchObject({ name: "AbortError" });
   expect(h.collection.completeRefresh).not.toHaveBeenCalled();
+});
+
+const newPass = (): ArtifactFullPass => ({
+  refused: undefined,
+  cursor: undefined,
+  startedAt: undefined,
+  seen: new Set(),
+});
+it("keeps the refused checkpoint and every row when a full pass is deferred", async () => {
+  const h = setup();
+  h.rows.set(id, {
+    record: { id, channelId: channel, availability: { state: "available" } },
+  });
+  h.reader.delta.mockRejectedValueOnce(
+    new ArtifactIncrementalError(
+      "incremental_reset",
+      "Reset",
+      "policy_changed",
+    ),
+  );
+  const admitFullPass = vi.fn(() => undefined);
+  const pass = newPass();
+  await expect(
+    reconcileArtifactDelta(
+      h.reader,
+      h.collection as unknown as HostArtifactCollection,
+      "test.task",
+      h.controller.signal,
+      { reportFailure: true, admitFullPass, pass },
+    ),
+  ).rejects.toBeInstanceOf(ArtifactFullPassDeferred);
+  expect(admitFullPass).toHaveBeenCalledWith(true);
+  expect(h.reader.delta).toHaveBeenCalledOnce();
+  expect(h.reader.current).not.toHaveBeenCalled();
+  expect(h.collection.setRefreshError).not.toHaveBeenCalled();
+  expect(h.collection.completeRefresh).not.toHaveBeenCalled();
+  expect(h.rows.get(id)?.record.availability.state).toBe("available");
+  // The next try sends the refused checkpoint again and asks again.
+  expect(pass.refused).toBeUndefined();
+});
+it("continues a failed full pass from its last committed page on the next try", async () => {
+  const h = setup(null);
+  const pass = newPass();
+  const release = vi.fn();
+  const options = { admitFullPass: vi.fn(() => release), pass };
+  const run = () =>
+    reconcileArtifactDelta(
+      h.reader,
+      h.collection as unknown as HostArtifactCollection,
+      "test.task",
+      h.controller.signal,
+      options,
+    );
+  h.rows.set(id, {
+    record: { id, channelId: channel, availability: { state: "available" } },
+  });
+  h.reader.delta
+    .mockResolvedValueOnce({
+      ...h.page,
+      changes: [{ type: "upsert", artifactId: id, event }],
+      nextCursor: "second",
+      checkpoint: null,
+    })
+    .mockRejectedValueOnce(new Error("Disconnected"));
+  await expect(run()).rejects.toThrow("Disconnected");
+  expect(pass.cursor).toBe("second");
+  expect(release).toHaveBeenCalledOnce();
+  await run();
+  expect(h.reader.delta.mock.calls.map(([, position]) => position)).toEqual([
+    {},
+    { cursor: "second" },
+    { cursor: "second" },
+  ]);
+  expect(options.admitFullPass).toHaveBeenCalledWith(false);
+  // The row from the first try was read in this pass and needs no check.
+  expect(h.reader.current).not.toHaveBeenCalled();
+  expect(h.collection.completeRefresh).toHaveBeenCalledOnce();
+  expect(pass).toEqual(newPass());
+});
+it("continues the pass after a reset without sending the refused checkpoint again", async () => {
+  const h = setup();
+  const pass = newPass();
+  const options = { admitFullPass: vi.fn(() => () => {}), pass };
+  const run = () =>
+    reconcileArtifactDelta(
+      h.reader,
+      h.collection as unknown as HostArtifactCollection,
+      "test.task",
+      h.controller.signal,
+      options,
+    );
+  h.reader.delta
+    .mockRejectedValueOnce(
+      new ArtifactIncrementalError(
+        "incremental_reset",
+        "Reset",
+        "policy_changed",
+      ),
+    )
+    .mockResolvedValueOnce({
+      ...h.page,
+      changes: [],
+      nextCursor: "second",
+      checkpoint: null,
+    })
+    .mockRejectedValueOnce(new Error("Disconnected"));
+  await expect(run()).rejects.toThrow("Disconnected");
+  expect(pass).toMatchObject({ refused: old, cursor: "second" });
+  await run();
+  expect(h.reader.delta.mock.calls.map(([, position]) => position)).toEqual([
+    { checkpoint: "old" },
+    {},
+    { cursor: "second" },
+    { cursor: "second" },
+  ]);
+  expect(options.admitFullPass.mock.calls).toEqual([[true], [false]]);
+  expect(h.collection.completeRefresh).toHaveBeenCalledOnce();
+  expect(h.collection.completeRefresh).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ expected: old }),
+    expect.anything(),
+  );
+  expect(pass).toEqual(newPass());
+});
+it("starts a full pass again when the relay refuses its saved cursor", async () => {
+  const h = setup(null);
+  const pass: ArtifactFullPass = {
+    refused: undefined,
+    cursor: "stale",
+    startedAt: h.page.startedAt,
+    seen: new Set([id]),
+  };
+  h.reader.delta.mockRejectedValueOnce(
+    new ArtifactIncrementalError(
+      "incremental_reset",
+      "Reset",
+      "policy_changed",
+    ),
+  );
+  const run = () =>
+    reconcileArtifactDelta(
+      h.reader,
+      h.collection as unknown as HostArtifactCollection,
+      "test.task",
+      h.controller.signal,
+      { pass },
+    );
+  await expect(run()).rejects.toMatchObject({ code: "incremental_reset" });
+  expect(pass.cursor).toBeUndefined();
+  expect(pass.seen.size).toBe(0);
+  await run();
+  expect(h.reader.delta.mock.calls.map(([, position]) => position)).toEqual([
+    { cursor: "stale" },
+    {},
+  ]);
 });
