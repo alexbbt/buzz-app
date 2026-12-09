@@ -16333,6 +16333,34 @@ it("shows hosted agents while a slow background read holds the relay's backgroun
   }
 });
 
+it("reads the owner's agent records again on a fresh refresh, so a hosted agent another device just made shows with its type", async () => {
+  const { service, plugin, session, listed } = await setup();
+  plugin.agents.register(cloud().type);
+  const records = () =>
+    vi
+      .mocked(session.read)
+      .mock.calls.filter(([filters]) => filters[0]?.kinds?.includes(30177));
+  await vi.waitFor(() => expect(records()).toHaveLength(1));
+  await service.refresh();
+  listed.push(
+    record(hostedKey, {
+      content: JSON.stringify({ name: "Sky" }),
+      tags: [
+        ["d", hostedKey],
+        ["runtime", "example/cloud"],
+      ],
+    }),
+  );
+  await service.refresh();
+  expect(service.find(hostedKey)).toBeUndefined();
+  await service.refresh({ fresh: true });
+  expect(service.find(hostedKey)).toMatchObject({
+    name: "Sky",
+    place: "hosted",
+    type: "example/cloud",
+  });
+});
+
 it("creates a hosted agent through its provider, attesting the key it returns", async () => {
   const { service, plugin, session, authorize, native, storage } =
     await setup();

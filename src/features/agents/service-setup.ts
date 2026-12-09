@@ -277,6 +277,7 @@ export async function setup({
     archives: fake.archives,
     session: fake.session,
     history: fake.history,
+    listed: fake.listed,
     attended: fake.attended,
     authorize,
     plugin,

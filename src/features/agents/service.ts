@@ -936,11 +936,15 @@ export class AgentsService extends Service implements Agents {
   private listings = new Map<string, readonly Listing[]>();
   /** Memberships whose record is being written, so a sync writes each once. */
   private listing = new Set<AgentKey>();
-  /** By origin until its records are first read: the listings written or
-   * removed meanwhile, which the read must not undo. */
+  /** By origin while a read of its records is under way, or until one
+   * succeeds: the listings written or removed meanwhile, which the read must
+   * not undo. */
   private edits = new Map<string, Map<string, Listing | null>>();
-  /** By origin, the binding whose read of its records is under way. */
-  private reading = new Map<string, Binding>();
+  /** By origin, the read of its records under way, and its binding. */
+  private reading = new Map<
+    string,
+    Readonly<{ binding: Binding; read: Promise<void> }>
+  >();
   /** Hosted agents whose setup, save or delete is running, so one waits for
    * the others. */
   private busy = new Set<string>();
@@ -6606,10 +6610,29 @@ export class AgentsService extends Service implements Agents {
    * its agents here that they lack. A sync asks again until one succeeds.
    * Without the desktop app there are no agents to show. Agents shows its
    * hosted agents from these records alone, so the read uses foreground
-   * capacity: a slow background read must not run out its deadline. */
-  private async readListings(origin: string, binding: Binding) {
-    if (!this.native || this.reading.get(origin) === binding) return;
-    this.reading.set(origin, binding);
+   * capacity: a slow background read must not run out its deadline. A
+   * `fresh` read waits for one under way, which may predate a change, then
+   * reads again. */
+  private readListings(
+    origin: string,
+    binding: Binding,
+    fresh = false,
+  ): Promise<void> {
+    const current = this.reading.get(origin);
+    if (current?.binding === binding)
+      return fresh
+        ? current.read.then(() => this.readListings(origin, binding))
+        : current.read;
+    if (!this.native || this.bound.get(origin)?.binding !== binding)
+      return Promise.resolve();
+    // Under way before it starts, so a change made meanwhile is kept for it.
+    const read = Promise.resolve().then(() =>
+      this.readListingsOnce(origin, binding),
+    );
+    this.reading.set(origin, { binding, read });
+    return read;
+  }
+  private async readListingsOnce(origin: string, binding: Binding) {
     const { session, viewer, controller } = binding;
     try {
       const events = await session.read(
@@ -6628,12 +6651,19 @@ export class AgentsService extends Service implements Agents {
       // makes their overlap safe, on purpose.
       void this.moveTeams(origin);
     } catch (error) {
-      // Its edits stay for the next read, which a sync asks for.
+      // Until a first read succeeds its edits stay for the next, which a sync
+      // asks for; once read, they are already in its listings.
+      if (
+        this.bound.get(origin)?.binding === binding &&
+        this.listings.has(origin)
+      )
+        this.edits.delete(origin);
       if (!controller.signal.aborted)
         console.warn("The agent list could not be read", error);
       return;
     } finally {
-      if (this.reading.get(origin) === binding) this.reading.delete(origin);
+      if (this.reading.get(origin)?.binding === binding)
+        this.reading.delete(origin);
     }
     this.update();
     this.list(origin, binding);
@@ -6724,15 +6754,15 @@ export class AgentsService extends Service implements Agents {
   private unlist(origin: string, pubkey: string) {
     this.setRow(origin, pubkey, null);
   }
-  /** Replaces or removes the agent's listing, and keeps the change until the
-   * community's records are first read. */
+  /** Replaces or removes the agent's listing, and keeps the change for a read
+   * of the community's records that is under way or not yet done. */
   private setRow(origin: string, pubkey: string, row: Listing | null) {
     const listings = this.listings.get(origin);
-    if (!listings) {
+    if (!listings || this.reading.has(origin)) {
       const edits = this.edits.get(origin) ?? new Map<string, Listing | null>();
       this.edits.set(origin, edits.set(pubkey, row));
-      return;
     }
+    if (!listings) return;
     const rest = listings.filter((entry) => entry.pubkey !== pubkey);
     if (row || rest.length !== listings.length)
       this.listings.set(origin, freezeArray(row ? [...rest, row] : rest));
@@ -7681,11 +7711,20 @@ export class AgentsService extends Service implements Agents {
   }
 
   /** Reads the agent list from native. Every change is made there first and
-   * then read back here, so the list has one source; Retry reads it again. */
-  async refresh() {
+   * then read back here, so the list has one source; Retry reads it again.
+   * `fresh` also reads each community's agent records again, for a hosted
+   * agent another device made since they were read. */
+  async refresh({ fresh = false } = {}) {
     if (!this.native) return;
     const turn = ++this.listed;
-    await this.readList(this.native, turn);
+    await Promise.all([
+      this.readList(this.native, turn),
+      ...(fresh
+        ? [...this.bound].map(([origin, { binding }]) =>
+            binding ? this.readListings(origin, binding, true) : undefined,
+          )
+        : []),
+    ]);
     // A newer read replaced this one: wait until one at least as new lands.
     while (this.listSettled < turn)
       await new Promise<void>((resolve) => {
