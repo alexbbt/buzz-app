@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import type { RemoteAgentType } from "../../features/agents/service";
 import type { RelaySession } from "../../features/relay/session";
+import { adoption } from "../../features/agents/adopt-existing-agent";
 import { followProviderName } from "../../features/agents/provider-name";
 import { chooseDefaultAgent } from "../../features/solo/default-agent";
 import { readView, writeView } from "../../shared/view-state";
@@ -37,7 +38,8 @@ export async function selectableAfterRefresh(
 
 /** Once the first hosted agent's verified DM `channel` is open, asks its
  * provider to greet the owner there, until this device has converged: the
- * claim names this agent, or names another that is saved as Bestie instead. A
+ * claim names this agent, or names another, or the provider names the owner's
+ * first agent from another device, and that agent is saved as Bestie instead. A
  * failure, or a claimed agent not yet available, is retried on a later visit. */
 export function useOwnerWelcome({
   session,
@@ -65,19 +67,29 @@ export function useOwnerWelcome({
       return;
     attempted.add(id);
     void (async () => {
-      const claim = await welcome.enqueue({
-        pubkey: agent,
-        community,
-        channel,
-        signal: AbortSignal.timeout(WELCOME_TIMEOUT_MS),
-      });
-      followProviderName(scope, claim.agent);
-      // Done once this device converged on the claimed agent. Otherwise a later
-      // visit asks again: the provider keeps one claim, so repeating is safe.
-      if (claim.agent !== agent) {
-        if (!(await selectableAfterRefresh(session, claim.agent)))
+      const claimed = await welcome
+        .enqueue({
+          pubkey: agent,
+          community,
+          channel,
+          signal: AbortSignal.timeout(WELCOME_TIMEOUT_MS),
+        })
+        .then(
+          (claim) => claim.agent,
+          (reason: unknown) => {
+            const adopted = adoption(reason);
+            if (!adopted) throw reason;
+            return adopted.pubkey;
+          },
+        );
+      followProviderName(scope, claimed);
+      // Done once this device converged on the claimed or first agent.
+      // Otherwise a later visit asks again: the provider keeps one claim, so
+      // repeating is safe.
+      if (claimed !== agent) {
+        if (!(await selectableAfterRefresh(session, claimed)))
           throw new Error("The claimed agent isn't available yet.");
-        await chooseDefaultAgent(session, scope, claim.agent);
+        await chooseDefaultAgent(session, scope, claimed);
       }
       writeView(scope, receiptKey(agent), channel);
     })().catch(() => attempted.delete(id));

@@ -902,6 +902,26 @@ it("enqueues the owner's welcome and returns the claim the provider kept", async
     }),
   );
 });
+it("names the owner's first agent when the provider answers use_existing without a claim", async () => {
+  const h = await fixture();
+  const welcome = {
+    pubkey: row.agent_pubkey,
+    community: "wss://agent.example",
+    channel: "dm-1",
+  };
+  vi.mocked(h.host.request).mockResolvedValueOnce(
+    response({ use_existing: true, agent_pubkey: viewer }),
+  );
+  await expect(
+    h.client.enqueueOwnerWelcome(welcome, h.signal),
+  ).rejects.toMatchObject({ name: "AdoptExistingAgent", pubkey: viewer });
+  vi.mocked(h.host.request).mockResolvedValueOnce(
+    response({ use_existing: true, agent_pubkey: "B" }),
+  );
+  await expect(h.client.enqueueOwnerWelcome(welcome, h.signal)).rejects.toThrow(
+    "invalid existing agent",
+  );
+});
 it("rejects an invalid welcome and a provider without the route", async () => {
   const h = await fixture();
   const welcome = {

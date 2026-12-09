@@ -688,22 +688,24 @@ export function createAgentClient(
       return Object.keys(result).length ? ownerWelcome(result) : undefined;
     },
     /** Claims the agent's DM for the owner's welcome. Resolves with the claim
-     * kept, which an earlier one for this owner and community outranks. */
+     * kept, which an earlier one for this owner and community outranks, and
+     * rejects with {@link AdoptExistingAgent} when another agent is the
+     * owner's first agent there but has no claim yet. */
     async enqueueOwnerWelcome(
       welcome: Readonly<{ pubkey: string; community: string; channel: string }>,
       signal: AbortSignal,
     ): Promise<WelcomeClaim> {
-      return ownerWelcome(
-        await request(
-          "enqueue-owner-welcome",
-          {
-            agent_pubkey: welcome.pubkey,
-            community_url: welcome.community,
-            channel_id: welcome.channel,
-          },
-          signal,
-        ),
+      const result = await request(
+        "enqueue-owner-welcome",
+        {
+          agent_pubkey: welcome.pubkey,
+          community_url: welcome.community,
+          channel_id: welcome.channel,
+        },
+        signal,
       );
+      if (result.use_existing === true) throw existingAgent(result);
+      return ownerWelcome(result);
     },
     async delete(
       agent: Pick<RemoteAgent, "id">,

@@ -9,6 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { AdoptExistingAgent } from "../../features/agents/adopt-existing-agent";
 import { agentAvatars } from "../../features/agents/avatar-packs";
 import userEvent from "@testing-library/user-event";
 import type { RegisteredPanel } from "../../features/panels/service";
@@ -662,6 +663,32 @@ describe("a first hosted agent", () => {
     ).toBeVisible();
     expect(reads).toBe(2);
     expect(f.enqueue).toHaveBeenCalledOnce();
+    expect(providerNamed(f.scope)).toEqual([fizz]);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("moves to the first agent another device made when it has no claim yet, once it appears", async () => {
+    const f = await hostedFirst();
+    f.hide(fizz);
+    let reads = 0;
+    const refresh = f.session.agentChoices.refresh.bind(f.session.agentChoices);
+    vi.spyOn(f.session.agentChoices, "refresh").mockImplementation(
+      async (...args) => {
+        await refresh(...args);
+        if (++reads === 2) f.reveal(fizz);
+      },
+    );
+    f.enqueue.mockRejectedValue(new AdoptExistingAgent(fizz));
+    f.mount();
+    await screen.findByRole("textbox", { name: "Message Pollen" });
+    expect(
+      await screen.findByRole("textbox", { name: "Message Fizz" }, slow),
+    ).toBeVisible();
+    expect(reads).toBe(2);
+    expect(f.enqueue).toHaveBeenCalledOnce();
+    expect(f.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ pubkey: pollen, channel: pollenDM }),
+    );
     expect(providerNamed(f.scope)).toEqual([fizz]);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
