@@ -51,6 +51,7 @@ import {
   type ReadOptions,
   type RelayReader,
 } from "./reader";
+import { createTeardown } from "./teardown";
 import { createAgentActivity } from "../agents/activity";
 import { createAgentControl } from "../agents/agent-control";
 import { OBSERVER_KIND } from "../agents/observer";
@@ -1158,28 +1159,34 @@ export function createRelaySession(
       traffic?.publishPresence?.(status, signal) ?? Promise.resolve(false),
     notify,
   );
-  const archives = createIdentityArchives(
-    requests.reader,
-    transport?.archiveAuthority,
-    notify,
-    { writer: transport?.identityArchive, viewer: transport?.viewer },
+  // Cleared and disposed through `stores`: dispose runs in reverse creation order.
+  const stores = createTeardown();
+  const archives = stores.own(
+    createIdentityArchives(
+      requests.reader,
+      transport?.archiveAuthority,
+      notify,
+      { writer: transport?.identityArchive, viewer: transport?.viewer },
+    ),
   );
-  const profiles = createProfileDirectory(
-    verified,
-    localViews,
-    notify,
-    transport &&
-      (transport.verifiedProfiles || transport.readVerifiedProfileAuthority)
-      ? {
-          authority: transport.verifiedProfiles,
-          refresh: transport.readVerifiedProfileAuthority?.bind(transport),
-          subscribe: (filter, sink) =>
-            traffic?.syncVerifiedProfiles?.(filter, sink),
-        }
-      : undefined,
-    archives.queries,
-    // Created below; only reads after construction use it.
-    { prefetch: (authors) => statuses.prefetch(authors) },
+  const profiles = stores.own(
+    createProfileDirectory(
+      verified,
+      localViews,
+      notify,
+      transport &&
+        (transport.verifiedProfiles || transport.readVerifiedProfileAuthority)
+        ? {
+            authority: transport.verifiedProfiles,
+            refresh: transport.readVerifiedProfileAuthority?.bind(transport),
+            subscribe: (filter, sink) =>
+              traffic?.syncVerifiedProfiles?.(filter, sink),
+          }
+        : undefined,
+      archives.queries,
+      // Created below; only reads after construction use it.
+      { prefetch: (authors) => statuses.prefetch(authors) },
+    ),
   );
   const presence = withHostedAgents(
     observedPresence,
@@ -1193,41 +1200,39 @@ export function createRelaySession(
       notify,
     }),
   );
-  const emoji = createEmojiDirectory(
-    verified,
-    notify,
-    transport?.viewer,
-    transport &&
-      writer &&
-      (!writer.kinds || writer.kinds.includes(EMOJI_SET_KIND))
-      ? {
-          writer,
-          ...(uploadAttachment
-            ? {
-                async upload(file: File, signal: AbortSignal) {
-                  const combined = AbortSignal.any([
-                    signal,
-                    lifetime.signal,
-                    uploadLifetime.signal,
-                  ]);
-                  combined.throwIfAborted();
-                  if (closed) throw new UploadError("denied");
-                  const result = await uploadAttachment(file, combined);
-                  combined.throwIfAborted();
-                  if (closed) throw new UploadError("denied");
-                  return result;
-                },
-              }
-            : {}),
-        }
-      : undefined,
+  const emoji = stores.own(
+    createEmojiDirectory(
+      verified,
+      notify,
+      transport?.viewer,
+      transport &&
+        writer &&
+        (!writer.kinds || writer.kinds.includes(EMOJI_SET_KIND))
+        ? {
+            writer,
+            ...(uploadAttachment
+              ? {
+                  async upload(file: File, signal: AbortSignal) {
+                    const combined = AbortSignal.any([
+                      signal,
+                      lifetime.signal,
+                      uploadLifetime.signal,
+                    ]);
+                    combined.throwIfAborted();
+                    if (closed) throw new UploadError("denied");
+                    const result = await uploadAttachment(file, combined);
+                    combined.throwIfAborted();
+                    if (closed) throw new UploadError("denied");
+                    return result;
+                  },
+                }
+              : {}),
+          }
+        : undefined,
+    ),
   );
-  const statuses = createUserStatuses(
-    verified,
-    transport?.viewer,
-    writer,
-    notify,
-    emoji.tags,
+  const statuses = stores.own(
+    createUserStatuses(verified, transport?.viewer, writer, notify, emoji.tags),
   );
   let memoryConnected = !transport?.subscribe;
   const memories = createAgentMemories(
@@ -1236,15 +1241,17 @@ export function createRelaySession(
     () => !closed && !revoking && !cacheClearing && memoryConnected,
     notify,
   );
-  const agentLibrary = createAgentLibrary(
-    transport
-      ? inventoryReader(
-          transport.readAgentLibrary ? requests.readAgentLibrary : undefined,
-          (signal) =>
-            readRelayLibrary(requests.reader, transport.viewer, signal),
-        )
-      : undefined,
-    notify,
+  const agentLibrary = stores.own(
+    createAgentLibrary(
+      transport
+        ? inventoryReader(
+            transport.readAgentLibrary ? requests.readAgentLibrary : undefined,
+            (signal) =>
+              readRelayLibrary(requests.reader, transport.viewer, signal),
+          )
+        : undefined,
+      notify,
+    ),
   );
   const agentChoices = createAgentChoices({
     // Offline sessions keep their historical, never-matching agent scope.
@@ -1379,24 +1386,26 @@ export function createRelaySession(
       !closed && !revoking && !cacheClearing && canReadRemote(id),
     acceptDiscovery: (events) => channels.acceptDiscovery(events),
   });
-  const workflows = createWorkflows({
-    profiles: profiles.queries,
-    reader: transport
-      ? {
-          read: (filters, settings) =>
-            finiteRead(filters, settings, (signal) =>
-              readVerified(filters, { ...settings, signal }),
-            ),
-        }
-      : undefined,
-    viewer: transport?.viewer ?? "",
-    outbox: writes?.outbox,
-    local: localViews,
-    host: transport?.workflows,
-    relayHttpUrl: transport?.relayHttpUrl,
-    canAccess: (channelId) => channels.canParticipate(channelId),
-    notify,
-  });
+  const workflows = stores.own(
+    createWorkflows({
+      profiles: profiles.queries,
+      reader: transport
+        ? {
+            read: (filters, settings) =>
+              finiteRead(filters, settings, (signal) =>
+                readVerified(filters, { ...settings, signal }),
+              ),
+          }
+        : undefined,
+      viewer: transport?.viewer ?? "",
+      outbox: writes?.outbox,
+      local: localViews,
+      host: transport?.workflows,
+      relayHttpUrl: transport?.relayHttpUrl,
+      canAccess: (channelId) => channels.canParticipate(channelId),
+      notify,
+    }),
+  );
   /** Callers holding `demandActivity`, beyond the sidebar's own needs. */
   let activityDemand = 0;
   let sourceChannelList = channels.queries.list();
@@ -4717,12 +4726,7 @@ export function createRelaySession(
         requests.invalidate();
         retireBackoffs();
         repositories.clearHomes();
-        profiles.clear();
-        emoji.clear();
-        statuses.clear();
-        agentLibrary.clear();
-        archives.clear();
-        workflows.clear();
+        stores.clear();
         const results = await Promise.allSettled([channels.clearCache()]);
         updateInterests();
         const failed = results.find((result) => result.status === "rejected");
@@ -4772,13 +4776,8 @@ export function createRelaySession(
       writes?.dispose();
       requests.dispose();
       channels.dispose();
-      profiles.dispose();
-      emoji.dispose();
-      statuses.dispose();
-      workflows.dispose();
       identityNames.dispose();
-      agentLibrary.dispose();
-      archives.dispose();
+      stores.dispose();
     },
     retainedChannels: channels.retainedChannels,
     diagnostics: () => ({
