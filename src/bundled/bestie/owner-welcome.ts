@@ -93,8 +93,10 @@ export function useOwnerWelcome({
       if (claimed !== agent) {
         if (!(await selectableAfterRefresh(session, claimed)))
           throw new Error("The claimed agent isn't available yet.");
-        // A Bestie chosen meanwhile is newer, and stays.
-        if (savedAgentStore(session, scope).snapshot() !== agent)
+        // A Bestie chosen or removed meanwhile is newer, and stays, saved or
+        // still saving.
+        const bestie = savedAgentStore(session, scope);
+        if (bestie.snapshot() !== agent || bestie.saving())
           throw new Error("The Bestie changed.");
         // Not greeted yet, so its own DM asks for the greeting.
         if (unclaimed) rememberFirstAgent(scope, claimed);

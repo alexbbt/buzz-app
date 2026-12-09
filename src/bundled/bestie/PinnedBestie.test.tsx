@@ -38,7 +38,11 @@ import {
   signed,
 } from "../../features/relay/testing";
 import type { RelayEvent } from "../../features/relay/events";
-import { setDefaultAgent } from "../../features/solo/default-agent";
+import {
+  chooseDefaultAgent,
+  clearDefaultAgent,
+  setDefaultAgent,
+} from "../../features/solo/default-agent";
 import { setThreadPlacementPreference } from "../../features/messages/thread-preferences";
 import { readView, writeView } from "../../shared/view-state";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
@@ -143,6 +147,21 @@ async function fixture({
   withReply = false,
   hasOlder = false,
   hosted = false,
+  account,
+}: {
+  failed?: boolean;
+  localFailed?: boolean;
+  hold?: boolean;
+  existing?: boolean;
+  badRoster?: boolean;
+  archived?: boolean;
+  withReply?: boolean;
+  hasOlder?: boolean;
+  hosted?: boolean;
+  account?: {
+    read(): Promise<string | null>;
+    write(agent: string | null): Promise<void>;
+  };
 } = {}) {
   // jsdom has no native scrolling; thread reveals still use this DOM boundary.
   HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -266,6 +285,10 @@ async function fixture({
         return [];
       },
       openDirectMessage: open,
+      ...(account && {
+        readMainAgent: account.read,
+        writeMainAgent: account.write,
+      }),
       writer: {
         kinds: [9, 9000],
         sign: async (event) => signed(viewer, event),
@@ -717,6 +740,51 @@ describe("a first hosted agent", () => {
     await act(async () => {});
     expect(readView(f.scope, "solo:default-agent", null)).toBe(libraryOnly);
   });
+
+  it.each(["choice", "removal"])(
+    "leaves a Bestie %s still saving to the account when the welcome answers",
+    async (change) => {
+      let record: string | null = null;
+      let held: Promise<void> | undefined;
+      const f = await fixture({
+        hosted: true,
+        account: {
+          read: async () => record,
+          write: async (agent) => {
+            await held;
+            record = agent;
+          },
+        },
+      });
+      rememberFirstAgent(f.scope, pollen);
+      await chooseDefaultAgent(f.session, f.scope, pollen);
+      let answer!: (reason: unknown) => void;
+      f.enqueue.mockImplementation(
+        () => new Promise((_, reject) => (answer = reject)),
+      );
+      f.mount();
+      await waitFor(() => expect(f.enqueue).toHaveBeenCalledOnce());
+      const save = deferred();
+      held = save.promise;
+      const saving =
+        change === "choice"
+          ? chooseDefaultAgent(f.session, f.scope, libraryOnly)
+          : clearDefaultAgent(f.session, f.scope);
+      const refresh = vi.spyOn(f.session.agentChoices, "refresh");
+      await act(async () => answer(new AdoptExistingAgent(fizz)));
+      await waitFor(() => expect(refresh).toHaveBeenCalled());
+      await act(async () => {});
+      held = undefined;
+      save.resolve();
+      await act(async () => {
+        await saving;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      const expected = change === "choice" ? libraryOnly : null;
+      expect(record).toBe(expected);
+      expect(readView(f.scope, "solo:default-agent", null)).toBe(expected);
+    },
+  );
 
   it("asks again on a later visit while the claimed agent is still missing", async () => {
     const f = await hostedFirst();

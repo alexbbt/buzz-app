@@ -403,6 +403,9 @@ export function savedAgentStore(session: RelaySession, scope: string) {
      * saved. Known without one, nobody ever chose there, which isn't the same
      * as having removed a choice. */
     recorded: () => !!account && recorded.has(account),
+    /** Whether a choice or removal made here is still saving to the account,
+     * so the snapshot doesn't show it yet. */
+    saving: () => !!account && !!saving.get(account),
     subscribe(listener: () => void) {
       if (account) void adopt(account, scope);
       // The device's choice is browser storage; without a window there is none
