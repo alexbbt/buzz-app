@@ -218,8 +218,16 @@ it("posts a review comment on the chosen pull request lines only when asked, and
     ).value,
   ).toBe("Off by one");
 
+  // gh stopped waiting: the lines are read again, in case it posted.
+  comment.mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"));
   fireEvent.click(screen.getByRole("button", { name: "Post comment" }));
-  await vi.waitFor(() => expect(code.forget).toHaveBeenCalled());
+  expect(
+    await screen.findByText(/Check whether your comment posted/),
+  ).toBeTruthy();
+  expect(code.read).toHaveBeenCalledTimes(2);
+
+  fireEvent.click(screen.getByRole("button", { name: "Post comment" }));
+  await vi.waitFor(() => expect(code.forget).toHaveBeenCalledTimes(2));
   expect(comment).toHaveBeenLastCalledWith(
     { repository: "example-org/sample", number: 7 },
     {
@@ -233,16 +241,25 @@ it("posts a review comment on the chosen pull request lines only when asked, and
     },
   );
   // Read again, to show the new comment.
-  expect(code.read).toHaveBeenCalledTimes(2);
+  expect(code.read).toHaveBeenCalledTimes(3);
   expect(screen.queryByRole("textbox", { name: /^Comment on/ })).toBeNull();
   // Without a panel for the file, as with GitHub links opening in the
-  // browser, there is no Open file to do nothing.
+  // browser, there is no Open file to do nothing. Lines past the file's end
+  // are not commented on.
   cleanup();
-  excerpt(`${base}/pull/7/files#diff-${file}R3-R5`, code, comment, undefined, {
-    canOpen: () => false,
-    open: vi.fn(() => false),
-  });
-  expect(await screen.findByTitle(path)).toBeTruthy();
+  excerpt(
+    `${base}/pull/7/files#diff-${file}R28-R40`,
+    code,
+    comment,
+    undefined,
+    {
+      canOpen: () => false,
+      open: vi.fn(() => false),
+    },
+  );
+  expect(
+    await screen.findByRole("button", { name: "Comment on lines 28–30" }),
+  ).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Open file" })).toBeNull();
 });
 

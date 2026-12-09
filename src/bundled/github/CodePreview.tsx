@@ -206,6 +206,11 @@ function Excerpt({
       <p className={styles.notice}>This file no longer has {span(lines)}.</p>
     );
   const excerpt = { start: lines.start, end: Math.min(lines.end, count) };
+  // The lines a comment posts on, within the file as it is now.
+  const chosen = selected && {
+    start: selected.start,
+    end: Math.min(selected.end, count),
+  };
   const threads =
     read.pull && link.kind === "pull"
       ? read.pull.threads.filter(
@@ -215,12 +220,7 @@ function Excerpt({
             thread.line >= excerpt.start,
         )
       : [];
-  const full = blobUrl(
-    link.repository,
-    read.ref,
-    read.path,
-    selected ?? excerpt,
-  );
+  const full = blobUrl(link.repository, read.ref, read.path, chosen ?? excerpt);
   const marked = threads.map((thread) => thread.line);
   return (
     <div className={styles.frame}>
@@ -231,12 +231,12 @@ function Excerpt({
           <RefChip name={read.pull?.branch ?? read.ref} />
         </span>
         <span className={styles.buttons}>
-          {link.kind === "pull" && read.pull && comment && selected && (
+          {link.kind === "pull" && read.pull && comment && chosen && (
             <CommentButton
               link={link}
               head={read.pull.head}
               path={read.pull.path}
-              lines={selected}
+              lines={chosen}
               comment={comment}
               posted={reload}
             />
@@ -263,7 +263,7 @@ function Excerpt({
           label={`${read.path} ${span(excerpt)}`}
           lines={excerpt}
           marked={marked}
-          {...(read.pull && { selected, onSelect: setSelected })}
+          {...(read.pull && { selected: chosen, onSelect: setSelected })}
         />
       </div>
       <Threads threads={threads} />
@@ -418,7 +418,15 @@ function CommentButton({
       notify("Comment posted", "success");
       posted();
     } catch (failure) {
-      if (alive.current) setError(readable(failure).message);
+      if (!alive.current) return;
+      // gh was stopped waiting, but GitHub may have taken the comment: read
+      // the lines again so it shows if it did, rather than posting it twice.
+      if (failure instanceof DOMException && failure.name === "TimeoutError") {
+        setError(
+          "GitHub took too long to answer. Check whether your comment posted before trying again.",
+        );
+        posted();
+      } else setError(readable(failure).message);
     } finally {
       if (alive.current) setBusy(false);
     }

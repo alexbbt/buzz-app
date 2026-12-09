@@ -1,9 +1,18 @@
 import { createHash } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
-import { createCodeReader, MAX_BYTES, parseCodeLink } from "./code";
+import {
+  CODE_FAILURE_KEEP_MS,
+  CODE_KEEP_MS,
+  createCodeReader,
+  MAX_BYTES,
+  parseCodeLink,
+} from "./code";
 import { GhUnavailable, type GitHubCli, type GitHubPullBase } from "./gh";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 const base = "https://github.com/example-org/sample";
 const hash = (path: string) => createHash("sha256").update(path).digest("hex");
@@ -144,6 +153,32 @@ it("refuses files that are too large or binary, and says why a file is missing",
   await expect(read("gone.ts")).rejects.toThrow(
     "GitHub couldn’t find this, or your GitHub account can’t see it.",
   );
+});
+
+it("reads a file again after a while, and a failed one not before a minute", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const fetch = vi.fn(async (url: string) =>
+    url.includes("gone.ts")
+      ? new Response(null, { status: 404 })
+      : new Response("print(1)\n"),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const reader = createCodeReader(undefined);
+  const file = parseCodeLink(`${base}/blob/main/a.ts#L1`);
+  const gone = parseCodeLink(`${base}/blob/main/gone.ts#L1`);
+  if (!file || !gone) throw new Error("unparsed");
+  await reader.read(file);
+  await expect(reader.read(gone)).rejects.toThrow();
+  await reader.read(file);
+  await expect(reader.read(gone)).rejects.toThrow();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(CODE_FAILURE_KEEP_MS);
+  await expect(reader.read(gone)).rejects.toThrow();
+  await reader.read(file);
+  expect(fetch).toHaveBeenCalledTimes(3);
+  vi.advanceTimersByTime(CODE_KEEP_MS);
+  await reader.read(file);
+  expect(fetch).toHaveBeenCalledTimes(4);
 });
 
 it("reads public files from the API without gh, and keeps what it read", async () => {

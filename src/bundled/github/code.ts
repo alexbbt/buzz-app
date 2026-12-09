@@ -405,6 +405,10 @@ async function readCode(
 /** How many files the reader keeps, so scrolling past a link again does
  * not read it again. */
 const HELD = 32;
+/** How long a file is kept before it is read again, as a branch may move. */
+export const CODE_KEEP_MS = 5 * 60_000;
+/** How long a failure is kept, so a dead link is not read on every remount. */
+export const CODE_FAILURE_KEEP_MS = 60_000;
 
 export type CodeReader = Readonly<{
   read(link: CodeLink): Promise<Code>;
@@ -416,7 +420,7 @@ export function createCodeReader(
   gh: GitHubCli | undefined,
   pullBase?: GitHubPullBase | undefined,
 ): CodeReader {
-  const held = new Map<string, Promise<Code>>();
+  const held = new Map<string, { read: Promise<Code>; until: number }>();
   const key = (link: CodeLink) =>
     link.kind === "blob"
       ? `${link.repository}/blob/${link.segments.join("/")}`
@@ -425,13 +429,19 @@ export function createCodeReader(
     read(link) {
       const id = key(link);
       const found = held.get(id);
-      if (found) return found;
+      if (found && Date.now() < found.until) return found.read;
+      held.delete(id);
       const read = readCode(link, gh, pullBase, AbortSignal.timeout(30_000));
-      held.set(id, read);
-      // A failure is read again next time.
-      read.catch(() => {
-        if (held.get(id) === read) held.delete(id);
-      });
+      const entry = { read, until: Infinity };
+      held.set(id, entry);
+      read.then(
+        () => {
+          entry.until = Date.now() + CODE_KEEP_MS;
+        },
+        () => {
+          entry.until = Date.now() + CODE_FAILURE_KEEP_MS;
+        },
+      );
       if (held.size > HELD) held.delete(held.keys().next().value as string);
       return read;
     },
