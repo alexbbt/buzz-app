@@ -209,9 +209,6 @@ const RATE_WINDOW_MS = 60_000;
 /** Seconds a mention stays worth answering once missed: catch-up and replay
  * pass over older ones rather than answer stale asks. */
 const MISSED_MENTION_MAX_AGE = 60 * 60;
-/** How far past that age an idle mention checkpoint may fall before it moves
- * up, so an agent nothing mentions saves it only this often. */
-const MISSED_MENTION_STEP = 5 * 60;
 /** How long catch-up waits for room in a full queue before it looks again. */
 const CATCH_UP_WAIT_MS = 1_000;
 /** Missed events one catch-up turn holds at most, and their most JSON
@@ -231,6 +228,13 @@ const CATCH_UP_RETRY_BASE_MAX_MS = 240_000;
  * seconds that read stays behind now, for events the relay stores late. */
 const CATCH_UP_POLL_MS = 30_000;
 const CATCH_UP_POLL_LAG = 10;
+/** How often the mention pass reads again while live stayed healthy since its
+ * last read. Live then hears mentions in the channels it routes, so the read
+ * only backs it up: for channels live does not route, and for a live frame
+ * the relay dropped without a notice (a full send buffer). Its overlap reaches
+ * back past the last read, and under MISSED_MENTION_MAX_AGE, so neither is
+ * lost, only later. */
+const MENTION_BACKSTOP_MS = 10 * 60_000;
 
 /** Classifier calls in flight per agent. */
 const CLASSIFY_LIMIT = 32;
@@ -546,8 +550,7 @@ type Pass = {
   doneAt?: number;
   failedAt?: number;
   /** Live was not healthy at some check since its last read began, so the
-   * mention pass reads again at the poll's pace. While live stays healthy it
-   * reads again only on a reconnect. */
+   * mention pass reads again at the poll's pace, not the backstop's. */
   degraded?: boolean;
 };
 
@@ -2036,22 +2039,6 @@ export class AgentRunners {
         ) {
           if (degraded) pass.degraded = true;
           if (!pass.done) continue;
-          // Older mentions are passed over, so the checkpoint stays about
-          // that far behind now even while live is healthy and nothing reads
-          // them: what it keeps as heard, and what a reconnect reads, stay
-          // within it. It stops a second short: one exactly that old is
-          // still given.
-          if (lane === "mentions")
-            for (const stream of streams) {
-              const checkpoint = this.checkpoints[stream.key];
-              const floor = now - MISSED_MENTION_MAX_AGE - 1;
-              if (
-                checkpoint &&
-                !checkpoint.upper &&
-                checkpoint.through < floor - MISSED_MENTION_STEP
-              )
-                move(stream.key, { ...checkpoint, through: floor });
-            }
           const channels = live ?? new Map<string, number>();
           // Read up to the connect, and to when live began to cover it.
           const due = (stream: Stream) =>
@@ -2074,11 +2061,13 @@ export class AgentRunners {
           const behind = streams.filter(
             (stream) => through(stream) < due(stream),
           );
-          // While live stays healthy, mentions are heard live: only a
-          // reconnect reads them again.
-          const poll =
-            (lane !== "mentions" || !!pass.degraded) &&
-            Date.now() - (pass.doneAt ?? 0) >= CATCH_UP_POLL_MS;
+          // While live stays healthy, mentions are heard live, and the read
+          // is only a backstop.
+          const interval =
+            lane === "mentions" && !pass.degraded
+              ? MENTION_BACKSTOP_MS
+              : CATCH_UP_POLL_MS;
+          const poll = Date.now() - (pass.doneAt ?? 0) >= interval;
           const polled = streams.filter(
             (stream) =>
               !ticks(stream) &&

@@ -1235,8 +1235,8 @@ it("keeps the owner's mention catch-up going while the agent's own reads fail", 
   f.native.query.mockRejectedValue(new Error("Agent read refused"));
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const ownerReads = () => f.requests.filter(mentionCatchUp).length;
-  // While live is healthy, the owner's mentions are read again only on a
-  // reconnect: a limited route keeps that catch-up polling.
+  // While live is healthy, the owner's mentions are read again only every
+  // ten minutes: a limited route keeps that catch-up polling.
   f.live().state({
     status: "connected",
     routes: [

@@ -11681,7 +11681,7 @@ const mentionReads = (session: RelaySession) =>
     .filter((filter) => filter["#p"]);
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 /** Keeps a live route limited for `ms`, so the mention pass polls meanwhile:
- * while live stays healthy, it reads again only on a reconnect. */
+ * while live stays healthy, it reads again only every ten minutes. */
 const whileLimited = async (limited: Set<string>, ms: number) => {
   limited.add(lobby);
   await vi.advanceTimersByTimeAsync(ms);
@@ -14689,13 +14689,13 @@ it("finds mentions the live subscription lost while it stayed connected", async 
     history.push(heardLive, mention("lost mention", start + 20));
     emit({ events: [heardLive], channelId: "other" });
     await vi.waitFor(() => expect(heard(run)).toEqual(["heard live"]));
-    // While every route stays live, mentions are not read again.
+    // While every route stays live, the read is only a backstop: none for
+    // nine minutes, then one that finds what live lost.
     const reads = mentionReads(session).length;
-    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    await vi.advanceTimersByTimeAsync(9 * 60_000);
     expect(mentionReads(session)).toHaveLength(reads);
     expect(heard(run)).toEqual(["heard live"]);
-    // A route that is not live brings the read back at the poll's pace.
-    await whileLimited(limited, 60_000);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
     expect(heard(run)).toEqual(["heard live", "lost mention"]);
     expect(turns(run)).toEqual(["mention", "mention"]);
@@ -14718,10 +14718,10 @@ it("finds mentions the live subscription lost while it stayed connected", async 
     // Later reads cover the same minutes again, and wake nothing.
     await whileLimited(limited, 10 * 60_000);
     expect(run).toHaveBeenCalledTimes(4);
-    // Live again, the read that starts healthy is the last one.
+    // Live again, the read that starts healthy is the last one for a while.
     await vi.advanceTimersByTimeAsync(60_000);
     const healthy = mentionReads(session).length;
-    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    await vi.advanceTimersByTimeAsync(8 * 60_000);
     expect(mentionReads(session)).toHaveLength(healthy);
     // A read that starts while a route is limited stops short of now. The
     // next read keeps the poll's pace even when the route is live again
@@ -14751,60 +14751,6 @@ it("finds mentions the live subscription lost while it stayed connected", async 
     await vi.advanceTimersByTimeAsync(40_000);
     expect(run).toHaveBeenCalledTimes(7);
     expect(heard(run).at(-1)).toBe("lost after a reconnect");
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-it("keeps its mention checkpoint within an hour of now while live stays healthy", async () => {
-  vi.useFakeTimers({ now: 1_000_000_000 });
-  try {
-    const { service, run, history, emit, storage, recover } = await setup({
-      identities: [echo],
-    });
-    const mention = (content: string) =>
-      ownerMessage("other", content, nowSeconds(), [["p", bot]]);
-    await service.save(bot, { attentionEnabled: true, attention: chat });
-    await vi.advanceTimersByTimeAsync(0);
-    const saved = () => readCheckpoints(storage)[streamKey(bot, MENTIONS)];
-    // Heard live for two hours, and never read again.
-    for (let index = 0; index < 24; index++) {
-      const heardLive = mention(`heard ${index}`);
-      history.push(heardLive);
-      emit({ events: [heardLive], channelId: "other" });
-      await vi.advanceTimersByTimeAsync(5 * 60_000);
-    }
-    expect(run).toHaveBeenCalledTimes(24);
-    // Older mentions are passed over, so it keeps none of them as heard.
-    expect(saved()?.through).toBeGreaterThanOrEqual(
-      nowSeconds() - 60 * 60 - 6 * 60,
-    );
-    expect(saved()?.heard?.length ?? 0).toBeLessThanOrEqual(15);
-    // Idle, it moves only every few minutes, not on every tick.
-    const throughs = new Set<number | undefined>();
-    for (let tick = 0; tick < 120; tick++) {
-      await vi.advanceTimersByTimeAsync(5_000);
-      throughs.add(saved()?.through);
-    }
-    expect(throughs.size).toBeLessThanOrEqual(3);
-    // A reconnect gives one live lost, one exactly as old as is still given,
-    // and none it heard again.
-    history.push(mention("lost"));
-    // Right as the checkpoint moves up.
-    for (let tick = 0, last = saved()?.through; tick < 120; tick++) {
-      await vi.advanceTimersByTimeAsync(5_000);
-      if (saved()?.through !== last) break;
-    }
-    history.push(
-      ownerMessage("other", "an hour old", nowSeconds() - 60 * 60, [
-        ["p", bot],
-      ]),
-    );
-    recover();
-    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(26));
-    expect(heard(run).slice(-2).sort()).toEqual(["an hour old", "lost"]);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(run).toHaveBeenCalledTimes(26);
   } finally {
     vi.useRealTimers();
   }
