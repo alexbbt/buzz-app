@@ -6,7 +6,8 @@ import {
 } from "prosemirror-model";
 import { bulletList, orderedList, listItem } from "prosemirror-schema-list";
 import { composerLinkUrl } from "./composer-link";
-import { MAX_MARKDOWN_LENGTH, scanMarkdown } from "../relay/message-content";
+import { scanMarkdown } from "../relay/message-content";
+import { DOCUMENT_DRAFT_LENGTH } from "../markdown/document-profile";
 import type {
   MentionDraft,
   DraftRecipient,
@@ -151,6 +152,7 @@ export const composerSchema = new Schema<
       attrs: {
         ...listItem.attrs,
         spread: { default: false, validate: "boolean" },
+        checked: { default: null, validate: "boolean|null" },
       },
       content: "paragraph block*",
     },
@@ -198,7 +200,12 @@ export const composerSchema = new Schema<
   },
   marks: {
     recipient: {
-      attrs: { pubkey: {}, name: {}, explicit: { default: null } },
+      attrs: {
+        pubkey: {},
+        name: {},
+        explicit: { default: null },
+        agent: { default: null },
+      },
       inclusive: false,
       toDOM: () => ["span", { spellcheck: "false" }, 0],
     },
@@ -554,7 +561,8 @@ function project(doc: EditorNode) {
       if (
         previous?.end === start &&
         previous.pubkey === identity.attrs.pubkey &&
-        !!previous.explicit === (identity.attrs.explicit === true)
+        !!previous.explicit === (identity.attrs.explicit === true) &&
+        !!previous.agent === (identity.attrs.agent === true)
       )
         recipients[recipients.length - 1] = { ...previous, end: text.length };
       else
@@ -562,6 +570,7 @@ function project(doc: EditorNode) {
           pubkey: identity.attrs.pubkey,
           name: identity.attrs.name,
           ...(identity.attrs.explicit === true ? { explicit: true } : {}),
+          ...(identity.attrs.agent === true ? { agent: true } : {}),
           start,
           end: text.length,
         });
@@ -690,7 +699,7 @@ function read(
   )
     return;
   const pending = [{ node: value.content, depth: 0 }];
-  const limit = mode === "document" ? MAX_MARKDOWN_LENGTH : 16000;
+  const limit = mode === "document" ? DOCUMENT_DRAFT_LENGTH : 16000;
   let count = 0,
     length = 0;
   while (pending.length) {

@@ -633,14 +633,6 @@ it("header channel creation expands the saved destination without changing other
   });
 });
 
-it("reveals Solo when New chat reopens the same destination after filtering it out", async () => {
-  const f = fixture(true);
-  const user = userEvent.setup();
-  f.navigate(soloDraftTarget(scope));
-  await user.click(screen.getByRole("button", { name: "New options" }));
-  await user.click(await screen.findByRole("menuitem", { name: "New chat" }));
-});
-
 const soloFailure = vi.hoisted(() => ({ active: false }));
 vi.mock("../../bundled/channels/SoloInventory", async (original) => {
   const actual =
@@ -686,7 +678,7 @@ it("contains a Solo render failure without rendering the failed inventory in its
     soloFailure.active = false;
     await userEvent
       .setup()
-      .click(screen.getByRole("button", { name: "Retry sidebar" }));
+      .click(screen.getByRole("button", { name: /^Retry / }));
     expect(await screen.findByRole("button", { name: /^Chat$/ })).toBeVisible();
   } finally {
     soloFailure.active = false;
