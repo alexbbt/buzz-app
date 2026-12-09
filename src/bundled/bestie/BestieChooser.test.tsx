@@ -630,22 +630,22 @@ it.each([
     newer: "chosen",
     branch: "the adopted agent appears",
     agent: pollen,
+    held: "inventory",
     change: (session: RelaySession) =>
       chooseDefaultAgent(session, scope, "d".repeat(64)),
   },
   {
     newer: "removed",
-    branch: "the provider names another",
+    branch: "the provider's held claim names another",
     agent: "e".repeat(64),
+    held: "claim",
     change: (session: RelaySession) => clearDefaultAgent(session, scope),
   },
 ])(
   "keeps a Bestie $newer while Try again reads, once $branch",
-  async ({ agent, change }) => {
-    let named: typeof claim | undefined;
-    const f = fixture(async () => {}, [], "here", [
-      welcomeType(async () => named),
-    ]);
+  async ({ agent, held, change }) => {
+    let read = async (): Promise<typeof claim | undefined> => undefined;
+    const f = fixture(async () => {}, [], "here", [welcomeType(() => read())]);
     await chooseDefaultAgent(f.session, scope, gone);
     f.mount();
     const user = userEvent.setup();
@@ -656,20 +656,29 @@ it.each([
     expect(await screen.findByRole("alert", {}, slow)).toHaveTextContent(
       "isn’t available yet",
     );
-    const reading = deferred();
-    const inventory = deferred();
-    named = { ...claim, agent };
+    const reached = deferred();
+    const released = deferred();
+    const hold = async () => {
+      reached.resolve();
+      await released.promise;
+    };
+    let named = false;
+    read = async () => {
+      if (held === "claim") await hold();
+      named = true;
+      return { ...claim, agent };
+    };
     const appears = [{ pubkey: agent, name: "Agent", managed: true }];
     vi.mocked(f.session.agentChoices.refresh).mockImplementation(async () => {
-      reading.resolve();
-      await inventory.promise;
+      if (held === "inventory") await hold();
+      else if (!named) return;
       act(() => f.update({ selectable: appears, identities: appears }));
     });
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    await reading.promise;
+    await reached.promise;
     await change(f.session);
     const made = vi.mocked(f.session.mainAgent?.write)?.mock.calls.length ?? 0;
-    inventory.resolve();
+    released.resolve();
     await waitFor(() =>
       expect(document.querySelector('[aria-busy="true"]')).toBeNull(),
     );
