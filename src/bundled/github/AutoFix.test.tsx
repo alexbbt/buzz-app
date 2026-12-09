@@ -11,6 +11,7 @@ import {
 import type { AgentChange } from "../../features/agents/service";
 import type { RelayData } from "../../features/relay/service";
 import { AutoFix } from "./AutoFix";
+import { autoFixInterestId } from "./auto-fix";
 import type { PullChecklist } from "./pull";
 import { slug } from "./watcher";
 
@@ -133,11 +134,12 @@ it("turns on the watch github_watch_pr keeps, with an Interest, and off removes 
   );
 });
 
-it("shows the agent's own watch as on, and turning it off keeps the agent's Interest", async () => {
-  const watch = `watch/${await slug(url)}`;
+it("offers to move the agent's watch for another job into auto-fix, keeping that job's Interest", async () => {
+  const id = await slug(url);
+  const watch = `watch/${id}`;
   const { save } = harness({
     attention: {
-      "interest/my-job": { type: "interest", instructions: "Ship it" },
+      "interest/my-job": { type: "interest", instructions: "Report on it" },
       [watch]: {
         type: "source",
         interest_id: "my-job",
@@ -149,9 +151,50 @@ it("shows the agent's own watch as on, and turning it off keeps the agent's Inte
     },
   });
   const control = await screen.findByRole("switch", { name: "Auto-fix" });
-  expect(control).toBeChecked();
+  expect(control).not.toBeChecked();
+  expect(screen.getByText(/already watches this pull request/)).toBeVisible();
   await userEvent.click(control);
-  expect(save.mock.calls[0]?.[1].attention).toEqual({ [watch]: null });
+  const change = save.mock.calls[0]?.[1].attention ?? {};
+  expect(change[watch]).toMatchObject({ interest_id: autoFixInterestId(id) });
+  expect(change).not.toHaveProperty("interest/my-job");
+  await waitFor(() =>
+    expect(screen.getByRole("switch", { name: "Auto-fix" })).toBeChecked(),
+  );
+});
+
+it("doesn't claim the agent is fixing when Attention is off or the watch's Interest is gone", async () => {
+  const id = await slug(url);
+  const watch = `watch/${id}`;
+  const interest = `interest/${autoFixInterestId(id)}`;
+  const value: AttentionValue = {
+    type: "source",
+    interest_id: autoFixInterestId(id),
+    enabled: true,
+    provider: "attention/github-pr",
+    config: { pr: url },
+    channel: chat,
+  };
+  const { save } = harness({
+    attentionEnabled: false,
+    attention: {
+      [interest]: { type: "interest", instructions: "Fix it" },
+      [watch]: value,
+    },
+  });
+  const control = await screen.findByRole("switch", { name: "Auto-fix" });
+  expect(control).toBeChecked();
+  expect(screen.getByText(/Attention is off/)).toBeVisible();
+  expect(screen.queryByText(/is fixing/)).toBeNull();
+  await userEvent.click(control);
+  expect(save.mock.calls[0]?.[1].attention).toEqual({
+    [watch]: null,
+    [interest]: null,
+  });
+  cleanup();
+  harness({ attention: { [watch]: value } });
+  expect(
+    await screen.findByRole("switch", { name: "Auto-fix" }),
+  ).not.toBeChecked();
 });
 
 it("is offered only for the viewer's pull request with a local agent, and needs Attention on", async () => {

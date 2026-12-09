@@ -40,15 +40,35 @@ export function autoFixInterest(url: string, label: string): Interest {
 }
 
 /** The agent's live watch of the pull request, if it has one: one that is
- * paused, or whose run ended, wakes nobody. */
+ * paused, whose run ended, or whose Interest is gone wakes nobody. */
 export function activeWatch(agent: Agent, watchId: string) {
   const object = agent.attention[watchSlug(watchId)];
-  return object?.value.type === "source" &&
-    object.value.enabled &&
-    !interestPaused(agent.attention, object.value.interest_id) &&
+  const value = object?.value;
+  return value?.type === "source" &&
+    value.enabled &&
+    agent.attention[interestSlug(value.interest_id)]?.value.type ===
+      "interest" &&
+    !interestPaused(agent.attention, value.interest_id) &&
     !sourceCompleted(agent.sourceRuns, object)
     ? object
     : undefined;
+}
+
+/** Whether `watch` is the one auto-fix makes for the Solo chat `channel`:
+ * for auto-fix's Interest, waking at the chat's top level. A watch the agent
+ * keeps for another job may only report, so it isn't auto-fix. */
+export function isAutoFix(
+  watch: AttentionObject,
+  watchId: string,
+  channel: string,
+) {
+  const value = watch.value;
+  return (
+    value.type === "source" &&
+    value.interest_id === autoFixInterestId(watchId) &&
+    value.channel === channel &&
+    !value.root
+  );
 }
 
 /** The change that turns auto-fix on for `agent`, replacing a watch that

@@ -6,7 +6,12 @@ import type { RelaySession } from "../../features/relay/session";
 import { Select } from "../../shared/design-system/ui/Select";
 import { Switch } from "../../shared/design-system/ui/Switch";
 import { useToastNotification } from "../../shared/design-system/ui/Toast";
-import { activeWatch, disableAutoFix, enableAutoFix } from "./auto-fix";
+import {
+  activeWatch,
+  disableAutoFix,
+  enableAutoFix,
+  isAutoFix,
+} from "./auto-fix";
 import type { PullChecklist } from "./pull";
 import { pullOf } from "./watch";
 import { slug } from "./watcher";
@@ -84,12 +89,22 @@ function SessionAutoFix({
       !agent.unfinished &&
       channel?.members?.includes(agent.pubkey),
   );
-  const active = watchId
+  const watching = watchId
     ? candidates.find((agent) => activeWatch(agent, watchId))
     : undefined;
+  const watch =
+    watching && watchId ? activeWatch(watching, watchId) : undefined;
+  // Only auto-fix's own watch counts as on; another watch of the agent's,
+  // for another job, may only report on the pull request.
+  const active =
+    watch && watchId && isAutoFix(watch, watchId, channelId)
+      ? watching
+      : undefined;
+  const other = watch && !active ? watching : undefined;
   const chosen =
     active ??
     candidates.find((agent) => agent.key === selected) ??
+    other ??
     (candidates.length === 1 ? candidates[0] : undefined);
   if (
     !watchId ||
@@ -126,11 +141,15 @@ function SessionAutoFix({
   return (
     <div className={styles.autoFix}>
       <span className={styles.pullActionNote}>
-        {active
-          ? `${active.name} is fixing failing checks and review feedback as they come in.`
-          : attentionOff
-            ? "Turn on Attention in Settings → Plugins to use auto-fix."
-            : "Let an agent fix failing checks and review feedback as they come in."}
+        {active && attentionOff
+          ? `Attention is off, so ${active.name} isn’t fixing anything. Turn it on in Settings → Plugins, or turn auto-fix off.`
+          : active
+            ? `${active.name} is fixing failing checks and review feedback as they come in.`
+            : attentionOff
+              ? "Turn on Attention in Settings → Plugins to use auto-fix."
+              : other && chosen === other
+                ? `${other.name} already watches this pull request for another job. Auto-fix moves that watch here and has it fix failing checks and review feedback.`
+                : "Let an agent fix failing checks and review feedback as they come in."}
       </span>
       <span className={styles.resolutionAction}>
         {!active && candidates.length > 1 && (
