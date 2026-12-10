@@ -76,7 +76,13 @@ async function harness(
     communityAliases: fixtureAliases,
     identity: () => key,
     socketFactory: socket.factory,
-    authority: async () => ({ relayAuthor: viewer, ...capabilities }),
+    // A function may fail a discovery, as a relay that is down does.
+    authority: async () => ({
+      relayAuthor: viewer,
+      ...(typeof capabilities === "function"
+        ? await capabilities()
+        : capabilities),
+    }),
     upstreamFetch: async (url, init) => {
       const upstreamUrl = String(url);
       const authorization = new Headers(init?.headers).get("Authorization");
@@ -5210,6 +5216,146 @@ test("relay read state routes stay off when the relay does not advertise buzz_v1
       404,
     );
     expect(h.calls).toHaveLength(0);
+  } finally {
+    await h.close();
+  }
+});
+
+test("a relay /buzz/v1 refusal keeps its status, code and request id; a rate limit pauses the lane", async () => {
+  const requestId = "6f1c2c3e-5b0a-4a8e-9d7e-2f1b0c9a8d7e";
+  const v2 = (status, code, headers) =>
+    Response.json(
+      { error: { code, request_id: requestId } },
+      { status, ...(headers ? { headers } : {}) },
+    );
+  let answer = () => v2(401, "unauthorized");
+  const h = await harness(() => answer(), { activityApi: true });
+  try {
+    const transport = await connectBrokerTransport(h.base);
+    const read = () =>
+      transport.activityApi.request(
+        "/me/activity?limit=500",
+        undefined,
+        new AbortController().signal,
+      );
+    const denied = await read();
+    expect(denied.status).toBe(401);
+    expect(await denied.json()).toMatchObject({
+      error: "unauthorized",
+      code: "unauthorized",
+      requestId,
+      denied: true,
+    });
+    answer = () => v2(403, "forbidden");
+    const forbidden = await read();
+    expect(forbidden.status).toBe(403);
+    expect(await forbidden.json()).toMatchObject({
+      code: "forbidden",
+      requestId,
+    });
+    // An edge page with the same status is not the relay's answer.
+    answer = () => new Response("<html>sign in</html>", { status: 403 });
+    expect((await read()).status).toBe(502);
+
+    answer = () => v2(429, "rate_limited", { "Retry-After": "60" });
+    const limited = await read();
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toBe("60");
+    expect(await limited.json()).toMatchObject({
+      code: "rate_limited",
+      requestId,
+      quota: "api",
+    });
+    // The shared lane is paused: the next request is not sent upstream.
+    const sent = h.calls.length;
+    const paused = await read();
+    expect(paused.status).toBe(429);
+    expect(await paused.json()).toMatchObject({ paused: true, sent: false });
+    expect(h.calls).toHaveLength(sent);
+  } finally {
+    await h.close();
+  }
+});
+
+test("a session past the authority TTL answers from the cached authority when discovery fails", async () => {
+  let down = false;
+  const h = await harness(
+    () => new Response(null, { status: 500 }),
+    () => {
+      if (down)
+        throw Object.assign(new TypeError("fetch failed"), {
+          cause: { code: "ECONNREFUSED" },
+        });
+      return { activityApi: true };
+    },
+  );
+  try {
+    const first = await h.get("session");
+    expect(first.status).toBe(200);
+    expect((await first.json()).activityApi).toBe(true);
+    down = true;
+    // Past AUTHORITY_TTL_MS (30 s) in relay-broker.mjs.
+    wallClock += 30_001;
+    const cached = await h.get("session");
+    expect(cached.status).toBe(200);
+    expect((await cached.json()).activityApi).toBe(true);
+  } finally {
+    await h.close();
+  }
+});
+
+test("a read state write the browser drops while queued is never sent", async () => {
+  const held = [];
+  let hold = true;
+  const h = await harness(
+    (call) =>
+      call.method !== "GET"
+        ? Response.json({ outcomes: ["applied"] })
+        : hold
+          ? new Promise((resolve) => held.push(resolve))
+          : Response.json({ rows: [] }),
+    { activityApi: true },
+  );
+  // The broker has read the whole write once its request ends, and sees the
+  // browser leave when its response closes.
+  let closed;
+  const uploaded = new Promise((resolve) =>
+    h.server.on("request", (req, res) => {
+      if (req.method !== "POST") return;
+      closed = new Promise((done) => res.once("close", done));
+      req.once("end", resolve);
+    }),
+  );
+  try {
+    // Fill the lane's ten slots with reads the relay has not answered.
+    const reads = Array.from({ length: MAX_INFLIGHT }, () =>
+      h.get("activity?limit=500"),
+    );
+    await vi.waitFor(() => expect(held).toHaveLength(MAX_INFLIGHT));
+    const browser = new AbortController();
+    const intent = {
+      type: "mark_unread",
+      target: { channel_id: "c" },
+    };
+    const write = h.post(
+      "read-state-intents",
+      { intents: [intent] },
+      browser.signal,
+    );
+    write.catch(() => {});
+    await uploaded;
+    // Let the route check the body and queue the write behind the reads.
+    await delay(20);
+    browser.abort();
+    await expect(write).rejects.toThrow();
+    await closed;
+    hold = false;
+    for (const resolve of held) resolve(Response.json({ rows: [] }));
+    await Promise.all(reads);
+    // The lane starts queued requests in order, so a later read answering
+    // means the write would have been sent by now.
+    expect((await h.get("activity?limit=500")).status).toBe(200);
+    expect(h.calls.filter((call) => call.method === "POST")).toHaveLength(0);
   } finally {
     await h.close();
   }
