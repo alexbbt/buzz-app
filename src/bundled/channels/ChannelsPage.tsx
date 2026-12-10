@@ -1306,6 +1306,23 @@ function ChannelWorkspace({
   const detailReply = detailSource && requestedMessage !== requestedThread;
   // A held visit the person chose something else over; its tab opens behind.
   const supersededThread = useRef<PageNavigation>(undefined);
+  // Its reader still reveals the visit's message, but leaves focus where the
+  // person put it. Kept per visit, so the reader sees one request.
+  const behindThread = useRef<{ from: PageNavigation; to: PageNavigation }>(
+    undefined,
+  );
+  const preservingFocus = (from: PageNavigation) => {
+    if (behindThread.current?.from !== from)
+      behindThread.current = {
+        from,
+        to: Object.freeze(
+          Object.create(from, {
+            focus: { value: "preserve", enumerable: true },
+          }) as PageNavigation,
+        ),
+      };
+    return behindThread.current.to;
+  };
   const routedThread = useMemo(
     () =>
       !cached &&
@@ -1736,7 +1753,10 @@ function ChannelWorkspace({
     navigation: navigator,
     routed:
       routedThread && supersededThread.current === routedThread.navigation
-        ? { ...routedThread, behind: true }
+        ? {
+            ...routedThread,
+            navigation: preservingFocus(routedThread.navigation),
+          }
         : routedThread,
     onVisitPanel: visitPanel,
     onCloseTabs: (tabs, entries, keep) => {

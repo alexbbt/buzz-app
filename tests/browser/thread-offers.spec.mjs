@@ -1,5 +1,5 @@
 import { test, expect } from "./fixture.mjs";
-import { activate, open } from "./timeline.mjs";
+import { activate, open, settle } from "./timeline.mjs";
 import { openPage } from "./navigation.mjs";
 import { hoverMessage } from "./message-actions.mjs";
 
@@ -306,6 +306,76 @@ test.describe("Side-pane thread placement", () => {
     await page.evaluate(() => window.fixtureMessageLinks.release());
     await expect(destination(page)).toHaveCount(0);
     await expect(tab(/Thread root 0/)).toHaveAttribute("aria-selected", "true");
+  });
+
+  test.describe("with a read thread", () => {
+    // Read, a thread opens at its newest page alone.
+    test.use({ threadUnreadMentions: false });
+
+    test("a reply link another tab is chosen over reveals its reply when its tab is chosen", async ({
+      page,
+      app,
+    }) => {
+      await open(page, app);
+      const [first, second] = roots(app);
+      const tab = (name) =>
+        page.getByRole("tablist", { name: "Panel tabs" }).getByRole("tab", {
+          name,
+        });
+      // The linked reply is older than the thread's newest page.
+      const replies = Array.from({ length: 40 }, () =>
+        app.reply(second.id, false, false),
+      );
+      const linked = replies[2];
+      const url = `buzz://message?channel=alpha&id=${linked.id}&thread=${second.id}`;
+      app.append("primary", "alpha", `See <${url}>`);
+      const other = app.append("primary", "alpha", "Other root");
+      app.threadSummary(other.id, [app.viewer], 1);
+      await decline(page);
+      await activate(viewThread(page, first));
+      await expect(tab(/Thread root 0/)).toBeVisible();
+      await activate(viewThread(page, other));
+      await expect(tab(/Other root/)).toHaveAttribute("aria-selected", "true");
+
+      await page.evaluate(() => {
+        delete window.fixtureMessageLinks.release;
+        window.fixtureMessageLinks.mode = "hold";
+      });
+      await activate(page.locator(`[data-channel-timeline] a[href="${url}"]`));
+      await expect
+        .poll(() => page.evaluate(() => !!window.fixtureMessageLinks.release))
+        .toBe(true);
+      // Choosing the other open tab ends the offer.
+      const chosen =
+        (await tab(/Thread root 0/).getAttribute("aria-selected")) === "true"
+          ? tab(/Other root/)
+          : tab(/Thread root 0/);
+      await chosen.click();
+      await expect(chosen).toHaveAttribute("aria-selected", "true");
+      expect(
+        await page.evaluate(() => window.fixtureMessageLinks.signal.aborted),
+      ).toBe(true);
+      await page.evaluate(() => window.fixtureMessageLinks.release());
+      await expect.poll(async () => (await state(page)).status).toBe("opened");
+      await expect(destination(page)).toHaveCount(0);
+      await expect(tab(/Thread root 1/)).toBeVisible();
+      await expect(chosen).toHaveAttribute("aria-selected", "true");
+
+      // Chosen, its tab opens at the linked reply, not the thread's latest.
+      await tab(/Thread root 1/).click();
+      const region = page.getByRole("region", {
+        name: "Thread messages",
+        exact: true,
+      });
+      await expect(region).toHaveAttribute("aria-busy", "false");
+      await settle(page, region);
+      await expect(
+        region.locator(`[data-message-id="${linked.id}"]`),
+      ).toBeInViewport();
+      await expect(
+        region.locator(`[data-message-id="${replies.at(-1).id}"]`),
+      ).not.toBeInViewport();
+    });
   });
 
   test.describe("with a side launcher", () => {
