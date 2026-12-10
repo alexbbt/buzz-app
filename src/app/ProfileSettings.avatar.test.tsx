@@ -354,7 +354,7 @@ it("accepted but superseded publication retains the avatar draft for explicit re
       about: "Keep this",
     },
     published("Alpha human"),
-    undefined,
+    "Alpha human",
     undefined,
     false,
   );

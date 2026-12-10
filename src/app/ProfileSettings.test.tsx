@@ -332,6 +332,32 @@ it("keeps kind:0's names when admission drops during the save", async () => {
   );
 });
 
+it("keeps kind:0's current name beside a cached lock on a bio edit", async () => {
+  const { publish } = verifiedProfileSettings("Signed name", "cached");
+  const user = userEvent.setup();
+
+  const about = await screen.findByLabelText("Profile description (optional)");
+  await waitFor(() => expect(about).toBeEnabled());
+  // Another device renames the profile while Settings is open.
+  vi.mocked(communityApi.inspectProfile).mockResolvedValue({
+    exists: true,
+    existing: {},
+    profile: { name: "Newer name", picture: "", about: "" },
+  });
+  await user.type(about, "Bio");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(publish).toHaveBeenCalledWith(
+      "community-id",
+      expect.objectContaining({ name: "Newer name", about: "Bio" }),
+      expect.anything(),
+      undefined,
+      undefined,
+      false,
+    ),
+  );
+});
+
 it("has nothing to save once an edit beside a locked name is undone", async () => {
   verifiedProfileSettings("Signed name", "checked");
   const user = userEvent.setup();
@@ -1448,6 +1474,42 @@ it("a saved time zone choice answers the change prompt for this device’s zone"
   expect(timeZoneAnswer("community-id")).toBe(device);
 });
 
+it("a time zone only save keeps kind:0's own handle", async () => {
+  const existing = { name: "krivers", display_name: "Kai" };
+  vi.spyOn(communityApi, "inspectProfile").mockResolvedValue({
+    exists: true,
+    existing,
+    profile: { name: "Kai", picture: "", about: "" },
+  });
+  const publish = vi
+    .spyOn(communityApi, "publishProfile")
+    .mockRejectedValue(new Error("stop"));
+  const user = userEvent.setup();
+  render(
+    <ProfileSettings
+      communities={communities()}
+      community={{ id: "community-id", name: "Acme" }}
+    />,
+    { wrapper: ToastProvider },
+  );
+  const share = await screen.findByRole("checkbox", {
+    name: "Show my local time on my profile",
+  });
+  await waitFor(() => expect(share).toBeChecked());
+  await user.click(share);
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(publish).toHaveBeenCalledWith(
+      "community-id",
+      { name: "Kai", picture: "", about: "" },
+      { ...existing, tz: "" },
+      "krivers",
+      undefined,
+      false,
+    ),
+  );
+});
+
 it("a time zone only save keeps fields another client changed since Settings opened", async () => {
   const inspect = vi.spyOn(communityApi, "inspectProfile").mockResolvedValue({
     exists: true,
@@ -1490,7 +1552,7 @@ it("a time zone only save keeps fields another client changed since Settings ope
       "community-id",
       { name: "New", picture: newer.picture, about: "New bio" },
       { ...newer, tz: "" },
-      undefined,
+      "New",
       undefined,
       false,
     ),

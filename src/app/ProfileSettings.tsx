@@ -461,18 +461,21 @@ export function ProfileSettings({
                               about: latest.profile.about?.trim() ?? "",
                             };
                           // Never write the old name back over the checked one.
+                          // A locked name the user can't edit keeps kind:0's
+                          // current one, even if another device changed it.
                           if (admitted) next = { ...next, name: admitted };
-                          else if (checkedName)
+                          else if (lockedName)
                             next = {
                               ...next,
                               name:
                                 latest.profile.name.trim() || persisted.name,
                             };
-                          // A locked name keeps its handle: the checked
-                          // username, or kind:0's own under a cached head.
+                          // The checked username, or kind:0's own handle
+                          // while the display name stays as it is.
                           const handle = admitted
                             ? verified?.username
-                            : lockedName
+                            : lockedName ||
+                                next.name === latest.profile.name.trim()
                               ? keptHandle(latest.existing)
                               : undefined;
                           setDispatched(true);
@@ -513,9 +516,9 @@ export function ProfileSettings({
                         if (isCurrentProfileSave(communities, saveGeneration))
                           communities.saveProfile(
                             profileDefault(
-                              // A verified name belongs to its community:
-                              // the device default keeps its own name.
-                              checkedName
+                              // A locked name belongs to its community: the
+                              // device default keeps its own name.
+                              lockedName
                                 ? {
                                     ...next,
                                     name: communities.snapshot().profile.name,
