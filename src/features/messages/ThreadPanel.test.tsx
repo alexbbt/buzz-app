@@ -20,6 +20,7 @@ import { selectNewestMessage } from "./message-selection";
 import type { MessageRowProps } from "./MessageRow";
 import type { MessageComposerProps } from "./MessageComposer";
 import { createAgentLibrary } from "../agents/library";
+import { readyAgentChoices } from "../agents/test-fakes";
 import { createRelaySession, type RelaySession } from "../relay/session";
 import type { RelayEvent } from "../relay/events";
 import type { ReadStateSigning } from "../relay/read-state-host";
@@ -206,11 +207,15 @@ function messagesHarness(
     .mockImplementation(makeView);
   const ensure = vi.fn(async () => {});
   const profiles = new Map();
+  const agents = { snapshot: readyAgentChoices([]) };
   const session = {
     viewer,
     thread,
     profiles: { ensure, snapshot: () => profiles, subscribe: () => () => {} },
-    agentChoices: createAgentLibrary(undefined).queries,
+    agentChoices: {
+      ...createAgentLibrary(undefined).queries,
+      snapshot: () => agents.snapshot,
+    },
     messages: { retry: vi.fn() },
     media: () => undefined,
     unread: {
@@ -278,6 +283,7 @@ function messagesHarness(
   return {
     snapshot,
     session,
+    agents,
     views,
     thread,
     ensure,
@@ -1998,6 +2004,31 @@ it.each([
     expect(composerSeed()).toBeNull();
   },
 );
+it("seeds with the viewer's own agent in a thread only that agent wrote in", () => {
+  const agent = row.authorId;
+  const h = messagesHarness();
+  h.agents.snapshot = readyAgentChoices([{ pubkey: agent, name: "Agent" }]);
+  h.snapshot.replies = [{ ...row, id: "r1", createdAt: 2 }];
+  h.render();
+  expect(composerSeed()).toBe(agent);
+});
+it.each([
+  { case: "another author has replied", other: "e".repeat(64), mine: true },
+  { case: "the agent is someone else's", mine: false },
+  { case: "older replies are not loaded", mine: true, more: true },
+])("passes no agent seed when $case", ({ other, mine, more }) => {
+  const h = messagesHarness();
+  if (mine)
+    h.agents.snapshot = readyAgentChoices([
+      { pubkey: row.authorId, name: "Agent" },
+    ]);
+  h.snapshot.canLoadMore = !!more;
+  h.snapshot.replies = [
+    { ...row, id: "r1", createdAt: 2, authorId: other ?? row.authorId },
+  ];
+  h.render();
+  expect(composerSeed()).toBeNull();
+});
 it("passes no seed until the first page lands", () => {
   const h = messagesHarness();
   h.snapshot.status = "loading";

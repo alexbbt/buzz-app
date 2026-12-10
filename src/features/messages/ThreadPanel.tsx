@@ -956,15 +956,37 @@ function ThreadMessages({
       snapshot.root ? [snapshot.root, ...snapshot.replies] : snapshot.replies,
     [snapshot.root, snapshot.replies],
   );
-  // Remembered agents follow the viewer's latest message here, not the root.
-  // Undefined until the first page lands: the seeded root is not yet the thread.
-  const threadSeed = useMemo(
-    () =>
-      snapshot.status === "ready"
-        ? rows.filter((row) => row.authorId === session.viewer).at(-1)
-        : undefined,
-    [snapshot.status, rows, session.viewer],
+  const agentChoices = useSyncExternalStore(
+    session.agentChoices.subscribe,
+    session.agentChoices.snapshot,
+    session.agentChoices.snapshot,
   );
+  // Remembered agents follow the viewer's latest message here, not the root.
+  // Before the viewer writes, a fully loaded thread that only one of their own
+  // agents has written in is addressed to that agent; any other author ends
+  // that. Undefined until the first page lands: the seeded root is not yet the
+  // thread.
+  const threadSeed = useMemo(() => {
+    if (snapshot.status !== "ready") return undefined;
+    const own = rows.filter((row) => row.authorId === session.viewer).at(-1);
+    if (own || !snapshot.root || snapshot.canLoadMore) return own;
+    const agent = snapshot.root.authorId;
+    const latest = rows.at(-1);
+    return latest &&
+      rows.every((row) => row.authorId === agent) &&
+      agentChoices.identities.some(
+        (choice) => choice.pubkey === agent && !choice.deleting,
+      )
+      ? { id: latest.id, mentions: [agent] }
+      : undefined;
+  }, [
+    snapshot.status,
+    snapshot.root,
+    snapshot.canLoadMore,
+    rows,
+    session.viewer,
+    agentChoices,
+  ]);
   const authors = [...new Set(rows.flatMap(rowProfileIds))].sort().join(":");
   const profileGeneration = useProfileGeneration(session.profiles);
   useEffect(() => {
