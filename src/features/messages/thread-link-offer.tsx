@@ -100,7 +100,11 @@ function ThreadRootRead({
   navigation,
   onSettled,
 }: Omit<Parameters<typeof ThreadLinkOffer>[0], "confirmed">) {
-  const [view, setView] = useState<ThreadView>();
+  const [read, setRead] = useState<{
+    view: ThreadView;
+    rootId: string;
+    exact: boolean;
+  }>();
   // A link that names only its message reads it as the thread; a reply found
   // there is read again exactly, under the root it names, to verify it.
   const [found, setFound] = useState<{ from: string; root: string }>();
@@ -125,16 +129,20 @@ function ThreadRootRead({
       onSettled();
       return;
     }
-    setView(next);
+    const shown = { view: next, rootId, exact };
+    setRead(shown);
     void next.refresh();
     return () => {
       next.dispose();
-      setView((shown) => (shown === next ? undefined : shown));
+      setRead((current) => (current === shown ? undefined : current));
     };
   }, [session, channelId, messageId, rootId, exact, onSettled]);
-  return view ? (
+  // Only the read made for this root answers for it: the read that found the
+  // root still shows for a render after it, and judged as the exact read it
+  // would fail.
+  return read && read.rootId === rootId && read.exact === exact ? (
     <ThreadRootOffer
-      view={view}
+      view={read.view}
       messageId={messageId}
       onReply={exact ? undefined : foundRoot}
       navigation={navigation}

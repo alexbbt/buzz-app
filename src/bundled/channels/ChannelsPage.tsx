@@ -1967,11 +1967,14 @@ function ChannelWorkspace({
   // sheet's is: the conversation stays as it is until no page takes it.
   const [heldThread, setHeldThread] = useState<PageNavigation>();
   const releasedThread = useRef<PageNavigation>(undefined);
-  // The selection when the hold began. Choosing another tab during it ends
-  // the offer, and the visit then opens behind that choice.
-  const heldSelection = useRef<{ side: string; main: string | undefined }>(
-    undefined,
-  );
+  // The selection when the hold began. Choosing another tab, or opening or
+  // closing the side pane, during it ends the offer, and the visit then opens
+  // behind that choice.
+  const heldSelection = useRef<{
+    side: string;
+    main: string | undefined;
+    paneOpen: boolean;
+  }>(undefined);
   const supersededThread = useRef<PageNavigation>(undefined);
   // A thread chosen in this conversation and offered to pages first.
   const chosenThread = useRef<{
@@ -2064,6 +2067,7 @@ function ChannelWorkspace({
         heldSelection.current = {
           side: tabState.getSelected(),
           main: tabState.getMainSelected(),
+          paneOpen: tabState.getPaneOpen(),
         };
         setHeldThread(navigation);
       }
@@ -2273,6 +2277,7 @@ function ChannelWorkspace({
     tabState.setPaneOpen,
     tabState.getSelected,
     tabState.getMainSelected,
+    tabState.getPaneOpen,
     handoff?.activityAgent,
     currentId,
     panels,
@@ -2287,7 +2292,9 @@ function ChannelWorkspace({
     if (
       !held ||
       !from ||
-      (tabState.selected === from.side && tabState.mainSelected === from.main)
+      (tabState.selected === from.side &&
+        tabState.mainSelected === from.main &&
+        tabState.paneOpen === from.paneOpen)
     )
       return;
     // The person chose another tab while pages were offered the thread: no
@@ -2296,7 +2303,13 @@ function ChannelWorkspace({
     chosenThread.current = undefined;
     spendMessageLinkOffer(held);
     releaseThread();
-  }, [heldThread, tabState.selected, tabState.mainSelected, releaseThread]);
+  }, [
+    heldThread,
+    tabState.selected,
+    tabState.mainSelected,
+    tabState.paneOpen,
+    releaseThread,
+  ]);
   const mounted = useRef(false);
   const channel = useRef(current?.id);
   useLayoutEffect(() => {

@@ -154,6 +154,14 @@ const sideEntries = (state: State) =>
   state.entries.filter(
     (entry) => entryPane(state.mainEntries, entry) === "side",
   );
+// A side pane with nothing in it stays closed when a tab lands there unasked;
+// its toggle offers the new tab.
+const sideEmpty = (state: State) =>
+  !state.sidePanel &&
+  !state.sideDrawer &&
+  !state.settings &&
+  !sideEntries(state).length &&
+  !state.tabs.some((tab) => tabPane(tab) === "side");
 export const selectedTabId = (selected: string, ids: readonly string[]) =>
   ids.includes(selected) ? selected : (ids[0] ?? "");
 const sideSelection = (state: State) =>
@@ -531,18 +539,12 @@ export function channelTabs(session: RelaySession, navigation?: Navigation) {
           undefined,
           pane,
         );
-        // An empty side pane stays closed; its toggle offers the new tab.
-        const sideEmpty =
-          !state.sidePanel &&
-          !state.sideDrawer &&
-          !state.settings &&
-          !sideEntries(state).length &&
-          !state.tabs.some((tab) => tabPane(tab) === "side");
         return {
           ...opened,
           selected: sideSelection(state) || state.selected,
           mainSelected: state.mainSelected,
-          paneOpen: pane === "side" && sideEmpty ? false : state.paneOpen,
+          paneOpen:
+            pane === "side" && sideEmpty(state) ? false : state.paneOpen,
         };
       });
       return true;
@@ -778,7 +780,10 @@ export function useChannelTabState(
             ...entered,
             selected: state.selected,
             mainSelected: state.mainSelected,
-            paneOpen: state.paneOpen,
+            paneOpen:
+              (thread?.pane ?? threadTabPane()) === "side" && sideEmpty(state)
+                ? false
+                : state.paneOpen,
           };
         return host
           ? withThread(
@@ -1092,6 +1097,10 @@ export function useChannelTabState(
     () => snapshot()[key]?.mainSelected,
     [key, snapshot],
   );
+  const getPaneOpen = useCallback(
+    () => snapshot()[key]?.paneOpen ?? empty.paneOpen,
+    [key, snapshot],
+  );
   // Workspace callbacks list this object as a dependency; a fresh object per
   // render would recreate them and re-render every memoized message row.
   return useMemo(
@@ -1100,6 +1109,7 @@ export function useChannelTabState(
       // Synchronous actions need the selection before React rerenders.
       getSelected,
       getMainSelected,
+      getPaneOpen,
       threadVisits,
       detailVisits,
       setEntries,
@@ -1126,6 +1136,7 @@ export function useChannelTabState(
       state,
       getSelected,
       getMainSelected,
+      getPaneOpen,
       threadVisits,
       detailVisits,
       setEntries,

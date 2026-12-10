@@ -4525,6 +4525,18 @@ it.each([
     () => fireEvent.pointerDown(screen.getByRole("tab", { name: "Activity" })),
   ],
   ["a tab shortcut", () => window.dispatchEvent(new Event("buzz:next-tab"))],
+  [
+    "an assistive click on a tab",
+    () => fireEvent.click(screen.getByRole("tab", { name: "Activity" })),
+  ],
+  [
+    "a context menu key",
+    () => fireEvent.keyDown(document.body, { key: "ContextMenu" }),
+  ],
+  [
+    "Shift+F10",
+    () => fireEvent.keyDown(document.body, { key: "F10", shiftKey: true }),
+  ],
 ])(
   "cancels a pending thread offer and its open after %s",
   async (_, choose) => {

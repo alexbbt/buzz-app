@@ -1759,3 +1759,29 @@ test("retirement metadata follows the bounded history window and drops dismissed
     host.dispose();
   }
 });
+
+test("a thread opened behind the person's choice keeps an emptied side pane closed", () => {
+  const session = {} as RelaySession;
+  const h = renderHook(() => useChannelTabState(session, "alpha"));
+  const thread = (rootId: string) => ({
+    channelId: "alpha",
+    messageId: rootId,
+    rootId,
+  });
+  act(() => h.result.current.enterVisit("first:thread", thread("first")));
+  expect(h.result.current.paneOpen).toBe(true);
+  // While a page decides on the next thread, the person moves the last side
+  // tab to main.
+  act(() => h.result.current.moveTab("thread:alpha:first", "main", 0));
+  act(() =>
+    h.result.current.enterVisit("held:thread", {
+      ...thread("held"),
+      behind: true,
+    }),
+  );
+  expect(h.result.current.tabs.map((tab) => tab.id)).toContain(
+    "thread:alpha:held",
+  );
+  expect(h.result.current.paneOpen).toBe(false);
+  expect(h.result.current.mainSelected).toBe("thread:alpha:first");
+});

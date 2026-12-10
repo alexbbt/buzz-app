@@ -269,6 +269,27 @@ test.describe("Side-pane thread placement", () => {
         .and(page.locator(":focus")),
     ).toBeVisible();
 
+    // Closing the side pane while a page decides is a choice too: the late
+    // answer opens the thread's tab behind it, with the pane still closed.
+    const fourth = app.append("primary", "alpha", "Fourth root");
+    app.threadSummary(fourth.id, [app.viewer], 1);
+    await hold();
+    await activate(viewThread(page, fourth));
+    await holding();
+    await page
+      .getByRole("button", { name: "Toggle tab pane", exact: true })
+      .click();
+    await expect(tab(/Thread root 1/)).toHaveCount(0);
+    expect(await aborted()).toBe(true);
+    await page.evaluate(() => window.fixtureMessageLinks.release());
+    await expect.poll(async () => (await state(page)).status).toBe("opened");
+    await expect(destination(page)).toHaveCount(0);
+    await expect(tab(/Fourth root/)).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Toggle tab pane", exact: true })
+      .click();
+    await expect(tab(/Fourth root/)).toBeVisible();
+
     // A page out of time gets nothing; the thread's tab draws.
     await tab(/Thread root 0/).click();
     await page

@@ -140,7 +140,7 @@ const targetOf = (item: InboxItem) => ({
 // A press on one of these, or one of these keys, chooses something else.
 const CHOICES =
   'a[href], button, input, select, textarea, summary, [contenteditable="true"], [contenteditable=""], [role="button"], [role="tab"], [role="link"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="checkbox"], [role="radio"], [role="switch"]';
-const CHOICE_KEYS = new Set(["Enter", " ", "Escape"]);
+const CHOICE_KEYS = new Set(["Enter", " ", "Escape", "ContextMenu"]);
 const MODIFIER_KEYS = new Set([
   "Shift",
   "Control",
@@ -480,10 +480,16 @@ function InboxList({
       !interrupt.signal.aborted &&
       confirmed();
     const choose = () => request.abort();
+    const chosen = (event: Event) =>
+      event.target instanceof Element && !!event.target.closest(CHOICES);
+    // A secondary button opens a menu, as a context menu key does.
     const press = (event: PointerEvent) => {
-      if (event.target instanceof Element && event.target.closest(CHOICES))
-        choose();
+      if (event.button !== 0 || chosen(event)) choose();
       else interrupt.abort();
+    };
+    // Assistive technology can click a control without pressing it.
+    const click = (event: MouseEvent) => {
+      if (chosen(event)) choose();
     };
     const key = (event: KeyboardEvent) => {
       if (event.repeat || MODIFIER_KEYS.has(event.key)) return;
@@ -491,7 +497,8 @@ function InboxList({
         event.ctrlKey ||
         event.metaKey ||
         event.altKey ||
-        CHOICE_KEYS.has(event.key)
+        CHOICE_KEYS.has(event.key) ||
+        (event.shiftKey && event.key === "F10")
       )
         choose();
       else interrupt.abort();
@@ -500,6 +507,7 @@ function InboxList({
       if (!confirmed()) access.abort();
     });
     document.addEventListener("pointerdown", press, true);
+    document.addEventListener("click", click, true);
     document.addEventListener("keydown", key, true);
     // Desktop tab shortcuts and menu items switch tabs with no key event.
     window.addEventListener("buzz:next-tab", choose);
@@ -507,6 +515,7 @@ function InboxList({
     const settle = () => {
       stop();
       document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("click", click, true);
       document.removeEventListener("keydown", key, true);
       window.removeEventListener("buzz:next-tab", choose);
       window.removeEventListener("buzz:previous-tab", choose);

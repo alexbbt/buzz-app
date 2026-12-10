@@ -154,6 +154,44 @@ test("a link naming only a reply is offered under its verified root before any t
   ]);
 });
 
+test("a link naming only a reply whose root isn't loaded is offered once under that root", async ({
+  page,
+  app,
+}) => {
+  await open(page, app);
+  const root = app.append("primary", "alpha", "Unloaded root", false);
+  const reply = app.append(
+    "primary",
+    "alpha",
+    "Reply to an unloaded root",
+    false,
+    true,
+    root.id,
+  );
+  const url = `buzz://message?channel=alpha&id=${reply.id}`;
+  const source = app.append("primary", "alpha", `<${url}>`);
+  await page.evaluate(() => {
+    const drawn = { tab: false };
+    window.threadDrawn = drawn;
+    new MutationObserver(() => {
+      drawn.tab ||= !!document.querySelector(
+        '[role="tablist"][aria-label="Panel tabs"]',
+      );
+    }).observe(document.body, { subtree: true, childList: true });
+  });
+  await row(page, source.id).locator(`a[href="${url}"]`).press("Enter");
+  await expect(destination(page)).toBeVisible();
+  expect(await page.evaluate(() => window.threadDrawn)).toEqual({ tab: false });
+  expect(await offers(page)).toEqual([
+    {
+      scope: scope(app),
+      channelId: "alpha",
+      messageId: reply.id,
+      threadRootId: root.id,
+    },
+  ]);
+});
+
 test("declined, failed, invalid and disabled providers leave the ordinary reveal intact", async ({
   page,
   app,
