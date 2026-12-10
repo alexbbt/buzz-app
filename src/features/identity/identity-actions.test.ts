@@ -9,6 +9,13 @@ const owner = "ab".repeat(32);
 const agent = "cd".repeat(32);
 const id = "00000000-0000-4000-8000-000000000001";
 const generation = "00000000-0000-4000-8000-000000000002";
+const challenge = {
+  challenge_id: "00000000-0000-4000-8000-000000000003",
+  nonce: "a".repeat(43),
+  origin: "https://builderlab.example",
+  verification_code: "123456",
+  expires_at: "2030-01-01T00:00:00Z",
+};
 const response = (body: object, status = 200, headers = {}) => ({
   status,
   headers,
@@ -54,13 +61,7 @@ function fixture() {
   routes["repair-eligibility"] = () =>
     response({ state: "eligible", pubkey_hex: owner });
   routes.challenge = () =>
-    response({
-      challenge_id: "challenge",
-      nonce: "nonce",
-      origin: "https://builderlab.example",
-      verification_code: "123456",
-      expires_at: "2030-01-01T00:00:00Z",
-    });
+    response({ ...challenge, correlation_id: "example-request", kind: 24243 });
   routes.verify = () => response({ identity: { pubkey_hex: owner } });
   routes.current = () =>
     response({ identity: { pubkey_hex: owner }, latest_repair_id: id });
@@ -94,15 +95,57 @@ it("re-pairs with the exact purpose login, then signs and verifies only that act
     origin: "https://builderlab.example",
     nostr_identity_action_id: id,
   });
+  expect(invoke).toHaveBeenCalledWith("identity_sign_builderlab_binding", {
+    challenge,
+  });
   expect(h.wire[4]?.body).toEqual({
-    challenge_id: "challenge",
-    nonce: "nonce",
+    challenge_id: challenge.challenge_id,
+    nonce: challenge.nonce,
     signed_payload: JSON.stringify({ pubkey: owner }),
   });
   expect(
     h.wire.slice(2).every((request) => request.revision === "user:1"),
   ).toBe(true);
 });
+it.each(["challenge_id", "nonce", "verification_code", "origin", "expires_at"])(
+  "does not invoke the signer when the challenge lacks %s",
+  async (field) => {
+    const h = fixture();
+    h.routes.challenge = () => response({ ...challenge, [field]: undefined });
+    await expect(h.actions.repair()).rejects.toThrow("incomplete");
+    expect(invoke).not.toHaveBeenCalled();
+    expect(h.wire.at(-1)?.route).toBe("challenge");
+  },
+);
+
+it.each([
+  ["1", "1 second"],
+  ["90", "1 minute 30 seconds"],
+  ["7200", "2 hours"],
+  ["604800", "7 days"],
+  [undefined, undefined],
+  ["0", undefined],
+])(
+  "formats cooldown Retry-After %s without duplicate retry advice",
+  async (header, wait) => {
+    const h = fixture();
+    h.routes["repair-eligibility"] = () =>
+      response(
+        { error: { code: "identity_repair_cooldown" } },
+        429,
+        header === undefined ? {} : { "Retry-After": header },
+      );
+    const failure = await h.actions.repair().catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message.match(/Try again/g)).toHaveLength(1);
+    expect((failure as Error).message).toContain(
+      wait ? `Try again in ${wait}.` : "Try again later.",
+    );
+    expect(h.service.signIn).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+  },
+);
+
 it.each(["identity_repair_cooldown", "identity_repair_pending"])(
   "keeps %s and Retry-After without opening a login or signing",
   async (code) => {

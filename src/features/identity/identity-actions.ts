@@ -41,21 +41,41 @@ const MESSAGES: Readonly<Record<string, string>> = {
   identity_action_required: RESTART,
   fresh_authentication_required:
     "Sign in again before unpairing this identity.",
-  identity_repair_cooldown:
-    "This identity is cooling down after unpairing. Try again later.",
+  identity_repair_cooldown: "This identity is cooling down after unpairing.",
   identity_repair_pending:
-    "Waiting for communities to finish disconnecting this identity. Try again later.",
+    "Waiting for communities to finish disconnecting this identity.",
   unauthorized:
     "This key could not be linked. If you previously unpaired it, choose Re-pair identity.",
 };
+function retryWait(seconds: number | undefined): string | undefined {
+  if (seconds === undefined || !Number.isSafeInteger(seconds) || seconds <= 0)
+    return undefined;
+  const parts: string[] = [];
+  for (const [size, unit] of [
+    [86400, "day"],
+    [3600, "hour"],
+    [60, "minute"],
+    [1, "second"],
+  ] as const) {
+    const count = Math.floor(seconds / size);
+    if (count) parts.push(`${count} ${unit}${count === 1 ? "" : "s"}`);
+    seconds %= size;
+  }
+  return parts.join(" ");
+}
+
 export class IdentityActionError extends Error {
   constructor(
     readonly code: string,
     readonly status: number,
     readonly retryAfterSeconds?: number,
   ) {
+    const wait = retryWait(retryAfterSeconds);
+    const cooling =
+      code === "identity_repair_cooldown" || code === "identity_repair_pending";
+    const message = MESSAGES[code] ?? "Could not complete the identity action.";
     super(
-      `${MESSAGES[code] ?? "Could not complete the identity action. Try again."}${retryAfterSeconds ? ` Try again in ${retryAfterSeconds} seconds.` : ""}`,
+      `${message}${wait ? ` Try again in ${wait}.` : cooling ? " Try again later." : !MESSAGES[code] ? " Try again." : ""}`,
     );
   }
 }
@@ -214,13 +234,42 @@ export function identityActions(
       if (eligibility.state !== "eligible" || eligibility.pubkey_hex !== pubkey)
         throw new Error("This identity cannot be re-paired right now.");
       const actionId = await verified("REPAIR");
-      const challenge = await post<Record<string, unknown>>("challenge", {
+      const reply = await post<Record<string, unknown>>("challenge", {
         origin,
         nostr_identity_action_id: actionId,
       });
-      if (challenge.origin !== origin)
+      const {
+        challenge_id,
+        nonce,
+        verification_code,
+        origin: challengeOrigin,
+        expires_at,
+      } = reply;
+      if (
+        typeof challenge_id !== "string" ||
+        !challenge_id ||
+        typeof nonce !== "string" ||
+        !nonce ||
+        typeof verification_code !== "string" ||
+        !verification_code ||
+        typeof challengeOrigin !== "string" ||
+        !challengeOrigin ||
+        typeof expires_at !== "string" ||
+        !expires_at
+      )
+        throw new Error("The identity challenge is incomplete. Start again.");
+      if (challengeOrigin !== origin)
         throw new Error("The identity challenge belongs to another site.");
-      // The native signer validates the full challenge and only uses the key in secure storage.
+      // Native accepts exactly these five fields and validates their contents.
+      // Response metadata must never be forwarded to its strict IPC decoder.
+      const challenge = {
+        challenge_id,
+        nonce,
+        verification_code,
+        origin: challengeOrigin,
+        expires_at,
+      };
+      // The native signer only uses the key in secure storage.
       ensure();
       const event = await invoke<{ pubkey: string }>(
         "identity_sign_builderlab_binding",

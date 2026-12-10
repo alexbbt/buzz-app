@@ -315,7 +315,21 @@ export function Welcome({
   const [linked, setLinked] = useState<string>();
   const [switchError, setSwitchError] = useState<string>();
   const [repairing, setRepairing] = useState(false);
-  const [repairError, setRepairError] = useState<string>();
+  const [repairError, setRepairError] = useState<{
+    attempt: SetupSnapshot;
+    message: string;
+  }>();
+  const repairGeneration = useRef(0);
+  const resetRepair = useCallback(() => {
+    repairGeneration.current++;
+    setRepairError(undefined);
+    setRepairing(false);
+  }, []);
+  useEffect(() => {
+    // A repair failure belongs to one setup snapshot, never the next attempt.
+    void progress;
+    resetRepair();
+  }, [progress, resetRepair]);
   // The communities that key owns; `undefined` until found, or when the list failed.
   const [owned, setOwned] = useState<readonly OwnedCommunity[]>();
   // The destinations saved to the account, read with the account check and
@@ -1161,6 +1175,7 @@ export function Welcome({
    */
   const backHoldingLink = () => leaveFor(true);
   const leaveFor = (holdLink: boolean, keyKept = keyLanding) => {
+    resetRepair();
     const link =
       holdLink && finding && fromLink.current
         ? { community: finding, code: inviteCode }
@@ -2195,36 +2210,58 @@ export function Welcome({
       ) : progress.status === "failed" ? (
         <Failure
           title="Couldn’t finish setup"
-          error={repairError ?? progress.error}
+          error={
+            repairError && repairError.attempt === progress
+              ? repairError.message
+              : progress.error
+          }
           reference={progress.reference}
           busy={repairing ? "read" : undefined}
           onRepair={
             viewer && reads.current?.repair && !session?.deviceBound
               ? () => {
                   const account = reads.current;
-                  if (!account?.repair || repairing) return;
+                  const attempt = setup.snapshot();
+                  if (
+                    !account?.repair ||
+                    repairing ||
+                    attempt.status !== "failed"
+                  )
+                    return;
+                  const generation = ++repairGeneration.current;
+                  const current = () =>
+                    mounted.current &&
+                    repairGeneration.current === generation &&
+                    reads.current === account &&
+                    setup.snapshot() === attempt;
                   setRepairing(true);
                   setRepairError(undefined);
                   void account
-                    .repair(
-                      viewer,
-                      () => mounted.current && reads.current === account,
-                    )
+                    .repair(viewer, current)
                     .then(
                       () => {
-                        if (mounted.current) void setup.retry();
+                        if (current()) {
+                          resetRepair();
+                          void setup.retry();
+                        }
                       },
                       (error: unknown) => {
-                        if (mounted.current)
-                          setRepairError(
-                            error instanceof Error
-                              ? error.message
-                              : "Could not re-pair this identity.",
-                          );
+                        if (current())
+                          setRepairError({
+                            attempt,
+                            message:
+                              error instanceof Error
+                                ? error.message
+                                : "Could not re-pair this identity.",
+                          });
                       },
                     )
                     .finally(() => {
-                      if (mounted.current) setRepairing(false);
+                      if (
+                        mounted.current &&
+                        repairGeneration.current === generation
+                      )
+                        setRepairing(false);
                     });
                 }
               : undefined
@@ -2246,7 +2283,10 @@ export function Welcome({
           onRetry={
             progress.unsupportedBackup || stuck
               ? undefined
-              : () => void setup.retry()
+              : () => {
+                  resetRepair();
+                  void setup.retry();
+                }
           }
           onContinue={
             progress.unsupportedBackup

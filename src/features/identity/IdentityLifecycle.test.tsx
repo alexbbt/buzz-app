@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -12,6 +13,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, it, vi } from "vitest";
 import { federatedFixture } from "../federated-identity/testing";
 import { IdentityLifecycle } from "./IdentityLifecycle";
+import { deferred } from "../../bundled/builderlab/test-helpers";
+import type { SessionSnapshot } from "../federated-identity/service";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 afterEach(() => {
@@ -27,7 +30,13 @@ const answer = (value: object, status = 200) => ({
   headers: {},
   body: JSON.stringify(value),
 });
-function fixture() {
+function fixture({
+  unpairWait,
+  retireWait,
+}: {
+  unpairWait?: Promise<void>;
+  retireWait?: Promise<void>;
+} = {}) {
   const h = federatedFixture();
   h.publish({ status: "signed-in" });
   let paired = true;
@@ -46,6 +55,7 @@ function fixture() {
       });
     writes.push({ route: route as string, body });
     if (route === "unpair") {
+      await unpairWait;
       paired = false;
       return answer({ state: "unpaired" });
     }
@@ -56,12 +66,29 @@ function fixture() {
         purpose: body.purpose,
         pubkey_hex: owner,
       });
+    if (route === "actions/status")
+      return answer({
+        state: "verified",
+        action_id: repairId,
+        purpose: "PERMANENT_RETIRE",
+        pubkey_hex: owner,
+      });
+    if (route === "retire") {
+      await retireWait;
+      paired = false;
+      return answer({
+        state: "completed",
+        action_id: repairId,
+        pubkey_hex: owner,
+      });
+    }
     throw new Error(`Unexpected route: ${route}`);
   });
   return { ...h, writes };
 }
-it("Unpair requires confirmation, keeps the device key, and offers explicit re-pair after success", async () => {
-  const h = fixture();
+it("Unpair requires confirmation and never offers browser cancellation while its request is pending", async () => {
+  const unpair = deferred<void>();
+  const h = fixture({ unpairWait: unpair.promise });
   render(<IdentityLifecycle federated={h.service} viewer={owner} />);
   await userEvent.click(
     await screen.findByRole("button", { name: "Unpair identity" }),
@@ -80,6 +107,12 @@ it("Unpair requires confirmation, keeps the device key, and offers explicit re-p
       name: "Unpair identity",
     }),
   );
+  expect(
+    screen.getByRole("button", { name: "Unpair identity" }),
+  ).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Cancel sign-in" })).toBeNull();
+  expect(screen.queryByText(/Finish.*sign-in.*browser/)).toBeNull();
+  await act(async () => unpair.resolve());
   expect(
     await screen.findByRole("button", { name: "Re-pair identity" }),
   ).toBeEnabled();
@@ -129,27 +162,63 @@ it("a freshness login into another account cannot replay the earlier Unpair conf
   ]);
 });
 
-it("an abandoned retirement login never retires the key", async () => {
-  const h = fixture();
-  vi.mocked(h.service.signIn).mockImplementation(async () =>
-    h.service.snapshot(),
-  );
-  render(<IdentityLifecycle federated={h.service} viewer={owner} />);
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Permanently retire identity" }),
-  );
-  expect(h.writes).toEqual([]);
-  await userEvent.click(
-    within(screen.getByRole("alertdialog")).getByRole("button", {
-      name: "Permanently retire",
-    }),
-  );
-  expect(await screen.findByRole("alert")).toBeInTheDocument();
-  expect(h.writes.map((entry) => entry.route)).toEqual(["actions/start"]);
-  expect(
-    await screen.findByRole("button", { name: "Unpair identity" }),
-  ).toBeEnabled();
-});
+it.each(["cancel", "finish"])(
+  "offers Cancel sign-in only during the actual retirement login (%s)",
+  async (choice) => {
+    const login = deferred<SessionSnapshot>();
+    const retire = deferred<void>();
+    const h = fixture({ retireWait: retire.promise });
+    vi.mocked(h.service.signIn).mockImplementation(async () => {
+      h.publish({ renewing: true });
+      return login.promise;
+    });
+    vi.mocked(h.service.cancelSignIn).mockImplementation(async () => {
+      h.publish({ renewing: false });
+      login.resolve(h.service.snapshot());
+    });
+    render(<IdentityLifecycle federated={h.service} viewer={owner} />);
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Permanently retire identity",
+      }),
+    );
+    expect(h.writes).toEqual([]);
+    await userEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Permanently retire",
+      }),
+    );
+    const cancel = await screen.findByRole("button", {
+      name: "Cancel sign-in",
+    });
+    if (choice === "cancel") {
+      await userEvent.click(cancel);
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      expect(h.writes.map((entry) => entry.route)).toEqual(["actions/start"]);
+      expect(
+        await screen.findByRole("button", { name: "Unpair identity" }),
+      ).toBeEnabled();
+    } else {
+      await act(async () =>
+        login.resolve(h.publish({ revision: "fresh", renewing: false })),
+      );
+      await waitFor(() => expect(h.writes.at(-1)?.route).toBe("retire"));
+      expect(
+        screen.queryByRole("button", { name: "Cancel sign-in" }),
+      ).toBeNull();
+      expect(screen.queryByText(/Finish.*sign-in.*browser/)).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Permanently retire identity" }),
+      ).toBeDisabled();
+      await act(async () => retire.resolve());
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("button", { name: "Permanently retire identity" }),
+        ).toBeNull(),
+      );
+    }
+  },
+);
 it("local-agent relink starts with no selection and approves only checked local keys", async () => {
   const h = fixture();
   h.request.mockImplementation(async (request) => {

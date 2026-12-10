@@ -1513,7 +1513,10 @@ describe("federatedBuilderlabAccount", () => {
           return answer(200, {
             challenge_id: "challenge",
             nonce: "nonce",
+            verification_code: "123456",
             origin: "https://t.example",
+            expires_at: "2030-01-01T00:00:00Z",
+            correlation_id: correlationId,
           });
         }
         if (path.endsWith("/verify")) {

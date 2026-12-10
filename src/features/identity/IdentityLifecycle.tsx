@@ -164,7 +164,10 @@ export function IdentityLifecycle({
       }
     }
   }
-  if (!available || (!caps && !busy && !message && !error)) return null;
+  const signingIn =
+    busy && (session?.status === "signing-in" || session?.renewing === true);
+  if ((!available && !signingIn) || (!caps && !busy && !message && !error))
+    return null;
   const labels = publicKeyLabels(agents.map((agent) => agent.pubkey));
   return (
     <section aria-label="Account identity">
@@ -248,10 +251,10 @@ export function IdentityLifecycle({
               )}
             </div>
           )}
-        {busy && (
+        {signingIn ? (
           <div role="status">
             <p>
-              Finish any sign-in in your browser. Buzz will check it before
+              Finish sign-in in your browser. Buzz will check it before
               continuing.
             </p>
             <Button
@@ -261,7 +264,9 @@ export function IdentityLifecycle({
               Cancel sign-in
             </Button>
           </div>
-        )}
+        ) : busy ? (
+          <p role="status">Completing identity action…</p>
+        ) : null}
         {message && <p role="status">{message}</p>}
         {error && <p role="alert">{error}</p>}
         {needsFreshSignIn && (

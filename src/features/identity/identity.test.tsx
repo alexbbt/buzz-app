@@ -11386,6 +11386,62 @@ it("a sign-in from the landing a failed setup left, whose account has no key, li
   identity.dispose();
 });
 
+it.each(["retry", "switch account"])(
+  "does not reuse a failed re-pair message after a later setup failure (%s)",
+  async (next) => {
+    keyOnDevice(viewer, false);
+    let reason = "The initial link request failed.";
+    const bind = async () => {
+      throw new Error(reason);
+    };
+    const account: AccountFor = (...args) => ({
+      ...unlinkedWith(bind)(...args),
+      repair: async () => {
+        throw new Error("The repair request failed.");
+      },
+    });
+    const identity = createIdentity();
+    const user = userEvent.setup();
+    render(
+      <Welcome
+        identity={identity}
+        communities={communitiesFor(identity)}
+        invites={invites}
+        account={account}
+        connect={vi.fn().mockResolvedValue(credential)}
+      >
+        <p>Signed in</p>
+      </Welcome>,
+    );
+    await user.click(await screen.findByRole("button", { name: SIGN_IN }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(reason);
+    await user.click(screen.getByRole("button", { name: "Re-pair identity" }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "The repair request failed.",
+      ),
+    );
+    reason = "The next link request failed.";
+    if (next === "retry")
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+    else {
+      await user.click(
+        screen.getByRole("button", { name: "Use a different account" }),
+      );
+      await user.click(
+        await screen.findByRole("button", { name: SESSION_SIGN_IN }),
+      );
+    }
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(reason),
+    );
+    expect(screen.getByRole("alert")).not.toHaveTextContent(
+      "The repair request failed.",
+    );
+    identity.dispose();
+  },
+);
+
 it("a failed setup with a key leaves through Use a different account to the landing, which continues without signing in, and the next launch opens the app", async () => {
   keyOnDevice(viewer, false);
   const bind = vi.fn((_pubkey: string) =>

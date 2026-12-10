@@ -19,7 +19,7 @@ let paired = true;
 let repaired = false;
 let approved = false;
 let purpose: string | undefined;
-let finishLogin: (() => void) | undefined;
+let finishLogin: ((complete: boolean) => void) | undefined;
 let state: SessionSnapshot = {
   status: "signed-in",
   authority: {
@@ -56,15 +56,21 @@ const federated: FederatedIdentity = {
     };
   },
   async signIn(_options?: SignInOptions) {
-    await new Promise<void>((resolve) => {
+    state = { ...state, renewing: true };
+    publish();
+    const completed = await new Promise<boolean>((resolve) => {
       finishLogin = resolve;
     });
-    state = { ...state, revision: crypto.randomUUID() };
+    state = {
+      ...state,
+      renewing: false,
+      ...(completed ? { revision: crypto.randomUUID() } : {}),
+    };
     publish();
     return state;
   },
   async cancelSignIn() {
-    finishLogin?.();
+    finishLogin?.(false);
     finishLogin = undefined;
   },
   async signInLink() {
@@ -111,8 +117,11 @@ const federated: FederatedIdentity = {
     if (route === "challenge")
       return response({
         origin: "https://identity.example",
-        challenge_id: "example",
-        nonce: "example",
+        challenge_id: actionId,
+        nonce: "a".repeat(43),
+        verification_code: "123456",
+        expires_at: "2030-01-01T00:00:00Z",
+        correlation_id: "example-request",
       });
     if (route === "verify") {
       paired = repaired = true;
@@ -163,7 +172,7 @@ function Fixture() {
         </Button>
         <Button
           onClick={() => {
-            finishLogin?.();
+            finishLogin?.(true);
             finishLogin = undefined;
           }}
         >
