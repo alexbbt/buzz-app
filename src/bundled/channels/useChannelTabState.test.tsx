@@ -1785,3 +1785,35 @@ test("a thread opened behind the person's choice keeps an emptied side pane clos
   expect(h.result.current.paneOpen).toBe(false);
   expect(h.result.current.mainSelected).toBe("thread:alpha:first");
 });
+
+test("a thread opened behind the person's choice leaves the side tab shown in place of a gone selection", () => {
+  const session = {} as RelaySession;
+  const h = renderHook(() => useChannelTabState(session, "alpha"));
+  const pins: PanelOpening = {
+    channelId: "alpha",
+    panel: { key: "pins" } as RegisteredPanel,
+    target: "alpha-pins",
+  };
+  act(() => h.result.current.setEntries([pins]));
+  act(() =>
+    h.result.current.enterVisit("first:thread", {
+      channelId: "alpha",
+      messageId: "first",
+      rootId: "first",
+    }),
+  );
+  expect(h.result.current.selected).toBe("thread:alpha:first");
+  // While a page decides on the next thread, the person moves the selected
+  // side tab to main; the side pane falls back to Pins.
+  act(() => h.result.current.moveTab("thread:alpha:first", "main", 0));
+  act(() =>
+    h.result.current.enterVisit("held:thread", {
+      channelId: "alpha",
+      messageId: "held",
+      rootId: "held",
+      behind: true,
+    }),
+  );
+  expect(h.result.current.selected).toBe(panelTabId(pins));
+  expect(h.result.current.mainSelected).toBe("thread:alpha:first");
+});

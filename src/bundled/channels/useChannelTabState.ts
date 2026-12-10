@@ -778,7 +778,9 @@ export function useChannelTabState(
         if (routed?.behind)
           return {
             ...entered,
-            selected: state.selected,
+            // The side tab shown now, which may be a fallback for a selection
+            // that is gone.
+            selected: sideSelection(state) || state.selected,
             mainSelected: state.mainSelected,
             paneOpen:
               (thread?.pane ?? threadTabPane()) === "side" && sideEmpty(state)
@@ -1097,19 +1099,21 @@ export function useChannelTabState(
     () => snapshot()[key]?.mainSelected,
     [key, snapshot],
   );
-  const getPaneOpen = useCallback(
-    () => snapshot()[key]?.paneOpen ?? empty.paneOpen,
-    [key, snapshot],
-  );
+  // Whether the side pane shows anything: open, and with something in it.
+  const getPaneShown = useCallback(() => {
+    const current = snapshot()[key] ?? empty;
+    return current.paneOpen && !sideEmpty(current);
+  }, [key, snapshot]);
   // Workspace callbacks list this object as a dependency; a fresh object per
   // render would recreate them and re-render every memoized message row.
   return useMemo(
     () => ({
       ...state,
+      paneShown: state.paneOpen && !sideEmpty(state),
       // Synchronous actions need the selection before React rerenders.
       getSelected,
       getMainSelected,
-      getPaneOpen,
+      getPaneShown,
       threadVisits,
       detailVisits,
       setEntries,
@@ -1136,7 +1140,7 @@ export function useChannelTabState(
       state,
       getSelected,
       getMainSelected,
-      getPaneOpen,
+      getPaneShown,
       threadVisits,
       detailVisits,
       setEntries,

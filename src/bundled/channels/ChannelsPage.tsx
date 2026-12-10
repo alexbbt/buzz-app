@@ -1973,7 +1973,7 @@ function ChannelWorkspace({
   const heldSelection = useRef<{
     side: string;
     main: string | undefined;
-    paneOpen: boolean;
+    paneShown: boolean;
   }>(undefined);
   const supersededThread = useRef<PageNavigation>(undefined);
   // A thread chosen in this conversation and offered to pages first.
@@ -2067,7 +2067,7 @@ function ChannelWorkspace({
         heldSelection.current = {
           side: tabState.getSelected(),
           main: tabState.getMainSelected(),
-          paneOpen: tabState.getPaneOpen(),
+          paneShown: tabState.getPaneShown(),
         };
         setHeldThread(navigation);
       }
@@ -2277,7 +2277,7 @@ function ChannelWorkspace({
     tabState.setPaneOpen,
     tabState.getSelected,
     tabState.getMainSelected,
-    tabState.getPaneOpen,
+    tabState.getPaneShown,
     handoff?.activityAgent,
     currentId,
     panels,
@@ -2294,7 +2294,7 @@ function ChannelWorkspace({
       !from ||
       (tabState.selected === from.side &&
         tabState.mainSelected === from.main &&
-        tabState.paneOpen === from.paneOpen)
+        tabState.paneShown === from.paneShown)
     )
       return;
     // The person chose another tab while pages were offered the thread: no
@@ -2307,7 +2307,7 @@ function ChannelWorkspace({
     heldThread,
     tabState.selected,
     tabState.mainSelected,
-    tabState.paneOpen,
+    tabState.paneShown,
     releaseThread,
   ]);
   const mounted = useRef(false);

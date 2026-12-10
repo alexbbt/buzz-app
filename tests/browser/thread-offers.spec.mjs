@@ -308,6 +308,58 @@ test.describe("Side-pane thread placement", () => {
     await expect(tab(/Thread root 0/)).toHaveAttribute("aria-selected", "true");
   });
 
+  test.describe("with a side launcher", () => {
+    test.use({
+      enabledPlugins: ["fixture.message-link", "fixture.side-panel"],
+    });
+
+    test("a side panel launched while a page decides ends the offer, though the emptied pane was still flagged open", async ({
+      page,
+      app,
+    }) => {
+      await open(page, app);
+      const [first, second] = roots(app);
+      const tabs = page.getByRole("tablist", { name: "Panel tabs" });
+      await decline(page);
+      await activate(viewThread(page, first));
+      await expect(
+        tabs.getByRole("tab", { name: /Thread root 0/ }),
+      ).toHaveAttribute("aria-selected", "true");
+      // Closing the last side tab empties the pane.
+      await page
+        .locator(
+          '.buzz-tabs-item:has([role="tab"][aria-selected="true"]) > button:not([role="tab"])',
+        )
+        .click();
+      await expect(
+        tabs.getByRole("tab", { name: /Thread root 0/ }),
+      ).toHaveCount(0);
+      await page.evaluate(() => {
+        delete window.fixtureMessageLinks.release;
+        window.fixtureMessageLinks.mode = "hold";
+      });
+      await activate(viewThread(page, second));
+      await expect
+        .poll(() => page.evaluate(() => !!window.fixtureMessageLinks.release))
+        .toBe(true);
+      await page
+        .getByRole("button", { name: "Toggle side panel fixture", exact: true })
+        .click();
+      expect(
+        await page.evaluate(() => window.fixtureMessageLinks.signal.aborted),
+      ).toBe(true);
+      await page.evaluate(() => window.fixtureMessageLinks.release());
+      await expect.poll(async () => (await state(page)).status).toBe("opened");
+      await expect(destination(page)).toHaveCount(0);
+      await expect(
+        page.getByRole("region", { name: "Side fixture panel", exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("textbox", { name: "Reply to thread", exact: true }),
+      ).not.toBeFocused();
+    });
+  });
+
   test("a declined thread opens in its tab as a choice does, and Reply opens it at once", async ({
     page,
     app,
