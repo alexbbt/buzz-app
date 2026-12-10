@@ -221,6 +221,10 @@ function carryBackoff(failures: number, random: () => number) {
   );
 }
 
+/** The move has not happened yet, and can run now. */
+const due = (source: CarryoverSource, store: ActivityStore) =>
+  !store.snapshot().carried && !!readyMutes(source, store);
+
 /** Whether the move may go on: true when evidence is ready, or has stayed
  * unready for `CARRY_EVIDENCE_ATTEMPTS` attempts in a row. */
 function evidenceWait() {
@@ -256,7 +260,7 @@ export function createCarryover(
       ? carryBackoff(evidence.unready() - 1, random)
       : carryBackoff(failures++, random);
   async function attempt() {
-    if (store.snapshot().carried || !readyMutes(source, store)) return;
+    if (!due(source, store)) return;
     const moved = await move(source, store, evidence.proceed);
     if (moved === true || closed) return;
     waiting = setTimeout(() => {
