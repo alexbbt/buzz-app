@@ -51,6 +51,8 @@ function renderer(
     conversation: { registerMessage },
     panels: { register: vi.fn() },
     host: {},
+    pages: { register: vi.fn() },
+    federatedIdentity: { apiAvailable: false },
     relay: {
       snapshot: () => ({
         status: "ready",

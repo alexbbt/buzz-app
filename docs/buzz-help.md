@@ -656,6 +656,11 @@ the decision; agents can read recent decisions with `smart_routing_log`.
   setups you started.
 - **Settings → Security** and **Settings → External apps** list connections and
   revoke them.
+- **Webhooks** post another service's events, such as PagerDuty incidents,
+  into channels as cards. Where a community runs a webhook gateway, the
+  **Webhooks** page creates a webhook and shows its URL, and the **Webhooks**
+  button in a channel's header chooses which integrations post there and
+  filters them. The page appears only when your build has a sign-in server.
 
 ## Troubleshooting
 

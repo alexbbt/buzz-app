@@ -1,12 +1,22 @@
 import type { Context } from "@deepseek-ai/cordis";
 import { parseCardLayout } from "./card-layout";
+import { agentKeys } from "./agent-keys";
 import { channelSubscriptions } from "./ChannelSubscriptions";
+import { registerWhereGatewayAdvertised } from "./gated-page";
 import { DatadogMessage, LayoutMessage, PagerDutyMessage } from "./Cards";
 import { parseMonitorMessage } from "./datadog";
 import { fromIntegrationSource } from "./message-data";
 import { parseIncidentMessage } from "./pagerduty";
+import { webhookSettings } from "./WebhookSettings";
 
-export const inject = ["conversation", "relay", "panels", "host"];
+export const inject = [
+  "conversation",
+  "relay",
+  "panels",
+  "host",
+  "pages",
+  "federatedIdentity",
+];
 export function apply(ctx: Context) {
   const trusted = fromIntegrationSource(ctx.relay);
   ctx.conversation.registerMessage({
@@ -39,4 +49,16 @@ export function apply(ctx: Context) {
     channelPlacement: "side",
     component: subscriptions.Panel,
   });
+  if (ctx.federatedIdentity.apiAvailable)
+    registerWhereGatewayAdvertised(ctx, ctx.host, {
+      id: "webhooks",
+      title: "Webhooks",
+      primary: true,
+      placement: "topbar",
+      component: webhookSettings({
+        relay: ctx.relay,
+        host: ctx.host,
+        keys: agentKeys(ctx.federatedIdentity),
+      }),
+    });
 }
