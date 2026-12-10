@@ -405,15 +405,20 @@ function ReminderSections({
               value: item.value,
               label: item.label,
               ...(item.dot ? { icon: <LabelDot label={item.dot} /> } : {}),
-              // The space keeps the count apart from the label when read aloud.
-              trailing: (
-                <>
-                  {" "}
-                  <span className="text-caption text-subtle">
-                    {counts[item.value] ?? 0}
-                  </span>
-                </>
-              ),
+              // Completed only grows, so it shows no count. The space keeps
+              // the count apart from the label when read aloud.
+              ...(item.value !== "completed"
+                ? {
+                    trailing: (
+                      <>
+                        {" "}
+                        <span className="text-caption text-subtle">
+                          {counts[item.value] ?? 0}
+                        </span>
+                      </>
+                    ),
+                  }
+                : {}),
             }))}
           />
         </div>

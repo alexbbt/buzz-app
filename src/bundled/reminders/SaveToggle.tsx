@@ -3,7 +3,7 @@ import type { ChannelMessage } from "../../features/relay/contracts";
 import type { RelaySession } from "../../features/relay/session";
 import { Button } from "../../shared/design-system/ui/Button";
 import { Dialog } from "../../shared/design-system/ui/Dialog";
-import { messageTarget, savedForMessages } from "./model";
+import { closedForMessage, messageTarget, savedForMessages } from "./model";
 
 const FAILED = {
   save: "The message could not be saved",
@@ -24,7 +24,7 @@ export function SaveToggle({
   message: ChannelMessage;
   session: RelaySession;
   close(): void;
-  /** Runs after a new save lands, with its id. */
+  /** Runs after a save lands with no label, new or reopened, with its id. */
   onSaved?: (id: string) => void;
   markUnread?: boolean;
 }) {
@@ -47,9 +47,14 @@ export function SaveToggle({
       else {
         // Already saved, by this activation or before it, counts as done.
         if (!saved().length) {
+          // A message done or dismissed before reopens its item, label and
+          // all, so it never shows twice.
+          const closed = closedForMessage(reminders.snapshot(), message.id);
+          let id = closed?.id;
+          if (id) await reminders.restore(id);
           // Awaited first: an optional call skips its arguments when unset.
-          const id = await reminders.create(messageTarget(message));
-          onSaved?.(id);
+          else id = await reminders.create(messageTarget(message));
+          if (closed?.label === undefined) onSaved?.(id);
         }
         step = "unread";
         if (markUnread)

@@ -9,6 +9,7 @@ import { Input } from "../../shared/design-system/ui/Input";
 import { Textarea } from "../../shared/design-system/ui/Textarea";
 import {
   CUSTOM_DEFAULT_TIME,
+  closedForMessage,
   TIME_PRESETS,
   customDefaultDate,
   formatDue,
@@ -30,7 +31,7 @@ export function RemindDialog({
   message: ChannelMessage;
   session: RelaySession;
   close(): void;
-  /** Runs after a new save lands, with its id. */
+  /** Runs after a save lands with no label, new or reopened, with its id. */
   onSaved?: (id: string) => void;
 }) {
   const fields = useRef<HTMLDivElement>(null);
@@ -43,13 +44,16 @@ export function RemindDialog({
   const custom = parseCustomDateTime(date, time);
   const problem = custom === null ? customTimeProblem(date, time) : undefined;
   const preset = TIME_PRESETS.find((item) => item.label === when);
-  // Only for the form: a note goes with a new save, so it shows when the
-  // message wasn't saved as the dialog opened. Submit reads the list again.
-  const [savedAtOpen] = useState(
-    () =>
-      !!session.reminders &&
-      savedForMessages(session.reminders.snapshot()).has(message.id),
-  );
+  // Only for the form: a note goes with a new item, so it shows when the
+  // message had none as the dialog opened. Submit reads the list again.
+  const [hadItemAtOpen] = useState(() => {
+    const state = session.reminders?.snapshot();
+    return (
+      !!state &&
+      (savedForMessages(state).has(message.id) ||
+        !!closedForMessage(state, message.id))
+    );
+  });
   const submit = async (notBefore: number) => {
     const reminders = session.reminders;
     if (!reminders || pending) return;
@@ -57,14 +61,20 @@ export function RemindDialog({
     setError(undefined);
     // Read now: the item may have been saved, completed or dismissed since
     // the dialog opened.
-    const saved = savedForMessages(reminders.snapshot()).get(message.id);
+    const state = reminders.snapshot();
+    const saved = savedForMessages(state).get(message.id);
+    const closed = closedForMessage(state, message.id);
     try {
       // A message saved already gets the due time, not a second entry.
       if (saved?.length)
         await Promise.all(
           saved.map(({ id }) => reminders.snooze(id, notBefore)),
         );
-      else {
+      // One done or dismissed before reopens at the due time, in one write.
+      else if (closed) {
+        await reminders.snooze(closed.id, notBefore);
+        if (closed.label === undefined) onSaved?.(closed.id);
+      } else {
         const id = await reminders.create(
           messageTarget(message),
           notBefore,
@@ -167,7 +177,7 @@ export function RemindDialog({
             )}
           </>
         )}
-        {!savedAtOpen && (
+        {!hadItemAtOpen && (
           <Field label="Note (optional)">
             <Textarea
               placeholder="What do you want to follow up on?"

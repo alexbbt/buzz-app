@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { Reminder } from "../../features/relay/reminders";
 import {
   MAX_DELAY_MS,
+  closedForMessage,
+  completedItems,
   TIME_PRESETS,
   countDue,
   customDefaultDate,
@@ -145,6 +147,42 @@ describe("saved groups", () => {
   it("lists done and dismissed items under Completed, newest first", () => {
     expect(ids("completed")).toEqual([["Completed", ["dismissed", "done"]]]);
     expect(savedGroups([], NOW, "all")).toEqual([]);
+  });
+
+  it("keeps one Completed entry per message, and none once it is saved again", () => {
+    const closes = [
+      reminder({
+        id: "old",
+        status: "done",
+        createdAt: 1,
+        target: target("m"),
+      }),
+      reminder({
+        id: "new",
+        status: "cancelled",
+        createdAt: 2,
+        target: target("m"),
+      }),
+      reminder({
+        id: "other",
+        status: "done",
+        createdAt: 3,
+        target: target("n"),
+      }),
+    ];
+    const state = {
+      status: "ready",
+      hydrated: true,
+      reminders: closes,
+    } as const;
+    expect(completedItems(closes).map((r) => r.id)).toEqual(["other", "new"]);
+    expect(closedForMessage(state, "m")?.id).toBe("new");
+    const reopened = [
+      ...closes,
+      reminder({ id: "again", createdAt: 4, target: target("n") }),
+    ];
+    expect(completedItems(reopened).map((r) => r.id)).toEqual(["new"]);
+    expect(savedCounts(reopened).completed).toBe(1);
   });
 });
 

@@ -54,8 +54,7 @@ test("Space completes a due item, moves focus to the next row, and updates Compl
     .click();
   await expect(page.getByRole("region", { name: "Due now" })).toHaveCount(0);
   await later.getByRole("checkbox").first().click();
-  const completed = page.getByRole("tab", { name: /^Completed/ });
-  await expect(completed).toHaveAccessibleName("Completed 2");
+  const completed = page.getByRole("tab", { name: "Completed", exact: true });
   // Keyboard completion is immediate and focus stays on another actionable row.
   await later.getByRole("checkbox").first().focus();
   await page.keyboard.press("Space");
@@ -67,6 +66,9 @@ test("Space completes a due item, moves focus to the next row, and updates Compl
   await expect(
     page.getByRole("region", { name: "Later", exact: true }),
   ).toHaveCount(0);
-  await expect(completed).toHaveAccessibleName("Completed 5");
+  await completed.click();
+  await expect(
+    page.getByRole("region", { name: "Completed" }).getByRole("listitem"),
+  ).toHaveCount(5);
   expect(errors).toEqual([]);
 });

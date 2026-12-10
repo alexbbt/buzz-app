@@ -144,7 +144,7 @@ it("lists done and dismissed items newest first under Completed", async () => {
     }),
   ).toHaveAccessibleDescription("overdue item Overdue · 1 minute ago");
   expect(screen.queryByText("newer done")).toBeNull();
-  fireEvent.click(screen.getByRole("tab", { name: "Completed 3" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Completed" }));
   expect(screen.queryByText("overdue item")).toBeNull();
   const done = screen.getByRole("region", { name: "Completed" });
   const rows = within(done).getAllByRole("listitem");
@@ -257,7 +257,7 @@ it("shows a note-only reminder without an open action", () => {
     within(row).queryByRole("button", { name: /^Open message/ }),
   ).toBeNull();
   // A finished note has nothing to open, but can still be restored.
-  fireEvent.click(screen.getByRole("tab", { name: "Completed 1" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Completed" }));
   const done = within(
     screen.getByRole("region", { name: "Completed" }),
   ).getByRole("listitem");
@@ -467,7 +467,7 @@ const hint =
 it("says the list is caught up when only completed items exist", () => {
   page([reminder("finished", "done", 1)]);
   expect(screen.getByText("You're all caught up")).toBeVisible();
-  expect(screen.getByRole("tab", { name: "Completed 1" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Completed" })).toBeVisible();
 });
 
 it("filters by label, leaving unlabeled items under All", async () => {
@@ -507,7 +507,7 @@ it("restores a dismissed item from Completed", async () => {
     subscribe: () => () => {},
     restore,
   } as unknown as Reminders);
-  await user.click(screen.getByRole("tab", { name: "Completed 1" }));
+  await user.click(screen.getByRole("tab", { name: "Completed" }));
   await user.click(screen.getByRole("button", { name: "More actions: Ada" }));
   await user.click(await screen.findByRole("menuitem", { name: "Restore" }));
   expect(restore).toHaveBeenCalledWith("dismissed");

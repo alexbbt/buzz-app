@@ -26,7 +26,7 @@ const state = (saved: boolean) => ({
     : [],
 });
 
-it("saves an unsaved message once, and removes a saved one", async () => {
+it("saves an unsaved message once, reopens a closed one, and removes a saved one", async () => {
   const create = vi.fn(async () => {});
   const cancel = vi.fn(async () => {});
   const close = vi.fn();
@@ -55,6 +55,43 @@ it("saves an unsaved message once, and removes a saved one", async () => {
     />,
   );
   await waitFor(() => expect(cancel).toHaveBeenCalledExactlyOnceWith("r1"));
+  cleanup();
+  // Done before: the same item reopens, label and all, never a second entry.
+  const restore = vi.fn(async () => {});
+  const onSaved = vi.fn();
+  render(
+    <SaveToggle
+      message={message}
+      session={sessionWith({
+        create,
+        restore,
+        snapshot: () => ({
+          ...state(false),
+          reminders: [
+            {
+              id: "r0",
+              status: "done",
+              createdAt: 1,
+              target: { eventId: "m" },
+            },
+            {
+              id: "r2",
+              status: "cancelled",
+              createdAt: 2,
+              target: { eventId: "m" },
+              label: "bookmark",
+            },
+          ],
+        }),
+      })}
+      close={close}
+      onSaved={onSaved}
+    />,
+  );
+  await waitFor(() => expect(restore).toHaveBeenCalledExactlyOnceWith("r2"));
+  // Its label stands: only an unlabeled save is sent to be filed.
+  expect(onSaved).not.toHaveBeenCalled();
+  expect(create).toHaveBeenCalledOnce();
 });
 
 it("explains a failed save, and Try again finishes it rather than undoing it", async () => {

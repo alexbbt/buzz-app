@@ -66,6 +66,13 @@ export function savedForMessages(state: RemindersState) {
   return saved;
 }
 
+/** The newest done or dismissed item for a message: saving the message again
+ * reopens it, so each message keeps one entry and its label. */
+export const closedForMessage = (state: RemindersState, messageId: string) =>
+  completedItems(state.reminders).find(
+    (reminder) => reminder.target?.eventId === messageId,
+  );
+
 /** Characters of message text a saved item keeps: about 45 words, enough
  * for three lines on the Saved page. */
 export const PREVIEW_LIMIT = 320;
@@ -124,15 +131,34 @@ export type ReminderGroup = Readonly<{ label: string; reminders: Reminder[] }>;
 
 const closed = (reminder: Reminder) => reminder.status !== "pending";
 
+/** Done and dismissed items, newest first, one per message: older closes of
+ * the same message, and messages saved again, stay out of Completed. */
+export function completedItems(reminders: readonly Reminder[]) {
+  const open = new Set<string>();
+  for (const reminder of reminders)
+    if (!closed(reminder) && reminder.target) open.add(reminder.target.eventId);
+  const seen = new Set<string>();
+  return reminders
+    .filter(closed)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .filter((reminder) => {
+      const message = reminder.target?.eventId;
+      if (message === undefined) return true;
+      if (open.has(message) || seen.has(message)) return false;
+      seen.add(message);
+      return true;
+    });
+}
+
 /** How many items each filter shows. */
 export function savedCounts(reminders: readonly Reminder[]) {
-  const counts: Record<SavedFilter, number> = { all: 0, completed: 0 };
+  const counts: Record<SavedFilter, number> = {
+    all: 0,
+    completed: completedItems(reminders).length,
+  };
   for (const label of DEFAULT_LABELS) counts[label.id] = 0;
   for (const reminder of reminders) {
-    if (closed(reminder)) {
-      counts.completed = (counts.completed ?? 0) + 1;
-      continue;
-    }
+    if (closed(reminder)) continue;
     counts.all = (counts.all ?? 0) + 1;
     const label = labelOf(reminder);
     if (label) counts[label.id] = (counts[label.id] ?? 0) + 1;
@@ -143,7 +169,7 @@ export function savedCounts(reminders: readonly Reminder[]) {
 /**
  * The groups a filter shows. Pending items split into Due now (oldest due
  * first) and Later: scheduled ones soonest first, then undated ones newest
- * first. Completed lists done and dismissed items, newest first.
+ * first. Completed lists done and dismissed items as `completedItems` does.
  */
 export function savedGroups(
   reminders: readonly Reminder[],
@@ -154,9 +180,7 @@ export function savedGroups(
     return [
       {
         label: "Completed",
-        reminders: reminders
-          .filter(closed)
-          .sort((a, b) => b.createdAt - a.createdAt),
+        reminders: completedItems(reminders),
       },
     ].filter((group) => group.reminders.length);
   const due: Reminder[] = [];

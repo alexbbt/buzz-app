@@ -375,45 +375,50 @@ it("stays open after a stray outside click", async () => {
   expect(close).not.toHaveBeenCalled();
 });
 
-it("sets the due time on a message saved already instead of saving it twice", async () => {
+it("sets the due time on a message saved or closed already instead of saving it twice", async () => {
   const create = vi.fn(async () => {});
   const snooze = vi.fn(async () => {});
-  const saved = {
-    id: "r1",
-    status: "pending",
-    createdAt: 1,
-    target: { eventId: "m", channelId: "c" },
-  };
-  render(
-    <RemindDialog
-      message={
-        {
-          id: "m",
-          channelId: "c",
-          authorId: "a",
-          content: "x",
-        } as ChannelMessage
-      }
-      session={
-        {
-          reminders: {
-            create,
-            snooze,
-            snapshot: () => ({
-              status: "ready",
-              hydrated: true,
-              reminders: [saved],
-            }),
-          },
-        } as unknown as RelaySession
-      }
-      close={() => {}}
-    />,
-  );
-  expect(screen.queryByLabelText("Note (optional)")).toBeNull();
-  await userEvent
-    .setup()
-    .click(screen.getByRole("button", { name: "Set reminder" }));
-  expect(snooze).toHaveBeenCalledExactlyOnceWith("r1", expect.any(Number));
+  // A pending item gets the due time; a done one reopens at it.
+  for (const status of ["pending", "done"]) {
+    cleanup();
+    snooze.mockClear();
+    const item = {
+      id: "r1",
+      status,
+      createdAt: 1,
+      target: { eventId: "m", channelId: "c" },
+    };
+    render(
+      <RemindDialog
+        message={
+          {
+            id: "m",
+            channelId: "c",
+            authorId: "a",
+            content: "x",
+          } as ChannelMessage
+        }
+        session={
+          {
+            reminders: {
+              create,
+              snooze,
+              snapshot: () => ({
+                status: "ready",
+                hydrated: true,
+                reminders: [item],
+              }),
+            },
+          } as unknown as RelaySession
+        }
+        close={() => {}}
+      />,
+    );
+    expect(screen.queryByLabelText("Note (optional)")).toBeNull();
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Set reminder" }));
+    expect(snooze).toHaveBeenCalledExactlyOnceWith("r1", expect.any(Number));
+  }
   expect(create).not.toHaveBeenCalled();
 });
