@@ -87,7 +87,7 @@ export function useOwnerWelcome({
     followProviderName(scope, agent);
     const unchanged = holdBestie(session, scope, agent);
     void (async () => {
-      const { claimed, greeted, unclaimed } = await welcome
+      const { claimed, claimedChat, unclaimed } = await welcome
         .enqueue({
           pubkey: agent,
           community: wssOrigin(community),
@@ -97,7 +97,7 @@ export function useOwnerWelcome({
         .then(
           (claim) => ({
             claimed: claim.agent,
-            greeted: claim.agent === agent ? claim.channel : channel,
+            claimedChat: claim.channel,
             unclaimed: false,
           }),
           (reason: unknown) => {
@@ -105,11 +105,12 @@ export function useOwnerWelcome({
             if (!adopted) throw reason;
             return {
               claimed: adopted.pubkey,
-              greeted: channel,
+              claimedChat: undefined,
               unclaimed: true,
             };
           },
         );
+      const greeted = claimed === agent ? (claimedChat ?? channel) : channel;
       // Done once this device converged on the claimed DM or first agent.
       // Otherwise a later visit asks again: the provider keeps one claim, so
       // repeating is safe.
@@ -131,6 +132,7 @@ export function useOwnerWelcome({
         if (!unchanged()) throw new Error("The Bestie changed.");
         // Not greeted yet, so its own DM asks for the greeting.
         if (unclaimed) rememberFirstAgent(scope, claimed);
+        if (claimedChat) rememberWelcomedChat(scope, claimed, claimedChat);
         await chooseDefaultAgent(session, scope, claimed);
       }
       rememberWelcomedChat(scope, agent, greeted);

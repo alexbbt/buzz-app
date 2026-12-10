@@ -821,6 +821,28 @@ describe("a first hosted agent", () => {
     expect(f.enqueue).not.toHaveBeenCalled();
   });
 
+  it("shows the DM another device's claimed agent greeted, not its newer one", async () => {
+    const f = await hostedFirst();
+    const greetedDM = "55555555-5555-4555-8555-555555555555";
+    f.addDM(fizz, greetedDM, [["created_at", "1600000000"]]);
+    f.addDM(fizz, fizzDM, [["created_at", "1700000000"]]);
+    f.enqueue.mockResolvedValue({
+      agent: fizz,
+      channel: greetedDM,
+      state: "sent",
+    });
+    const user = userEvent.setup();
+    f.mount();
+    await user.type(
+      await screen.findByRole("textbox", { name: "Message Fizz" }),
+      "Morning",
+    );
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() =>
+      expect(f.send).toHaveBeenCalledWith(greetedDM, "Morning", [], []),
+    );
+  });
+
   it("moves to the agent another device already claimed", async () => {
     const f = await hostedFirst();
     f.enqueue.mockResolvedValue({

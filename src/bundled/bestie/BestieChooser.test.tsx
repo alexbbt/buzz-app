@@ -19,6 +19,7 @@ import {
 } from "../../features/solo/default-agent";
 import { useFirstAgentWelcome } from "./FirstAgentWelcome";
 import { BestieChooser } from "./BestieChooser";
+import { welcomedChat } from "./chat";
 import { FIRST_AGENT_NAME, ONBOARDING_INSTRUCTIONS } from "./onboarding";
 
 vi.mock("../agents/AgentCreateDialog", () => ({
@@ -444,6 +445,8 @@ it("opens the agent another device claimed, even if it appears only on a later r
   await waitFor(() =>
     expect(f.session.mainAgent?.write).toHaveBeenCalledWith(pollen),
   );
+  // Its greeting is in the claimed DM, which Bestie prefers once it verifies.
+  expect(welcomedChat(scope, pollen)).toBe(claim.channel);
 });
 
 it("saves the agent another device won the first-agent reservation with, once it appears, without asking again", async () => {

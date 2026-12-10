@@ -25,6 +25,7 @@ import {
   selectableAfterRefresh,
   WELCOME_TIMEOUT_MS,
 } from "./owner-welcome";
+import { rememberWelcomedChat } from "./chat";
 import { EmptyBestieAvatar } from "./EmptyBestieAvatar";
 
 const message = (reason: unknown) =>
@@ -147,6 +148,7 @@ export function BestieChooser({
       if (claim)
         return {
           agent: claim.agent,
+          channel: claim.channel,
           here: await selectableAfterRefresh(session, claim.agent).catch(
             () => false,
           ),
@@ -168,6 +170,7 @@ export function BestieChooser({
   ) => {
     if (!claimed) return false;
     followProviderName(scope, claimed.agent);
+    rememberWelcomedChat(scope, claimed.agent, claimed.channel);
     reserve(claimed.agent, confirmed);
     if (!claimed.here) setError(anotherDevice);
     // A Bestie chosen or removed meanwhile is newer, and stays.
