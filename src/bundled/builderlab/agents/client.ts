@@ -36,6 +36,9 @@ export type RemoteAgent = Readonly<{
   createdAt?: number;
   /** One its owner shares with groups, rather than keeps for themself. */
   shared?: true;
+  /** False for a shared agent its caller manages but didn't register: the
+   * server refuses their Delete. Absent from older servers, which allow it. */
+  canDelete?: false;
   instructions?: string;
   modelId?: string;
   reasoningEffort?: string;
@@ -856,6 +859,7 @@ export function createAgentClient(
           status: agentStatus(row.status),
           ...(createdAt === undefined ? {} : { createdAt }),
           ...(row.shared === true ? { shared: true as const } : {}),
+          ...(row.can_delete === false ? { canDelete: false as const } : {}),
           instructions: row.agent_instructions ?? "",
           ...(typeof row.model_id === "string"
             ? { modelId: row.model_id }

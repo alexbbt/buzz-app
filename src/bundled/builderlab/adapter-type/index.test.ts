@@ -662,3 +662,35 @@ it("keeps a shared agent unfinished with a retryable message when saving its set
   await activate(sharedActivation);
   expect(h.request.mock.calls.at(-1)?.[0].url).toMatch(/\/update-agent$/);
 });
+
+it.each([
+  [{ can_delete: false }, false],
+  [{ can_delete: true }, true],
+  [{}, true],
+])(
+  "tells core whether the account can delete an agent from %j",
+  async (field, expected) => {
+    const h = await fixture();
+    h.request.mockResolvedValueOnce(
+      response({
+        status: 1,
+        agents: [
+          {
+            agent_id: "provider-id",
+            agent_pubkey: pubkey,
+            agent_name: "Helper",
+            status: 2,
+            ...field,
+          },
+        ],
+      }),
+    );
+    await expect(
+      h.remote.canDelete?.({
+        pubkey,
+        community: provision.community,
+        signal: provision.signal,
+      }),
+    ).resolves.toBe(expected);
+  },
+);

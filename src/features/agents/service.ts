@@ -1641,6 +1641,11 @@ export type RemoteAgentType = Readonly<{
       }>,
     ): Promise<void>;
   }>;
+  /** Whether its provider lets the signed-in owner delete the agent. False
+   * hides Delete; undefined, as from a provider that can't say, leaves it. */
+  canDelete?(
+    input: Readonly<{ pubkey: string; community: string; signal: AbortSignal }>,
+  ): Promise<boolean | undefined>;
   /** Stops it and deletes its key. An agent already gone counts as removed. */
   remove(
     input: Readonly<{ pubkey: string; community: string; signal: AbortSignal }>,
@@ -2414,6 +2419,9 @@ export type Agents = {
    * community it is in this way, one at a time; one whose community cannot
    * be reached stays, and the rejection names it. */
   remove(agent: AgentKey): Promise<void>;
+  /** Whether Delete is offered for the agent: false only when its hosted
+   * provider says its owner can't delete it. Any doubt answers true. */
+  canDelete?(agent: AgentKey, signal: AbortSignal): Promise<boolean>;
   /** The communities the owner's agent `pubkey` is in on this device, as
    * Delete leaves them: each one's origin, whether it is connected, and
    * whether a Delete or Remove there started and hasn't finished. */
@@ -8146,6 +8154,21 @@ export class AgentsService extends Service implements Agents {
   }
   /** A hosted agent shown now, finished or not, and its provider when its
    * type is installed: an unfinished setup's may not be. */
+  async canDelete(key: AgentKey, signal: AbortSignal) {
+    const agent = this.find(key);
+    if (agent?.place !== "hosted") return true;
+    try {
+      const { remote } = this.hostedListing(agent.pubkey);
+      const answer = await remote?.canDelete?.({
+        pubkey: agent.pubkey,
+        community: agent.relay,
+        signal,
+      });
+      return answer !== false;
+    } catch {
+      return true;
+    }
+  }
   private hostedListing(pubkey: string) {
     const agent = this.state.agents.find(
       (entry) => entry.pubkey === pubkey && entry.place === "hosted",
