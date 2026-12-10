@@ -411,14 +411,14 @@ it.each([
 
 it("keeps a distinct handle through a zone update", async () => {
   const { content, updated } = update({
-    name: "wpfleger",
-    display_name: "Will Pfleger",
+    name: "krivers",
+    display_name: "Kai Rivers",
     tz: "Pacific/Honolulu",
   });
   expect(await updated).toBe(true);
   expect(content()).toMatchObject({
-    name: "wpfleger",
-    display_name: "Will Pfleger",
+    name: "krivers",
+    display_name: "Kai Rivers",
     tz: zone,
   });
 });
@@ -436,9 +436,9 @@ it("publishes nothing and fails while a profile save is running", async () => {
 });
 
 const verified = {
-  displayName: "Emma",
-  fullName: "Emma Youndtsmith",
-  username: "emma",
+  displayName: "Rowan",
+  fullName: "Rowan Vale",
+  username: "rvale",
 };
 
 function reconcile(
@@ -488,8 +488,8 @@ function reconcile(
 it("syncs a stale name to the verified name and shares the zone in one write", async () => {
   const { publish, run, content } = reconcile(
     {
-      name: "Emma Why",
-      display_name: "Emma Why",
+      name: "Rowan V",
+      display_name: "Rowan V",
       website: "https://example.org",
     },
     { names: verified },
@@ -497,8 +497,8 @@ it("syncs a stale name to the verified name and shares the zone in one write", a
   expect(await run()).toBe(true);
   expect(publish).toHaveBeenCalledOnce();
   expect(content()).toMatchObject({
-    name: "emma",
-    display_name: "Emma Youndtsmith",
+    name: "rvale",
+    display_name: "Rowan Vale",
     website: "https://example.org",
     tz: zone,
   });
@@ -509,7 +509,7 @@ it("syncs a stale name to the verified name and shares the zone in one write", a
 
 it("leaves a profile carrying the username and the verified name alone", async () => {
   const { publish, run } = reconcile(
-    { name: "emma", display_name: " Emma Youndtsmith ", tz: "" },
+    { name: "rvale", display_name: " Rowan Vale ", tz: "" },
     { names: verified },
   );
   expect(await run()).toBe(false);
@@ -517,14 +517,14 @@ it("leaves a profile carrying the username and the verified name alone", async (
 });
 
 it.each([
-  ["a stale display name", { name: "emma", display_name: "Emma Why", tz: "" }],
+  ["a stale display name", { name: "rvale", display_name: "Rowan V", tz: "" }],
   [
     "the full name in both fields",
-    { name: "Emma Youndtsmith", display_name: "Emma Youndtsmith", tz: "" },
+    { name: "Rowan Vale", display_name: "Rowan Vale", tz: "" },
   ],
   [
     "the username in both fields",
-    { name: "emma", display_name: "emma", tz: "" },
+    { name: "rvale", display_name: "rvale", tz: "" },
   ],
   ["an empty name", { name: "", tz: "" }],
   ["no names", { tz: "" }],
@@ -532,14 +532,14 @@ it.each([
   const { run, content: saved } = reconcile(content, { names: verified });
   expect(await run()).toBe(true);
   expect(saved()).toMatchObject({
-    name: "emma",
-    display_name: "Emma Youndtsmith",
+    name: "rvale",
+    display_name: "Rowan Vale",
     tz: "",
   });
 });
 
 it("renames no one without a checked verified profile", async () => {
-  const { publish, run } = reconcile({ name: "Emma Why", tz: "" });
+  const { publish, run } = reconcile({ name: "Rowan V", tz: "" });
   expect(await run()).toBe(false);
   expect(publish).not.toHaveBeenCalled();
 });
@@ -552,8 +552,8 @@ it("keeps the zone unsettled for a profile the writer cannot keep until its name
   const synced = reconcile(stale, { names: verified });
   expect(await synced.run()).toBe(true);
   expect(synced.content()).toMatchObject({
-    name: "emma",
-    display_name: "Emma Youndtsmith",
+    name: "rvale",
+    display_name: "Rowan Vale",
     tz: zone,
   });
 });
@@ -570,7 +570,7 @@ it("settles an opt-out on a profile the writer cannot keep", async () => {
 
 it("does not retry a refused name sync for the same profile this session", async () => {
   const { publish, run } = reconcile(
-    { name: "Emma Why", tz: "" },
+    { name: "Rowan V", tz: "" },
     { names: verified },
   );
   publish.mockRejectedValueOnce(new RefusalError("refused"));
@@ -581,14 +581,14 @@ it("does not retry a refused name sync for the same profile this session", async
 
 it("renames kind:0 at most once per community this session", async () => {
   const { publish, run } = reconcile(
-    { name: "Emma Why", tz: "" },
+    { name: "Rowan V", tz: "" },
     { names: verified },
   );
   expect(await run()).toBe(true);
   // The relay's verified name changes again: no second rename.
-  const renamed = { ...verified, fullName: "Emma Other" };
+  const renamed = { ...verified, fullName: "Rowan Other" };
   const again = reconcile(
-    { name: "emma", display_name: "Emma Youndtsmith", tz: "" },
+    { name: "rvale", display_name: "Rowan Vale", tz: "" },
     { names: renamed },
   );
   expect(await again.run()).toBe(false);
@@ -598,49 +598,49 @@ it("renames kind:0 at most once per community this session", async () => {
 
 it("tries a name sync again after it failed in transit", async () => {
   const { publish, run, content } = reconcile(
-    { name: "Emma Why", tz: "" },
+    { name: "Rowan V", tz: "" },
     { names: verified },
   );
   publish.mockRejectedValueOnce(new Error("Community request failed (503)"));
   expect(await run()).toBe(false);
   expect(await run()).toBe(true);
   expect(content()).toMatchObject({
-    name: "emma",
-    display_name: "Emma Youndtsmith",
+    name: "rvale",
+    display_name: "Rowan Vale",
   });
 });
 
 it("hands the writer the head's signing time, so its write can't tie and lose", async () => {
   const { publish, run, content } = reconcile(
-    { name: "Emma Why", tz: "Pacific/Honolulu" },
+    { name: "Rowan V", tz: "Pacific/Honolulu" },
     { names: verified },
   );
   expect(await run()).toBe(true);
   const [, , , after] = publish.mock.calls[0] ?? [];
   expect(after).toBe(1);
-  expect(content()).toMatchObject({ name: "emma" });
+  expect(content()).toMatchObject({ name: "rvale" });
 });
 
 it("shares the zone without touching the names after a refused sync", async () => {
   const { publish, run, content } = reconcile(
-    { name: "emma", display_name: "Emma Why" },
+    { name: "rvale", display_name: "Rowan V" },
     { names: verified },
   );
   publish.mockRejectedValueOnce(new RefusalError("refused"));
   expect(await run()).toBe(false);
   expect(await run()).toBe(true);
   expect(publish).toHaveBeenLastCalledWith(
-    expect.objectContaining({ name: "Emma Why" }),
+    expect.objectContaining({ name: "Rowan V" }),
     expect.objectContaining({ tz: zone }),
-    "emma",
+    "rvale",
     1,
   );
-  expect(content()).toMatchObject({ name: "emma", display_name: "Emma Why" });
+  expect(content()).toMatchObject({ name: "rvale", display_name: "Rowan V" });
 });
 
 it("writes nothing after a refused sync on a profile only the sync would keep", async () => {
   const { publish, run } = reconcile(
-    { name: " emma", display_name: "Emma Why" },
+    { name: " rvale", display_name: "Rowan V" },
     { names: verified },
   );
   publish.mockRejectedValueOnce(new RefusalError("refused"));
@@ -653,7 +653,7 @@ it("writes nothing after a refused sync on a profile only the sync would keep", 
 it("never interleaves a name sync with a time zone update", async () => {
   // Both read the same stale profile; run unchained, the second publish
   // would revert the first.
-  let event = profile(viewer, { name: "Emma Why", tz: "Pacific/Honolulu" }, 1);
+  let event = profile(viewer, { name: "Rowan V", tz: "Pacific/Honolulu" }, 1);
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   const publish = vi.fn(
@@ -704,8 +704,8 @@ it("never interleaves a name sync with a time zone update", async () => {
   expect(await synced).toBe(true);
   expect(await updated).toBe(true);
   expect(JSON.parse(event.content)).toMatchObject({
-    name: "emma",
-    display_name: "Emma Youndtsmith",
+    name: "rvale",
+    display_name: "Rowan Vale",
     tz: zone,
   });
 });

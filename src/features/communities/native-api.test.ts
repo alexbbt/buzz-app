@@ -290,16 +290,16 @@ it("restores a signed community profile and preserves extra fields when publishi
   requests.length = 0;
   await publishProfile(
     community,
-    { ...found.profile, name: "Will Pfleger" },
+    { ...found.profile, name: "Kai Rivers" },
     found.existing,
-    " wpfleger ",
+    " krivers ",
   );
   const handled = requests.find((r) => r.path === "/events")?.body as {
     content: string;
   };
   expect(JSON.parse(handled.content)).toMatchObject({
-    name: "wpfleger",
-    display_name: "Will Pfleger",
+    name: "krivers",
+    display_name: "Kai Rivers",
   });
   // A head signed later than now is still replaced, never tied.
   requests.length = 0;

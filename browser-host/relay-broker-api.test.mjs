@@ -1201,7 +1201,7 @@ test.each(profileSplits)(
 test("a profile handle is written as name beside the shown display name", async () => {
   const h = await harness(success);
   try {
-    const profile = { name: "Will Pfleger", picture: "" };
+    const profile = { name: "Kai Rivers", picture: "" };
     for (const handle of ["", "  ", 7, "x".repeat(101)])
       expect((await h.post("profile", { ...profile, handle })).status).toBe(
         400,
@@ -1209,13 +1209,13 @@ test("a profile handle is written as name beside the shown display name", async 
     expect(h.calls).toHaveLength(0);
     const response = await h.post("profile", {
       ...profile,
-      handle: " wpfleger ",
+      handle: " krivers ",
     });
     expect(response.status).toBe(200);
     const [published] = h.calls.filter((call) => call.url.endsWith("/events"));
     expect(JSON.parse(published.body.content)).toMatchObject({
-      name: "wpfleger",
-      display_name: "Will Pfleger",
+      name: "krivers",
+      display_name: "Kai Rivers",
     });
     expect(
       (await h.post("profile", { ...profile, after: 4_000_000_000 })).status,
