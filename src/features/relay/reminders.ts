@@ -79,7 +79,7 @@ export function parseNotBefore(raw: string | undefined): number | undefined {
 const text = (value: unknown): value is string => typeof value === "string";
 /** Mirrors the native validator: 1-32 of `a-z`, `0-9` and `-`. */
 export const isLabelId = (value: unknown): value is string =>
-  text(value) && /^[a-z0-9-]{1,32}$/.test(value);
+  text(value) && /^[a-z0-9-]{1,64}$/.test(value);
 
 /** Off-shape plaintext fails closed, as NIP-ER requires. */
 export function parseReminder(
