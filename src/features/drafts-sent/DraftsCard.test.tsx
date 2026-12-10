@@ -31,14 +31,28 @@ it("shows recent drafts from this community and opens their composers", async ()
     channels: [
       { id: "team", name: "project", channelType: "stream" },
       { id: "room", name: "Huddle", channelType: "stream", huddle: true },
+      { id: "dm", name: "DM", channelType: "dm", participants: [friend] },
+      { id: "self", name: "DM", channelType: "dm", participants: [] },
     ],
   };
+  const profiles = new Map([[friend, { name: "Sam Rivera" }]]);
   const session = {
     scope,
     channels: {
       list: () => list,
       subscribeList: () => () => {},
       ensureList: () => {},
+    },
+    names: {
+      snapshot: () => 0,
+      subscribe: () => () => {},
+      resolve: (id: string, fallback: string) =>
+        id === friend ? "Sam from Design" : fallback,
+    },
+    profiles: {
+      snapshot: () => profiles,
+      subscribe: () => () => {},
+      ensure: vi.fn(async () => {}),
     },
   };
   const connection = { status: "ready", viewer, scope, session };
@@ -56,6 +70,8 @@ it("shows recent drafts from this community and opens their composers", async ()
     text: "**Finish my reply** ||spoiler text||",
   });
   writeView(scope, "draft:room", { text: "Huddle draft" });
+  writeView(scope, "draft:dm", { text: "Existing conversation draft" });
+  writeView(scope, "draft:self", { text: "Private note" });
   writeView(`https://elsewhere.example.org:${viewer}`, "draft:team", {
     text: "Draft from the other community",
   });
@@ -64,6 +80,14 @@ it("shows recent drafts from this community and opens their composers", async ()
     name: /Finish my reply.*#project/,
   });
   expect(reply).not.toHaveTextContent("spoiler text");
+  expect(
+    screen.getByRole("button", {
+      name: "Existing conversation draft Sam from Design",
+    }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Private note Notes to self" }),
+  ).toBeInTheDocument();
   expect(
     screen.queryByText(/Huddle draft|Draft from the other community/),
   ).not.toBeInTheDocument();
@@ -82,7 +106,9 @@ it("shows recent drafts from this community and opens their composers", async ()
     });
   });
   await userEvent.click(
-    screen.getByRole("button", { name: /An unsent direct message/ }),
+    screen.getByRole("button", {
+      name: /An unsent direct message.*Sam from Design/,
+    }),
   );
   expect(open).toHaveBeenLastCalledWith({
     version: 1,

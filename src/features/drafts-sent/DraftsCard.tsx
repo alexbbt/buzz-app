@@ -1,10 +1,21 @@
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { FileTextIcon } from "../../shared/design-system/icons";
 import { NavigationItem } from "../../shared/design-system/ui/NavigationItem";
 import { newMessageTarget } from "../channel-navigation/new-message-route";
 import type { SidebarCardBodyProps } from "../channel-navigation/sidebar-sections-service";
 import { channelText } from "../channels/channel-icon";
+import {
+  dmNamedParticipants,
+  sortParticipantNames,
+} from "../identity-names/participant-order";
+import { useIdentityNames } from "../identity-names/react";
 import type { NavigationScope, OpenTarget } from "../navigation/targets";
-import { useChannelRoster, useRelayConnection } from "../relay/react";
+import { selectProfiles } from "../relay/profile-selection";
+import {
+  useChannelRoster,
+  useProfileGeneration,
+  useRelayConnection,
+} from "../relay/react";
 import type { RelayData } from "../relay/service";
 import type { RelaySession } from "../relay/session";
 import { useDrafts } from "./drafts";
@@ -51,14 +62,56 @@ function ScopedDrafts({
       entry.recipients ||
       (byId.has(entry.channelId) && listed(byId.get(entry.channelId))),
   );
+  const rows = entries.slice(0, DRAFT_LIMIT).map((entry) => {
+    const channel = byId.get(entry.channelId);
+    const members =
+      entry.recipients ??
+      (channel?.channelType === "dm"
+        ? (channel.participants ??
+          channel.members?.filter((id) => id !== scope.viewer))
+        : undefined);
+    return { entry, channel, members };
+  });
+  const keys = [...new Set(rows.flatMap(({ members }) => members ?? []))]
+    .sort()
+    .join(":");
+  const ids = useMemo(() => (keys ? keys.split(":") : []), [keys]);
+  const queries = session.profiles;
+  const selection = useMemo(() => selectProfiles(queries, ids), [queries, ids]);
+  const profiles = useSyncExternalStore(
+    selection.subscribe,
+    selection.snapshot,
+    selection.snapshot,
+  );
+  const generation = useProfileGeneration(queries);
+  useEffect(() => {
+    // Refetch these names when Buzz purges the profile directory.
+    void generation;
+    const loaded = queries.snapshot();
+    const missing = ids.filter((id) => !loaded.has(id));
+    if (missing.length)
+      void queries.ensure(missing, "background").catch(() => {});
+  }, [queries, ids, generation]);
+  const resolveName = useIdentityNames(session.names);
   return (
     <>
-      {entries.slice(0, DRAFT_LIMIT).map((entry) => {
+      {rows.map(({ entry, channel, members }) => {
         const { recipients, channelId, threadRootId, subthreadId } = entry;
         const label = entry.placeholder
           ? entry.text
           : preview(entry.text, "Draft");
         const icon = <FileTextIcon size={16} />;
+        let trailing = channel && channelText(channel);
+        if (members) {
+          const names = dmNamedParticipants(members, profiles).map((id) =>
+            resolveName(
+              id,
+              profiles.get(id)?.name || "Unknown person",
+              members,
+            ),
+          );
+          trailing = sortParticipantNames(names).join(", ") || "Notes to self";
+        }
         // A new-message target issues a fresh recipient intent on each click.
         if (recipients)
           return (
@@ -66,17 +119,16 @@ function ScopedDrafts({
               key={entry.id}
               label={label}
               icon={icon}
-              trailing="New direct message"
+              trailing={trailing}
               onClick={() => open(newMessageTarget(scope, recipients))}
             />
           );
-        const channel = byId.get(channelId);
         return (
           <Row
             key={entry.id}
             label={label}
             icon={icon}
-            trailing={channel && channelText(channel)}
+            trailing={trailing}
             destination={{
               version: 1,
               kind: "conversation",
