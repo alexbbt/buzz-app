@@ -284,8 +284,6 @@ function ScopedSidebar({
                             : "required"
                         }
                       >
-                        {/* Relay outages for every inventory recover through one
-                    automatic owner; its one notice shows on every page. */}
                         {!connection.cached && (
                           <CommunityRecoveryNotice
                             recovery={connection.session.recovery}
@@ -293,6 +291,7 @@ function ScopedSidebar({
                               props.federatedIdentity,
                               connection.origin,
                             )}
+                            className={styles.recoveryCause}
                           />
                         )}
                         <LiveSignIn
