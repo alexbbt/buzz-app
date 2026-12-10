@@ -1584,6 +1584,9 @@ export type RemoteAgentType = Readonly<{
       signal: AbortSignal;
     }>,
   ): Promise<void>;
+  /** Whether creating with `config` asks for a shared agent. A new creation
+   * resumes only an unfinished setup of the same kind. */
+  asksShared?(config: unknown): boolean;
   /** Activates an agent `provision` made `shared`, which its owner signs
    * nothing for. Without it, a provider cannot make shared agents. */
   activateShared?(
@@ -6343,9 +6346,12 @@ export class AgentsService extends Service implements Agents {
       if (picture && !listed)
         console.warn(`Agent ${name.trim()} picture is not an HTTPS image URL`);
       const binding = this.selectedBinding();
+      const shared = remote.asksShared?.(config) === true;
       const pending = this.unfinished.find(
         (setup) =>
           setup.type === type &&
+          // A shared setup is never finished as the owner's own, or back.
+          !!setup.shared === shared &&
           setup.name === name.trim() &&
           setup.relay === wssOf(binding.origin) &&
           setup.owner === binding.viewer,
