@@ -25,11 +25,12 @@ computer is asleep at that time, Buzz installs when it wakes, up to 2 hours
 later; opening Buzz after the time waits for the next day. Working agents delay
 the install until 5 minutes before those 2 hours end; then Buzz installs anyway
 and stops them. A call delays it too, and a call that lasts the whole 2 hours
-skips the install to the next day. A failed install isn't retried until the
-next day. After the restart, only work that started from a mention comes back:
-with **Resume interrupted agents automatically** on it resumes by itself,
-otherwise it waits for you. Work an agent started for a watch, timer or plugin
-is lost.
+skips the install to the next day. With **Drafts & sent** off, unsent drafts on
+this device hold the install the same way as a call. A failed install isn't
+retried until the next day. After the restart, only work that started from a
+mention comes back: with **Resume interrupted agents automatically** on it
+resumes by itself, otherwise it waits for you. Work an agent started for a
+watch, timer or plugin is lost.
 
 ## What Buzz is
 

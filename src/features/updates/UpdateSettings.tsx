@@ -34,12 +34,15 @@ export function UpdateSettings({
   schedule,
   agentStorage,
   onSection,
+  draftsListed = true,
   active,
 }: {
   updates: Updates;
   schedule?: InstallSchedule | undefined;
   agentStorage?: AgentStore | undefined;
   onSection?: ((section: string) => void) | undefined;
+  /** Whether Drafts & sent is on, to list unsent drafts after a restart. */
+  draftsListed?: boolean;
   active: boolean;
 }) {
   const frontendIdentity = buildIdentity(
@@ -217,6 +220,18 @@ export function UpdateSettings({
                   title="Install time"
                   subtitle="If your computer is asleep then, Buzz installs when it wakes, up to 2 hours later."
                   controlId="update-install-time"
+                  feedback={
+                    draftsListed ? undefined : (
+                      <p className="text-body-sm text-subtle">
+                        Updates are skipped while you have unsent drafts. Turn
+                        on Drafts & sent in{" "}
+                        <SettingsSectionLink section="plugins" open={onSection}>
+                          Manage plugins
+                        </SettingsSectionLink>
+                        .
+                      </p>
+                    )
+                  }
                   trailing={(labelProps) => (
                     <Input
                       {...labelProps}

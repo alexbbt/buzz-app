@@ -103,6 +103,7 @@ export function createInstallSchedule(
     now = Date.now,
     agentsWorking = () => false,
     inCall = () => false,
+    draftsAtRisk = () => false,
   }: {
     host?: Window | undefined;
     now?: () => number;
@@ -112,6 +113,9 @@ export function createInstallSchedule(
     /** Whether a call is connected. The install waits for it; a call that
      * lasts the window skips the install to the next day. */
     inCall?: () => boolean;
+    /** Whether unsent drafts are kept with nothing to list them after the
+     * restart (Drafts & sent is off). The install waits as for a call. */
+    draftsAtRisk?: () => boolean;
   } = {},
 ) {
   const read = (): string | null => {
@@ -133,14 +137,15 @@ export function createInstallSchedule(
   };
 
   /** Whether `current` may install now: it is still the schedule's run, its
-   * window is open, no call is connected and agents are idle, or the window is
-   * about to close. */
+   * window is open, no call is connected, no draft is at risk, and agents are
+   * idle or the window is about to close. */
   const mayInstall = (current: Run) =>
     !disposed &&
     run === current &&
     state.time !== null &&
     now() < current.at + INSTALL_WINDOW_MS &&
     !inCall() &&
+    !draftsAtRisk() &&
     (!agentsWorking() ||
       now() >= current.at + INSTALL_WINDOW_MS - INSTALL_ANYWAY_MS);
 

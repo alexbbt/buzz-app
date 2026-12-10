@@ -63,7 +63,12 @@ import {
   pluginUpdateAvailable,
   type PluginUpdateChecks,
 } from "../plugins/update-checks";
-import { canRetryPlugin, type PluginManager } from "../plugins/manager";
+import {
+  canRetryPlugin,
+  pluginEnabled,
+  type PluginManager,
+} from "../plugins/manager";
+import { DRAFTS_AND_SENT } from "../features/messages/draft-places";
 import type { Catalog, PluginInfo } from "../plugins/types";
 import type { Communities, Membership } from "../features/communities/service";
 import { PluginImport } from "./PluginImport";
@@ -1592,6 +1597,7 @@ export function Settings({
               schedule={installSchedule}
               agentStorage={agents?.storage}
               onSection={openSection}
+              draftsListed={pluginEnabled(configuration, DRAFTS_AND_SENT)}
               active={selected === "updates"}
             />
           )}

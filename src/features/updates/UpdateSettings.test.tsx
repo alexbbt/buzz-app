@@ -459,3 +459,32 @@ it("hides the install schedule where Buzz can't update itself", async () => {
     screen.queryByRole("switch", { name: "Install updates automatically" }),
   ).toBeNull();
 });
+
+it("notes that unsent drafts skip installs while Drafts & sent is off", async () => {
+  native.isTauri.mockReturnValue(true);
+  const user = userEvent.setup();
+  updates = createUpdates({
+    desktop: true,
+    check: async () => null,
+    relaunch: async () => {},
+  });
+  schedule = createInstallSchedule(updates);
+  schedule.setTime("03:00");
+  const onSection = vi.fn();
+  const view = (draftsListed: boolean) => (
+    <UpdateSettings
+      updates={updates as Updates}
+      schedule={schedule}
+      onSection={onSection}
+      draftsListed={draftsListed}
+      active
+    />
+  );
+  const { rerender } = render(view(false));
+  const note = /Updates are skipped while you have unsent drafts/;
+  expect(screen.getByText(note)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Manage plugins" }));
+  expect(onSection).toHaveBeenCalledWith("plugins");
+  rerender(view(true));
+  expect(screen.queryByText(note)).toBeNull();
+});

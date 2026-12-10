@@ -108,7 +108,7 @@ async function launch(
   time: string | null = "03:00",
   busy: Pick<
     NonNullable<Parameters<typeof createInstallSchedule>[1]>,
-    "agentsWorking" | "inCall"
+    "agentsWorking" | "inCall" | "draftsAtRisk"
   > = {},
 ) {
   vi.setSystemTime(local(at));
@@ -294,17 +294,24 @@ it("skips to the next day when a call lasts the window", async () => {
 it("looks again right before installing, after the feed check", async () => {
   let calling = false;
   let working = false;
+  let drafted = false;
   const { updates } = await launch("2026-06-10T22:00", "03:00", {
     inCall: () => calling,
     agentsWorking: () => working,
+    draftsAtRisk: () => drafted,
   });
   // The hourly check readies it before the time.
   releases.push("1.2.4");
   await runUntil("2026-06-10T23:30");
   expect(updates.snapshot().state).toBe("ready");
   await runUntil("2026-06-11T02:59");
-  // A call, then an agent's turn, starts while the install checks the feed.
-  for (const start of [() => (calling = true), () => (working = true)]) {
+  // A call, an agent's turn, then an unlisted draft starts while the install
+  // checks the feed.
+  for (const start of [
+    () => (calling = true),
+    () => (working = true),
+    () => (drafted = true),
+  ]) {
     const answer = holdCheck();
     await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
     await settle();
@@ -314,10 +321,77 @@ it("looks again right before installing, after the feed check", async () => {
     await settle();
     expect(updates.snapshot().state).toBe("ready");
     expect(handles[0]?.install).not.toHaveBeenCalled();
-    calling = working = false;
+    calling = working = drafted = false;
   }
   await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
   await settle();
+  expect(installed()).toBe(1);
+});
+
+it("holds for unsent drafts only while Drafts & sent is off", async () => {
+  let drafts = true;
+  let listed = false;
+  const { updates } = await launch("2026-06-10T22:30", "03:00", {
+    // As the app wires it: drafts at risk when nothing lists them after.
+    draftsAtRisk: () => drafts && !listed,
+  });
+  await runUntil("2026-06-11T02:59");
+  // A draft with Drafts & sent off lasts the window: skipped to tomorrow.
+  releases.push("1.2.4");
+  await runUntil("2026-06-11T05:01");
+  expect(updates.snapshot().state).toBe("ready");
+  expect(installed()).toBe(0);
+  // With Drafts & sent on, the draft doesn't hold it.
+  listed = true;
+  await runUntil("2026-06-12T03:01");
+  expect(installed()).toBe(1);
+  // Nor with no draft and Drafts & sent off, after the restart.
+  listed = false;
+  drafts = false;
+  updates.dispose();
+  schedule?.dispose();
+  await launch("2026-06-12T22:30", "03:00", {
+    draftsAtRisk: () => drafts && !listed,
+  });
+  await runUntil("2026-06-13T02:59");
+  releases.push("1.2.5");
+  await runUntil("2026-06-13T03:01");
+  expect(installed()).toBe(2);
+});
+
+it("doesn't install a release downloaded while a draft appeared", async () => {
+  let drafted = false;
+  const { updates } = await launch("2026-06-10T22:00", "03:00", {
+    draftsAtRisk: () => drafted,
+  });
+  releases.push("1.2.4");
+  await runUntil("2026-06-10T23:30");
+  await runUntil("2026-06-11T02:59");
+  // The install's feed check finds a newer release, and a draft is typed
+  // while it downloads.
+  let finish = () => {};
+  const answer = holdCheck();
+  await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
+  await settle();
+  answer(
+    handle("1.2.5", { download: () => new Promise((done) => (finish = done)) }),
+  );
+  await settle();
+  expect(updates.snapshot()).toMatchObject({ step: "downloading" });
+  drafted = true;
+  finish();
+  await settle();
+  expect(updates.snapshot()).toMatchObject({
+    state: "ready",
+    version: "1.2.5",
+  });
+  await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
+  await settle();
+  expect(installed()).toBe(0);
+  drafted = false;
+  await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
+  await settle();
+  expect(handles[1]?.install).toHaveBeenCalledOnce();
   expect(installed()).toBe(1);
 });
 
