@@ -5,9 +5,9 @@ import { LinkPreviews } from "../../../src/features/messages/LinkPreviews";
 import { MediaAttachment } from "../../../src/features/messages/MediaAttachment";
 import { MessageAttachments } from "../../../src/features/messages/MessageAttachments";
 import styles from "../../../src/features/messages/Messages.module.css";
-import { tileRatio } from "../../../src/features/messages/rail-size";
 import type { Attachment } from "../../../src/features/relay/contracts";
 import { audioClip, clip, files, landscapes, media, tripPhotos } from "./data";
+import { PhotoMasonry } from "./photo-masonry";
 import { conversation, makeConversation } from "./plugins";
 import { type Example, Message, openMedia, row, session } from "./session";
 
@@ -55,7 +55,7 @@ const layouts: Record<Layout, { label: string; note: string }> = {
   },
   M: {
     label: "M. Two-row masonry",
-    note: "Composed: two justified rows (4 tiles each, 3 at 480px) with +N, then the small rail.",
+    note: "Composed: two justified rows that fill the width, with +N, then the small rail.",
   },
   today: { label: "Today", note: "The real row, unchanged." },
 };
@@ -190,58 +190,9 @@ function LinkRail({
   );
 }
 
-/** A justified two-row layout, like a photo app's: each tile keeps its
- * photo's shape (held, as rail tiles are), and CSS sizes each row to the
- * width. Only how many tiles go in a row is chosen here, by the width. */
-function Masonry({
-  items,
-  width,
-}: Readonly<{
-  items: readonly Attachment[];
-  width: Width;
-}>) {
-  const perRow = width === 880 ? 4 : 3;
-  const shown = items.slice(0, perRow * 2);
-  const more = items.length - (shown.length - 1);
-  const rows = [shown.slice(0, perRow), shown.slice(perRow)];
-  return (
-    // biome-ignore lint/a11y/useSemanticElements: matches the row's image group.
-    <div className="masonry" role="group" aria-label={label(items)}>
-      {rows.map((tiles, r) => (
-        <div key={tiles[0]?.url} className="masonry-row">
-          {tiles.map((item, index) => {
-            const ratio = tileRatio(item);
-            const last = r === 1 && index === tiles.length - 1;
-            return (
-              <div
-                key={item.url}
-                className="masonry-tile"
-                // The large rail tile's crop rules: cover, no margin.
-                data-rail-slot="large"
-                style={{ flex: `${ratio} 1 0`, aspectRatio: `${ratio}` }}
-              >
-                <AttachmentImage
-                  attachment={item}
-                  session={session}
-                  source={media(item.url)}
-                  compact
-                  fill
-                  overlayCount={last && more > 1 ? more : 0}
-                  label={`Open image ${r * perRow + index + 1} of ${items.length}`}
-                  onOpenReview={(attachment) => openMedia(items, attachment)}
-                />
-              </div>
-            );
-          })}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 /** The real row for the text, links, files and audio, with `block` placed
  * ahead of its small rail. */
-function Placed({
+export function Placed({
   example,
   block,
 }: Readonly<{
@@ -417,7 +368,7 @@ function Draw({
           <Placed
             example={example(extras)}
             block={[
-              <Masonry key="media" items={content.media} width={width} />,
+              <PhotoMasonry key="media" items={content.media} own={own} />,
               links,
             ]}
           />
@@ -517,7 +468,12 @@ const news = [
   "https://gazette.example.org/sports/finals-recap",
   "https://journal.example.org/tech/battery-plant-opens",
 ];
-const [daily, , science, herald] = news as [string, string, string, string];
+export const [daily, , science, herald] = news as [
+  string,
+  string,
+  string,
+  string,
+];
 const plain = "https://notes.example.org/trip/packing-list";
 const video = "https://video.example.org/watch/harbour-timelapse";
 const eats = [

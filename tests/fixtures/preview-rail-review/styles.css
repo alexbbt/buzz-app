@@ -301,18 +301,35 @@ body {
   display: none;
 }
 
-/* Fixture-only two-row masonry: each tile's flex-grow and aspect ratio are
-   its photo's ratio, so a row's tiles share one height and fill the width. */
+/* Fixture-only masonry. Its box is the large rail's height, which it sits
+   outside of; PhotoMasonry sizes each tile so a row fills the box's width. */
 .masonry {
+  --rail-large-height: 15rem;
   display: flex;
   flex-direction: column;
   gap: var(--space-half);
+  align-self: stretch;
+  height: var(--rail-large-height);
   margin-top: var(--space-2);
 }
 .masonry-row {
   display: flex;
   gap: var(--space-half);
 }
+.masonry[data-align="end"] .masonry-row {
+  justify-content: flex-end;
+}
 .masonry-tile {
-  min-width: 0;
+  flex: none;
+}
+
+/* One column of panels as wide as the window allows, up to about a
+   conversation column. */
+.masonry-page {
+  max-width: 60rem;
+}
+.masonry-panels {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
 }

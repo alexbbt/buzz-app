@@ -15,8 +15,9 @@ import { clip, files, media, photos, tall, unavailable, voice } from "./data";
 import { conversation } from "./plugins";
 import "./styles.css";
 
-import { type Example, Message, setViewerOpener, type Viewer } from "./session";
+import { MasonryPanels } from "./masonry-page";
 import { Decide, scenarioQuestions } from "./scenarios";
+import { type Example, Message, setViewerOpener, type Viewer } from "./session";
 /** One option of a question: its examples under a label, styled by `className`. */
 type Option = Readonly<{
   label: string;
@@ -584,7 +585,7 @@ const params = new URLSearchParams(location.search);
 
 function Page() {
   const [theme, setTheme] = useState(params.get("theme") ?? "light");
-  const [show, setShow] = useState(params.get("show") ?? "decide");
+  const [show, setShow] = useState(params.get("show") ?? "masonry");
   useEffect(() => {
     document.documentElement.dataset.colorMode = theme;
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -592,7 +593,15 @@ function Page() {
     history.replaceState(null, "", `?${next}`);
   }, [theme, show]);
   const shown = questions.filter((q) => show === "all" || q.id === show);
-  // The default view is the open decision alone; ?show=all has the rest.
+  // The default view is the chosen layout alone; ?show=all has the rest.
+  if (show === "masonry")
+    return (
+      <main className={`${channelStyles.root} page masonry-page`}>
+        <h1 className="text-title">Two-row masonry: resize the window</h1>
+        <MasonryPanels />
+        <MediaReviewStandIn />
+      </main>
+    );
   if (show === "decide")
     return (
       <main className={`${channelStyles.root} page decide-page`}>
@@ -621,6 +630,7 @@ function Page() {
                 label: "Show",
                 options: [
                   { value: "all", label: "All questions" },
+                  { value: "masonry", label: "Two-row masonry" },
                   {
                     value: "decide",
                     label: "Many photos plus links: which layout?",

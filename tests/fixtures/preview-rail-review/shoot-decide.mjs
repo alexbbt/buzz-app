@@ -1,4 +1,4 @@
-// Screenshots the default view, the open decision, at a laptop width.
+// Screenshots the six-layout comparison (?show=decide) at a laptop width.
 // Usage: bin/node tests/fixtures/preview-rail-review/shoot-decide.mjs <out dir>
 import { chromium } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
@@ -15,7 +15,9 @@ page.on("console", (m) => {
     problems.push(`${m.type()}: ${m.text()}`);
 });
 const errors = watchPageErrors(page);
-await page.goto(`${origin}/tests/fixtures/preview-rail-review.html`);
+await page.goto(
+  `${origin}/tests/fixtures/preview-rail-review.html?show=decide`,
+);
 await page.locator("#decide").waitFor();
 // The whole page in view, so lazy images below the fold load too.
 await page.setViewportSize({
