@@ -2204,6 +2204,7 @@ export function createRelaySession(
     const read = transport?.readMainAgent;
     const write = transport?.writeMainAgent;
     const clear = transport?.clearMainAgent;
+    const version = transport?.readMainAgentVersion;
     const bounded = (ms: number) =>
       AbortSignal.any([lifetime.signal, AbortSignal.timeout(ms)]);
     // One change at a time, so the last choice is the one confirmed.
@@ -2221,6 +2222,7 @@ export function createRelaySession(
           read: () => read(bounded(10_000)),
           write: (agent: string | null) =>
             queue(() => write(agent, bounded(20_000))),
+          ...(version ? { version: () => version(bounded(10_000)) } : {}),
           ...(clear
             ? {
                 clear: (expected: string) =>

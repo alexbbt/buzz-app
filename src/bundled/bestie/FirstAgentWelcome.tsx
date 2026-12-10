@@ -22,6 +22,7 @@ const key = (agent: string) => `bestie-first-agent.v1:${agent}`;
 // agent of any harness, so only this marks one its provider may greet.
 const greetingKey = (agent: string) => `bestie-provider-welcome.v1:${agent}`;
 const keptKey = (agent: string) => `bestie-welcome-kept.v1:${agent}`;
+const startKey = (agent: string) => `bestie-welcome-start.v1:${agent}`;
 const probeKey = (agent: string) => `bestie-welcome-probe.v1:${agent}`;
 
 /** Capture creation provenance before the saved choice can unmount its chooser.
@@ -72,10 +73,22 @@ export function canKeepBestie(scope: string, agent: string) {
   return saved;
 }
 
-/** Ends the protection once the welcome it kept the Bestie for has settled. */
+/** The version of the account's saved Bestie record when `agent`'s welcome
+ * first started, saved the first time and read back after that; undefined when
+ * it can't be saved or read. Choices saved to the account afterwards, on any
+ * device, move that version on, so they stay known after a restart even if
+ * their protection could not be saved. */
+export function welcomeStart(scope: string, agent: string, version: number) {
+  if (viewRevision(scope, startKey(agent)) === undefined) return undefined;
+  const earlier = readView<unknown>(scope, startKey(agent), null);
+  if (typeof earlier === "number") return earlier;
+  return writeView(scope, startKey(agent), version) ? version : undefined;
+}
+
+/** Ends the protection and start record of a welcome that has settled. */
 export function releaseBestie(scope: string, agent: string) {
   kept.delete(keptId(scope, agent));
-  clearView(scope, keptKey(agent));
+  clearView(scope, keptKey(agent), startKey(agent));
 }
 
 /** Whether this build's first-agent setup made `agent`, so its provider, when

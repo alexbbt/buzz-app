@@ -1087,15 +1087,19 @@ describe("a first hosted agent", () => {
   });
 
   describe("an explicit Bestie choice made while the welcome was pending", () => {
-    const record = { value: null as string | null };
+    const record = { value: null as string | null, version: 0 };
     const account = {
       read: async () => record.value,
       write: async (agent: string | null) => {
+        if (record.value === agent) return;
         record.value = agent;
+        record.version++;
       },
+      version: async () => record.version || undefined,
     };
     const start = async () => {
       record.value = null;
+      record.version = 0;
       const f = await fixture({ hosted: true, account });
       rememberFirstAgent(f.scope, pollen);
       await chooseDefaultAgent(f.session, f.scope, pollen);

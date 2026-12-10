@@ -16,6 +16,7 @@ import {
   keepBestie,
   releaseBestie,
   rememberFirstAgent,
+  welcomeStart,
 } from "./FirstAgentWelcome";
 
 export type OwnerWelcome = NonNullable<RemoteAgentType["welcome"]>;
@@ -104,7 +105,14 @@ export function useOwnerWelcome({
       if (!settled && !unchanged()) keepBestie(scope, agent, channel);
     };
     const stop = store.subscribe(protect);
+    const version = session.mainAgent?.version;
     void (async () => {
+      const start = version
+        ? await version().then(
+            (current) => welcomeStart(scope, agent, current ?? 0),
+            () => undefined,
+          )
+        : undefined;
       const { claimed, claimedChat, unclaimed } = await welcome
         .enqueue({
           pubkey: agent,
@@ -154,7 +162,12 @@ export function useOwnerWelcome({
         throw new Error("The claimed agent isn't available yet.");
       // A Bestie chosen or removed meanwhile is newer, and stays, on this
       // visit and every later one, until this welcome settles.
-      const kept = bestieKept(scope, agent) || !unchanged();
+      let kept = bestieKept(scope, agent) || !unchanged();
+      if (version && !kept) {
+        if (start === undefined)
+          throw new Error("The Bestie's choice couldn't be ruled out.");
+        kept = ((await version()) ?? 0) > start;
+      }
       if (
         kept ? !keepBestie(scope, agent, channel) : !canKeepBestie(scope, agent)
       )

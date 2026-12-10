@@ -263,6 +263,9 @@ export function nativeSidebar(transport: ReadTransport) {
         ? (mainAgent(current.payload) ?? null)
         : undefined;
     },
+    async readMainAgentVersion(signal: AbortSignal) {
+      return (await head("main-agent", signal)).createdAt || undefined;
+    },
     async writeMainAgent(agent: string | null, signal: AbortSignal) {
       if (agent !== null && !agentKey.test(agent))
         throw new Error("Invalid main agent intent");
