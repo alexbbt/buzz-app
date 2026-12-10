@@ -426,10 +426,12 @@ test.describe("workspace Mark all as read", () => {
     await page
       .getByRole("menuitemradio", { name: "Unreads", exact: true })
       .click();
-    // Close the submenu, then the menu; a stray Escape would read Alpha.
+    // Each Escape closes one menu level; a third would read Alpha.
     const menu = page.getByRole("menu", { name: "More actions for Work" });
     await page.keyboard.press("Escape");
-    if (await menu.isVisible()) await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu", { name: "Filter Work" })).toBeHidden();
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
     await expect(gamma).toHaveCount(0);
     await expect(work.locator('[data-channel-id="beta"]')).toBeVisible();
