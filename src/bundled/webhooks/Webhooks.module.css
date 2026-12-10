@@ -55,7 +55,7 @@
   display: block;
 }
 .icon[data-icon="datadog"] {
-  padding: 0.1875rem;
+  padding: var(--space-half);
   background: var(--surface-categorical-purple);
 }
 .provider {
@@ -75,9 +75,9 @@
 }
 .title {
   margin: 0;
-  font-size: 1.0625rem;
-  font-weight: 600;
-  line-height: 1.35;
+  font-size: var(--text-body-lg);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--text-body-lg--line-height);
 }
 .card[data-settled] .title {
   color: var(--text-metadata);
