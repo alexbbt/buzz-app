@@ -267,7 +267,7 @@ test("link previews draw web cards below messages and let a plugin claim its own
 
     // A message's files join its link cards in one rail, after them, in the
     // same slot.
-    const attached = rows.nth(9);
+    const attached = rows.nth(10);
     await expect(attached).toHaveAttribute(
       "aria-label",
       "Link previews and attachments",
