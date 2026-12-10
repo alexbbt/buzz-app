@@ -152,11 +152,14 @@ export async function completeJoin({
           };
     if (!read.exists || !profilesEqual(next, read.profile)) {
       // Local time is shared by default from the first publication.
-      await publishProfile(
-        community,
-        next,
-        withDeviceTimeZone(read.existing ?? {}, deviceTimeZone()),
+      const existing = withDeviceTimeZone(
+        read.existing ?? {},
+        deviceTimeZone(),
       );
+      // Signed after the head it replaces, so a same-second write can't tie.
+      await (read.signedAt === undefined
+        ? publishProfile(community, next, existing)
+        : publishProfile(community, next, existing, undefined, read.signedAt));
       if (!current(transaction)) return false;
       // An accepted replaceable event may already be superseded.
       const confirmed = await inspectProfile(community);

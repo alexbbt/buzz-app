@@ -210,6 +210,8 @@ async function attemptReconcile(
   events: readonly EventData[],
   saves: ReturnType<typeof profileSaveGeneration>,
 ): Promise<boolean> {
+  // A run queued behind another may already be unwanted.
+  if (signal?.aborted) return false;
   const key = `${community}\n${viewer}`;
   const pairs = settledPairs();
   let latest: EventData | undefined;
