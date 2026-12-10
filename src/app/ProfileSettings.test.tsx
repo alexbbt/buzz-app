@@ -276,11 +276,11 @@ it("keeps the device default name beside a cached lock", async () => {
 });
 
 it.each([
-  ["exactly", "Verified Name"],
-  ["with untrimmed names", " Verified Name "],
+  ["exactly", "verified", "Verified Name"],
+  ["with untrimmed names", " verified ", " Verified Name "],
 ])(
   "keeps a username kind:0 already carries on an admitted save, %s",
-  async (_case, displayName) => {
+  async (_case, name, displayName) => {
     const { publish } = verifiedProfileSettings("Signed name", "checked");
     const user = userEvent.setup();
 
@@ -290,7 +290,7 @@ it.each([
     await waitFor(() => expect(about).toBeEnabled());
     vi.mocked(communityApi.inspectProfile).mockResolvedValue({
       exists: true,
-      existing: { name: "verified", display_name: displayName },
+      existing: { name, display_name: displayName },
       profile: { name: "Verified Name", picture: "", about: "" },
     });
     await user.type(about, "Bio");
