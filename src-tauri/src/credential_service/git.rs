@@ -1,8 +1,10 @@
 //! One repo and one smart-HTTP service per derived credential.
 use super::{digest, new_token, unix_now, Bound, CredentialService, Failure};
-use crate::identity::EventTemplate;
+use crate::federated_identity::{assertion::Authorization, FederatedIdentity};
+use crate::identity::{EventTemplate, IdentityHost};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use buzz_git_carrier as git_carrier;
 use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -21,6 +23,51 @@ const MAX_LIVE_SCOPES: usize = 1024;
 const DISPATCH_MARGIN: Duration = Duration::from_secs(5);
 const HTTP_AUTH: u16 = 27235;
 const TRACE_FILE: &str = "BUZZ_GIT_PROVIDER_TRACE";
+const UPLOAD_PACK: &str = "git-upload-pack";
+
+struct NativeGitSigner {
+    identity: IdentityHost,
+    session: FederatedIdentity,
+    trace: Trace,
+    repository: url::Url,
+    canonical_repo: String,
+    lease: Authorization,
+    viewer: String,
+}
+
+impl git_carrier::Signer for NativeGitSigner {
+    async fn sign(&self, method: &str, url: &str) -> Result<git_carrier::Headers, String> {
+        let identity = &self.identity;
+        let session = &self.session;
+        let ensure_current = || {
+            session
+                .authorization_session_current(&self.lease)
+                .then_some(())
+                .ok_or_else(|| "Repository authorization retired".to_owned())
+        };
+        ensure_current()?;
+        let assertion = session
+            .assertion_for_relay(identity, &self.repository)
+            .await?;
+        let signed = sign_owner(identity, Proof { method, url })
+            .await
+            .map_err(|failure| failure.message)?;
+        session.admit_authorization(identity, &assertion).await?;
+        ensure_current()?;
+        if identity.viewer().await? != self.viewer {
+            return Err("Repository authorization retired".into());
+        }
+        let headers = signed_headers(&self.viewer, signed, assertion.header())
+            .map_err(|failure| failure.message)?;
+        self.trace
+            .record_issuance(&self.canonical_repo, UPLOAD_PACK, &headers.event_id)
+            .map_err(|failure| failure.message)?;
+        Ok(git_carrier::Headers {
+            authorization: headers.authorization,
+            federated_identity: headers.federated_identity,
+        })
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct Scope {
@@ -81,6 +128,27 @@ impl Proof<'_> {
 }
 
 impl CredentialService {
+    pub(crate) async fn native_git_read(
+        &self,
+        repository: url::Url,
+        lease: Authorization,
+    ) -> Result<git_carrier::Proxy, String> {
+        let identity = &self.0.identity;
+        let viewer = identity.viewer().await?;
+        self.0.session.admit_authorization(identity, &lease).await?;
+        let scope = git_carrier::Scope::parse(repository.as_str(), UPLOAD_PACK)?;
+        let signer = NativeGitSigner {
+            identity: identity.clone(),
+            session: self.0.session.clone(),
+            trace: self.0.git_trace.clone(),
+            canonical_repo: format!("{}{}", scope.origin, scope.repo_path),
+            repository,
+            lease,
+            viewer,
+        };
+        git_carrier::start(scope, signer).await
+    }
+
     pub(super) fn issue_git_scope(
         &self,
         parent: [u8; 32],
@@ -189,15 +257,7 @@ impl CredentialService {
             .assertion_for_relay(identity, &relay_url)
             .await
             .map_err(Failure::unavailable)?;
-        let signed = identity
-            .sign(EventTemplate {
-                kind: HTTP_AUTH,
-                created_at: unix_now()?,
-                content: String::new(),
-                tags: proof.tags(),
-            })
-            .await
-            .map_err(Failure::unavailable)?;
+        let signed = sign_owner(identity, proof).await?;
         session
             .admit_authorization(identity, &admission)
             .await
@@ -234,6 +294,18 @@ impl CredentialService {
     }
 }
 
+async fn sign_owner(identity: &IdentityHost, proof: Proof<'_>) -> Result<Value, Failure> {
+    identity
+        .sign(EventTemplate {
+            kind: HTTP_AUTH,
+            created_at: unix_now()?,
+            content: String::new(),
+            tags: proof.tags(),
+        })
+        .await
+        .map_err(Failure::unavailable)
+}
+
 pub(super) struct Headers {
     pub(super) event_id: String,
     authorization: String,
@@ -266,11 +338,15 @@ fn signed_headers(pubkey: &str, event: Value, assertion: Option<&str>) -> Result
 
 /// Optional conformance capture. Its destination is fixed by the app's
 /// launcher, and creating a new private file avoids mixing separate runs.
-#[derive(Default)]
-pub(super) struct Trace(OnceLock<Result<Option<Mutex<File>>, std::io::Error>>);
+#[derive(Clone, Default)]
+pub(super) struct Trace(std::sync::Arc<OnceLock<Result<Option<Mutex<File>>, std::io::Error>>>);
 
 impl Trace {
     pub(super) fn record(&self, scope: &Scope, event_id: &str) -> Result<(), Failure> {
+        self.record_issuance(&scope.repo, &scope.service, event_id)
+    }
+
+    fn record_issuance(&self, repo: &str, service: &str, event_id: &str) -> Result<(), Failure> {
         let failed =
             || Failure::unavailable("Could not write Git provider conformance trace".into());
         let file = self
@@ -287,8 +363,8 @@ impl Trace {
             let record = json!({
                 "action": "issued",
                 "event_id": event_id,
-                "scope_repo": scope.repo,
-                "scope_op": scope.service,
+                "scope_repo": repo,
+                "scope_op": service,
             });
             let mut file = file.lock().map_err(|_| failed())?;
             writeln!(file, "{record}").map_err(|_| failed())?;
@@ -311,4 +387,96 @@ fn trace_file(path: &Path) -> std::io::Result<Mutex<File>> {
         options.mode(0o600);
     }
     options.open(path).map(Mutex::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::federated_identity::testing::{community, reply, trusted_root};
+    use buzz_git_carrier::Signer;
+
+    #[tokio::test]
+    async fn native_signer_binds_each_request_with_or_without_fi() {
+        for required in [true, false] {
+            let community = community(required).await;
+            let server = community.serve(vec![reply("404 Not Found", "{}")]);
+            let repository = community
+                .origin
+                .join(&format!("/git/{}/repo", "a".repeat(64)))
+                .unwrap();
+            let lease = community
+                .fi
+                .assertion_for_relay(&community.host, &repository)
+                .await
+                .unwrap();
+            let viewer = community.host.viewer().await.unwrap();
+            let signer = NativeGitSigner {
+                identity: community.host.clone(),
+                session: community.fi.clone(),
+                trace: Trace::default(),
+                canonical_repo: repository.to_string(),
+                repository: repository.clone(),
+                lease,
+                viewer,
+            };
+            let rpc = format!("{repository}/git-upload-pack");
+            let mut previous = None;
+            for _ in 0..2 {
+                let headers = signer.sign("POST", &rpc).await.unwrap();
+                let event = proof_event(&headers.authorization);
+                let tags = event["tags"].as_array().unwrap();
+                assert!(tags.contains(&json!(["u", rpc])));
+                assert!(tags.contains(&json!(["method", "POST"])));
+                assert_ne!(
+                    previous.replace(event["id"].clone()).as_ref(),
+                    Some(&event["id"])
+                );
+            }
+
+            let scope = git_carrier::Scope::parse(repository.as_str(), UPLOAD_PACK).unwrap();
+            let proxy = git_carrier::start_trusting(scope, signer, Some(trusted_root()))
+                .await
+                .unwrap();
+            let config = proxy.git_config();
+            let mut git = tokio::process::Command::new("git");
+            git.args(["-c", "http.proxy=", "ls-remote", "--", &proxy.local_url()])
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env_remove("GIT_CONFIG_PARAMETERS")
+                .env("GIT_CONFIG_COUNT", config.len().to_string())
+                .kill_on_drop(true);
+            for (index, (key, value)) in config.into_iter().enumerate() {
+                git.env(format!("GIT_CONFIG_KEY_{index}"), key)
+                    .env(format!("GIT_CONFIG_VALUE_{index}"), value);
+            }
+            let output = tokio::time::timeout(Duration::from_secs(10), git.output())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!output.status.success());
+            let heads = server.heads().await;
+            let head = &heads[0];
+            community.assert_carried(head);
+            let authorization = head
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(key, _)| key.eq_ignore_ascii_case("authorization"))
+                .unwrap()
+                .1
+                .trim();
+            let event = proof_event(authorization);
+            let tags = event["tags"].as_array().unwrap();
+            let discovery = format!("{repository}/info/refs?service={UPLOAD_PACK}");
+            assert!(tags.contains(&json!(["u", discovery])));
+            assert!(tags.contains(&json!(["method", "GET"])));
+        }
+    }
+
+    fn proof_event(authorization: &str) -> Value {
+        let event = STANDARD
+            .decode(authorization.strip_prefix("Nostr ").unwrap())
+            .unwrap();
+        serde_json::from_slice(&event).unwrap()
+    }
 }
