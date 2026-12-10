@@ -63,7 +63,13 @@ export function markAllRead(
 ) {
   return unread.markAllChannelsRead(channelIds).then(
     () => notify("Marked all as read.", "success"),
-    () => notify("Couldn’t mark these as read.", "error"),
+    () =>
+      notify(
+        channelIds
+          ? "Couldn’t mark these as read."
+          : "Couldn’t mark everything as read.",
+        "error",
+      ),
   );
 }
 

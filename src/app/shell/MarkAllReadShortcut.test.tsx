@@ -131,7 +131,7 @@ it("reports a failure the way the community menu does", async () => {
     await screen.findByRole("button", { name: "Mark all as read" }),
   );
   expect(
-    await screen.findByText("Couldn’t mark these as read."),
+    await screen.findByText("Couldn’t mark everything as read."),
   ).toBeInTheDocument();
 });
 
