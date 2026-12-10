@@ -107,7 +107,7 @@ describe("saved groups", () => {
     reminder({ id: "overdue", notBefore: 500, label: "reply" }),
     reminder({ id: "undated-old", createdAt: 1, label: "bookmark" }),
     reminder({ id: "undated-new", createdAt: 2 }),
-    reminder({ id: "custom", createdAt: 3, label: "read-later" }),
+    reminder({ id: "custom", createdAt: 3, label: "travel" }),
     reminder({ id: "done", status: "done", createdAt: 1, label: "reply" }),
     reminder({ id: "dismissed", status: "cancelled", createdAt: 2 }),
   ];
@@ -136,6 +136,7 @@ describe("saved groups", () => {
     expect(savedCounts(items)).toEqual({
       all: 6,
       reply: 2,
+      "read-later": 0,
       bookmark: 2,
       completed: 2,
     });

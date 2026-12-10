@@ -66,11 +66,15 @@ export function savedForMessages(state: RemindersState) {
   return saved;
 }
 
+/** Characters of message text a saved item keeps: about 45 words, enough
+ * for three lines on the Saved page. */
+export const PREVIEW_LIMIT = 320;
+
 /** The target a saved item keeps for a message. */
 export const messageTarget = (message: ChannelMessage): ReminderTarget => ({
   eventId: message.id,
   channelId: message.channelId,
-  preview: messagePreview(message.content),
+  preview: messagePreview(message.content, { limit: PREVIEW_LIMIT }),
   authorPubkey: message.authorId,
 });
 
@@ -80,6 +84,8 @@ export type SavedLabel = Readonly<{
   name: string;
   /** When a message belongs here, for people and the Decision Model. */
   description: string;
+  /** The categorical hue of the label's dot. */
+  color: "orange" | "blue" | "purple" | "green" | "amber";
 }>;
 
 /** The labels every saved message can be filed under. */
@@ -89,12 +95,21 @@ export const DEFAULT_LABELS: readonly SavedLabel[] = [
     name: "Reply later",
     description:
       "Someone is waiting on me: a direct question, a review request, or an ask with a deadline.",
+    color: "orange",
+  },
+  {
+    id: "read-later",
+    name: "Read later",
+    description:
+      "Something to read when I have time: a long update, a request for feedback, a design doc or a thread to catch up on.",
+    color: "blue",
   },
   {
     id: "bookmark",
     name: "Bookmark",
     description:
-      "Something to find again: a runbook, doc, decision, announcement or link.",
+      "Something to find again: a runbook, reference doc, decision, announcement or link.",
+    color: "purple",
   },
 ];
 

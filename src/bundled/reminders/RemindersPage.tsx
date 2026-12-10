@@ -66,6 +66,7 @@ import {
 } from "../../shared/design-system/ui/PanelHeader";
 import {
   DEFAULT_LABELS,
+  PREVIEW_LIMIT,
   TIME_PRESETS,
   dueDateLabel,
   dueLabel,
@@ -77,6 +78,7 @@ import {
   savedGroups,
   type ReminderGroup,
   type SavedFilter,
+  type SavedLabel,
 } from "./model";
 import { scopeOf, useReminders } from "./react";
 import styles from "./Reminders.module.css";
@@ -220,9 +222,24 @@ export function RemindersPage({
   );
 }
 
-const FILTERS: readonly { value: SavedFilter; label: string }[] = [
+/** A label's colored dot. Decorative: the label's name always sits beside it. */
+function LabelDot({ label }: { label: SavedLabel }) {
+  return (
+    <span className={styles.dot} data-color={label.color} aria-hidden="true" />
+  );
+}
+
+const FILTERS: readonly {
+  value: SavedFilter;
+  label: string;
+  dot?: SavedLabel;
+}[] = [
   { value: "all", label: "All" },
-  ...DEFAULT_LABELS.map((label) => ({ value: label.id, label: label.name })),
+  ...DEFAULT_LABELS.map((label) => ({
+    value: label.id,
+    label: label.name,
+    dot: label,
+  })),
   { value: "completed", label: "Completed" },
 ];
 
@@ -400,6 +417,7 @@ function ReminderSections({
           items={FILTERS.map((item) => ({
             value: item.value,
             label: item.label,
+            ...(item.dot ? { icon: <LabelDot label={item.dot} /> } : {}),
             // The space keeps the count apart from the label when read aloud.
             trailing: (
               <>
@@ -542,7 +560,10 @@ function ReminderRow({
   const overdue =
     pending && reminder.notBefore !== undefined && reminder.notBefore <= now;
   const preview = reminder.target?.preview
-    ? messagePreview(reminder.target.preview, { storedPreview: true })
+    ? messagePreview(reminder.target.preview, {
+        storedPreview: true,
+        limit: PREVIEW_LIMIT,
+      })
     : reminder.note;
   const note = reminder.target?.preview ? reminder.note : undefined;
   const fullDue =
@@ -639,6 +660,7 @@ function ReminderRow({
         </span>
         {open ? (
           <NavigationItem
+            multiline
             aria-label={`Open message from ${sender}`}
             aria-describedby={[
               preview && `${id}-preview`,
@@ -665,6 +687,7 @@ function ReminderRow({
                     aria-label={`${label?.name ?? "No label"}, change label: ${sender}`}
                     title="Change label"
                   >
+                    {label && <LabelDot label={label} />}
                     <span className="text-caption text-subtle">
                       {label?.name ?? "No label"}
                     </span>
@@ -680,6 +703,9 @@ function ReminderRow({
                       update(() => reminders.relabel(reminder.id, item.id))
                     }
                   >
+                    <MenuIcon>
+                      <LabelDot label={item} />
+                    </MenuIcon>
                     {item.name}
                     {item.id === label?.id && (
                       <MenuTrailing>
