@@ -4661,7 +4661,6 @@ it("keeps launch pending across a generation change until its source slots commi
 });
 
 it("keeps active Team drags out of the Solo row context", async () => {
-  vi.stubGlobal("PointerEvent", MouseEvent);
   function Probe({ scope }: { scope: string }) {
     const { active } = useDndContext();
     return (
@@ -4755,7 +4754,16 @@ it("keeps active Team drags out of the Solo row context", async () => {
   );
   expect(screen.getByText("Solo: idle")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Solo probe row" })).toBeVisible();
-  fireEvent.pointerUp(document);
+  // dnd-kit keeps its document click guard briefly after the drag ends.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    fireEvent.pointerUp(document);
+    act(() => {
+      vi.runOnlyPendingTimers();
+    });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("selects a channel row whose click drifts, and moves it only on a longer pull", async () => {
