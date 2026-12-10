@@ -191,6 +191,7 @@ function verifiedProfileSettings(
     { wrapper: ToastProvider },
   );
   return {
+    service,
     ensure,
     publish,
     verify: (next: "checked" | "cached") => act(() => verify(next)),
@@ -220,6 +221,29 @@ it("shows the checked verified name read-only and saves it", async () => {
       undefined,
       true,
     ),
+  );
+});
+
+it("keeps the device default name on a checked verified save", async () => {
+  const { service, publish } = verifiedProfileSettings(
+    "Signed name",
+    "checked",
+  );
+  publish.mockResolvedValue(undefined as never);
+  const user = userEvent.setup();
+
+  const about = await screen.findByLabelText("Profile description (optional)");
+  await waitFor(() => expect(about).toBeEnabled());
+  vi.mocked(communityApi.inspectProfile).mockResolvedValue({
+    exists: true,
+    existing: { name: "verified" },
+    profile: { name: "Verified Name", picture: "", about: "Bio" },
+  });
+  await user.type(about, "Bio");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(service.saveProfile).toHaveBeenCalledTimes(1));
+  expect(service.saveProfile).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "Buzz User" }),
   );
 });
 

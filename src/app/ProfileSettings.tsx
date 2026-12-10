@@ -490,7 +490,14 @@ export function ProfileSettings({
                         if (isCurrentProfileSave(communities, saveGeneration))
                           communities.saveProfile(
                             profileDefault(
-                              next,
+                              // A verified name belongs to its community:
+                              // the device default keeps its own name.
+                              checkedName
+                                ? {
+                                    ...next,
+                                    name: communities.snapshot().profile.name,
+                                  }
+                                : next,
                               communities.snapshot().profile,
                               community?.id,
                             ),
