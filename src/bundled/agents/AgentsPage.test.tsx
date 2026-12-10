@@ -3709,6 +3709,64 @@ it("keeps Finish setup on its replacement while it runs, showing a failure there
   );
 });
 
+describe("when saving Finish setup's replacement fails", () => {
+  const sky: Agent = { ...agent("Sky", 4), place: "hosted", unfinished: true };
+  const sea: Agent = { ...agent("Sea", 5), place: "hosted", unfinished: true };
+  const failure = "Could not save the replacement";
+  const start = (others: Agent[] = []) => {
+    let fail = () => {};
+    const released = new Promise<void>((resolve) => {
+      fail = resolve;
+    });
+    const view = setup([sky, ...others]);
+    view.agents.finish.mockImplementationOnce(async (_, replaced) => {
+      view.show([sea, ...others]);
+      replaced?.(sea.pubkey);
+      await released;
+      view.show([sky, ...others]);
+      throw new Error(failure);
+    });
+    return { ...view, fail };
+  };
+  const retry = async (
+    user: ReturnType<typeof userEvent.setup>,
+    agents: ReturnType<typeof setup>["agents"],
+  ) => {
+    await user.click(screen.getByRole("button", { name: "Finish setup" }));
+    expect(agents.finish).toHaveBeenLastCalledWith(
+      sky.pubkey,
+      expect.any(Function),
+    );
+  };
+
+  it("returns to the original setup with the error and a retry", async () => {
+    const user = userEvent.setup();
+    const { agents, fail } = start();
+    await user.click(screen.getByText("Sky"));
+    await user.click(screen.getByRole("button", { name: "Finish setup" }));
+    fail();
+    expect(await screen.findByRole("alert")).toHaveTextContent(failure);
+    await retry(user, agents);
+  });
+
+  it("keeps another agent the owner chose meanwhile, and shows the error when the original is reopened", async () => {
+    const user = userEvent.setup();
+    const other: Agent = { ...agent("Other", 6), place: "hosted" };
+    const { agents, fail } = start([other]);
+    await user.click(screen.getByText("Sky"));
+    await user.click(screen.getByRole("button", { name: "Finish setup" }));
+    await user.click(screen.getByText("Other"));
+    fail();
+    const reopened = await screen.findByText("Sky");
+    expect(
+      screen.queryByRole("button", { name: "Finish setup" }),
+    ).not.toBeInTheDocument();
+    await user.click(reopened);
+    expect(await screen.findByRole("alert")).toHaveTextContent(failure);
+    await retry(user, agents);
+  });
+});
+
 it("keeps a failed Delete's agent and its warning on screen", async () => {
   const user = userEvent.setup();
   const ada = agent("Ada", 1);

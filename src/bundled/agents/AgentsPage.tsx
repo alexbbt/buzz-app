@@ -232,6 +232,11 @@ export function AgentsPage({
   const [selectedKey, setSelectedKey] = useState<string>();
   // A setup moved to a replacement key while it runs keeps its panel.
   const [replaced, setReplaced] = useState<{ from: string; to: string }>();
+  // Finish setup's failures, kept past its panel: a late one can land after
+  // the owner chose another agent.
+  const [setupFailures, setSetupFailures] = useState<Record<string, string>>(
+    {},
+  );
   const [creating, setCreating] = useState(false);
   // Which import the dialog shows follows the menu it was opened from.
   const [flow, setFlow] = useState<"import" | "import-team">();
@@ -346,6 +351,15 @@ export function AgentsPage({
     types.find((type) => type.key === agent.type);
   const find = (pubkey: string | undefined) =>
     snapshot.agents.find((agent) => agent.pubkey === pubkey);
+  // A failed save of Finish setup's replacement puts the original setup back
+  // under the panel, which the selection follows so it keeps the error.
+  if (
+    selectedKey &&
+    replaced?.to === selectedKey &&
+    !find(selectedKey) &&
+    find(replaced.from)
+  )
+    setSelectedKey(replaced.from);
   const selected = find(selectedKey);
   const panelKey = (agent: Agent) =>
     replaced?.to === agent.pubkey ? replaced.from : agent.pubkey;
@@ -765,6 +779,13 @@ export function AgentsPage({
           moved(from, to);
         }}
         onFinished={moved}
+        failure={setupFailures[panelKey(selected)] ?? ""}
+        onFailure={(text) =>
+          setSetupFailures((prior) => ({
+            ...prior,
+            [panelKey(selected)]: text,
+          }))
+        }
         openSettings={openSettings}
       />
     ) : (
@@ -1686,6 +1707,8 @@ function AgentPeek({
   onRemoved,
   onReplaced,
   onFinished,
+  failure,
+  onFailure,
   openSettings,
 }: {
   agents: Agents;
@@ -1699,13 +1722,15 @@ function AgentPeek({
   /** Shows the agent setup ended on: this one, its replacement, or the
    * owner's first agent from another device. */
   onFinished(from: string, to: string): void;
+  /** Finish setup's last failure, which outlives this panel. */
+  failure: string;
+  onFailure(text: string): void;
   openSettings: ((section: string) => void) | undefined;
 }) {
   const [finishing, setFinishing] = useState(false);
-  const [error, setError] = useState("");
   const finish = async () => {
     setFinishing(true);
-    setError("");
+    onFailure("");
     let current = agent.pubkey;
     try {
       const live = await agents.finish(agent.pubkey, (pubkey) => {
@@ -1716,7 +1741,7 @@ function AgentPeek({
     } catch (reason) {
       if (reason instanceof AdoptExistingAgent)
         onFinished(current, reason.pubkey);
-      else setError(message(reason));
+      else onFailure(message(reason));
     }
     setFinishing(false);
   };
@@ -1756,9 +1781,9 @@ function AgentPeek({
           >
             Finish setup
           </Button>
-          {error && (
+          {failure && (
             <p role="alert" className="m-0 text-body-sm text-danger">
-              {error}
+              {failure}
             </p>
           )}
           <AgentDelete agents={agents} agent={agent} onRemoved={onRemoved} />
