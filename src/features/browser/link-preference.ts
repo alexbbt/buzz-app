@@ -48,7 +48,7 @@ export function setOpenLinksInBrowser(enabled: boolean): void {
     window.dispatchEvent(new Event(changedEvent));
 }
 
-export const openLinksInBrowserSetting: DeviceSetting = {
+export const openLinksInBrowserSetting = {
   key: "links.open_in_browser",
   description:
     "Open web links, such as GitHub pages and apps, in your default browser instead of a panel in Buzz.",
@@ -63,4 +63,4 @@ export const openLinksInBrowserSetting: DeviceSetting = {
   }),
   write: (value) => setOpenLinksInBrowser(value as boolean),
   subscribe,
-};
+} as const satisfies DeviceSetting;
