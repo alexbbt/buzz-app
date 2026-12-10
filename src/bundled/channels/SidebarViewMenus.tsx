@@ -30,6 +30,7 @@ export type SidebarViewSort = {
 };
 
 /** Preset windows for "active in the last N days". */
+const SIDEBAR_FILTER_COUNTS: readonly number[] = [1, 5, 10, 20];
 export const SIDEBAR_FILTER_DAYS = [1, 3, 7, 30] as const;
 
 export type SidebarViewFilter = {
@@ -91,27 +92,23 @@ export function SidebarViewMenuItems({
   const preset =
     filter?.days === undefined ||
     (SIDEBAR_FILTER_DAYS as readonly number[]).includes(filter.days);
-  const counts = rowLimit
-    ? [
-        ...new Set([
-          1,
-          3,
-          5,
-          10,
-          20,
-          ...(rowLimit.count === undefined ? [] : [rowLimit.count]),
-        ]),
-      ].sort((a, b) => a - b)
-    : [];
+  const count =
+    rowLimit?.active && !contentFiltered ? rowLimit.count : undefined;
+  const customCount =
+    count !== undefined && !SIDEBAR_FILTER_COUNTS.includes(count)
+      ? count
+      : undefined;
   const filterValue = filter?.unreads
     ? "unreads"
-    : filter?.days === undefined
-      ? rowLimit?.active && rowLimit.count !== undefined
-        ? `count:${rowLimit.count}`
-        : "all"
-      : preset
+    : filter?.days !== undefined
+      ? preset
         ? String(filter.days)
-        : "custom";
+        : "custom"
+      : customCount !== undefined
+        ? "custom"
+        : count !== undefined
+          ? `count:${count}`
+          : "all";
   return (
     <>
       {(sort || unreadsFirst) && (
@@ -207,16 +204,17 @@ export function SidebarViewMenuItems({
                 All
               </MenuRadioItem>
               <div>
-                {counts.map((count) => (
-                  <MenuRadioItem
-                    key={count}
-                    value={`count:${count}`}
-                    selection="highlight"
-                    disabled={filter.disabled && contentFiltered}
-                  >
-                    First {count} {count === 1 ? "item" : "items"}
-                  </MenuRadioItem>
-                ))}
+                {rowLimit &&
+                  SIDEBAR_FILTER_COUNTS.map((count) => (
+                    <MenuRadioItem
+                      key={count}
+                      value={`count:${count}`}
+                      selection="highlight"
+                      disabled={filter.disabled && contentFiltered}
+                    >
+                      First {count} {count === 1 ? "item" : "items"}
+                    </MenuRadioItem>
+                  ))}
                 {!rowLimit && (
                   <MenuRadioItem
                     value="unreads"
@@ -238,19 +236,21 @@ export function SidebarViewMenuItems({
                     {daysLabel(days)}
                   </MenuRadioItem>
                 ))}
-                {customFilter && (
-                  <MenuRadioItem
-                    value="custom"
-                    selection="highlight"
-                    disabled={filter.disabled}
-                    onClick={customFilter}
-                  >
-                    {preset || filter.days === undefined
-                      ? "Custom…"
-                      : `Custom (${daysLabel(filter.days)})`}
-                  </MenuRadioItem>
-                )}
               </div>
+              {customFilter && (
+                <MenuRadioItem
+                  value="custom"
+                  selection="highlight"
+                  disabled={filter.disabled}
+                  onClick={customFilter}
+                >
+                  {customCount !== undefined
+                    ? `Custom (${customCount} items)`
+                    : !preset && filter.days !== undefined
+                      ? `Custom (${daysLabel(filter.days)})`
+                      : "Custom…"}
+                </MenuRadioItem>
+              )}
             </MenuRadioGroup>
             {contentFiltered && hidden && hidden.rows.length > 0 && (
               <>

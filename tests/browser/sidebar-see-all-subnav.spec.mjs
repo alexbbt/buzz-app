@@ -151,6 +151,38 @@ test.describe("workspace card", () => {
     await expect(filter.getByRole("menuitem", { name: "willow" })).toHaveCount(
       0,
     );
+    await filter.getByRole("menuitemradio", { name: "Custom…" }).press("Enter");
+    const custom = page.getByRole("dialog", { name: "Custom filter" });
+    const unit = custom.getByRole("combobox", { name: "Filter by" });
+    await unit.click();
+    await page
+      .getByRole("option", { name: "First items", exact: true })
+      .click();
+    await custom.getByRole("spinbutton", { name: "Items" }).fill("2");
+    await custom.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(custom).toHaveCount(0);
+    await expect(resize).toBeVisible();
+    await expect(showAll).toBeVisible();
+
+    filter = await filterMenu();
+    const customCount = filter.getByRole("menuitemradio", {
+      name: "Custom (2 items)",
+    });
+    await expect(customCount).toHaveAttribute("aria-checked", "true");
+    await customCount.press("Enter");
+    await unit.click();
+    await page
+      .getByRole("option", { name: "Active in the last", exact: true })
+      .click();
+    await custom.getByRole("spinbutton", { name: "Days" }).fill("14");
+    await custom.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(custom).toHaveCount(0);
+    await expect(resize).toHaveCount(0);
+
+    filter = await filterMenu();
+    await expect(
+      filter.getByRole("menuitemradio", { name: "Custom (14 days)" }),
+    ).toHaveAttribute("aria-checked", "true");
     await filter.getByRole("menuitemradio", { name: "First 5 items" }).click();
     await closeFilter();
     await expect(row("willow")).toBeInViewport();

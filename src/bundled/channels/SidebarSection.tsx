@@ -418,6 +418,20 @@ function SidebarSectionView({
       {customFilterOpen && filter && (
         <SidebarActiveDialog
           seconds={filter.days === undefined ? undefined : filter.days * 86400}
+          itemLimit={
+            rowLimit && {
+              count: rowLimit.count,
+              startWithDays: filter.days !== undefined,
+              apply: async (count) => {
+                try {
+                  await rowLimit.change(count);
+                } catch (cause) {
+                  filter.dismissError?.();
+                  throw cause;
+                }
+              },
+            }
+          }
           apply={async (seconds) => {
             try {
               await filter.change(seconds / 86400);

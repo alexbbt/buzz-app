@@ -1240,14 +1240,14 @@ html[data-keyboard-navigation] .settingsTitleAction:focus-visible {
   }
 }
 
-/* All spans the menu above the item limit and day ranges. */
+/* All and Custom span both columns of workspace filters. */
 .workspaceFilterColumns {
   display: grid;
   width: min(23rem, calc(var(--available-width) - 2 * var(--floating-inset)));
   grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr));
   column-gap: var(--space-2);
 }
-.workspaceFilterColumns > :first-child {
+.workspaceFilterColumns > [role="menuitemradio"] {
   grid-column: 1 / -1;
 }
 
