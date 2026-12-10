@@ -1023,6 +1023,42 @@ it.each([
   expect(registers()).toBe(before);
 });
 
+it("keeps the winner of an explicit first-agent request pending, across a reopened dialog and a restart, until its adoption completes", async () => {
+  const h = await fixture();
+  vi.mocked(h.host.request).mockResolvedValue(
+    response({ status: 7, agent_id: "other", agent_pubkey: viewer }),
+  );
+  const adopted = await h.client
+    .register("Helper", h.signal, h.retain, undefined, { community })
+    .catch((error) => error);
+  expect(adopted).toMatchObject({ pubkey: viewer });
+  expect(adopted.request).toBeDefined();
+  const sent = sentRequests(h);
+  const restarted = createAgentClient(h.session, h.owner);
+  await expect(
+    restarted.register(
+      "Helper",
+      h.signal,
+      h.retain,
+      undefined,
+      undefined,
+      undefined,
+      community,
+    ),
+  ).rejects.toMatchObject({ pubkey: viewer, request: adopted.request });
+  expect(sentRequests(h)).toBe(sent);
+  completeAdoption(adopted);
+  vi.mocked(h.host.request).mockResolvedValue(
+    response({
+      status: 1,
+      agent_id: row.agent_id,
+      agent_pubkey: row.agent_pubkey,
+    }),
+  );
+  await ordinaryRegister(h, "Helper");
+  expect(sentRequests(h)).toBe(sent + 1);
+});
+
 it("rejects an adopted agent without a valid key", async () => {
   const h = await fixture();
   vi.mocked(h.host.request).mockResolvedValue(

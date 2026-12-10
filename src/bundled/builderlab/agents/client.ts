@@ -881,11 +881,11 @@ export function createAgentClient(
       }
       if (asFirst && statusIs(result.status, USE_EXISTING, "USE_EXISTING")) {
         const winner = existingAgent(result, intent.key);
-        // Recovered, not asked for: the same name again must adopt the winner
-        // too, not register another agent, so it is kept until adopted. The
-        // request stays to be replayed while that can't be saved.
+        // The same name again, from Agents or a card, must adopt the winner
+        // too, not register another agent, so it is kept until adopted, before
+        // either replay record goes. The request stays to be replayed while
+        // that can't be saved.
         if (
-          !first &&
           !rememberAdoption(
             [target, account.subject, agentName, asFirst.community],
             winner.pubkey,
