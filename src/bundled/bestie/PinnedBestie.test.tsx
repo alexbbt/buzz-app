@@ -1083,6 +1083,92 @@ describe("a first hosted agent", () => {
     expect(readView(f.scope, "solo:default-agent", null)).toBe(pollen);
   });
 
+  describe("an explicit Bestie choice made while the welcome was pending", () => {
+    const record = { value: null as string | null };
+    const start = async () => {
+      record.value = null;
+      const f = await fixture({
+        hosted: true,
+        account: {
+          read: async () => record.value,
+          write: async (agent) => {
+            record.value = agent;
+          },
+        },
+      });
+      rememberFirstAgent(f.scope, pollen);
+      await chooseDefaultAgent(f.session, f.scope, pollen);
+      return f;
+    };
+    const reselect = async (f: Awaited<ReturnType<typeof start>>) => {
+      let answer!: (claim: {
+        agent: string;
+        channel: string;
+        state: string;
+      }) => void;
+      f.enqueue.mockImplementationOnce(
+        () => new Promise((resolve) => (answer = resolve)),
+      );
+      f.mount();
+      await waitFor(() => expect(f.enqueue).toHaveBeenCalledOnce());
+      await act(async () => {
+        await chooseDefaultAgent(f.session, f.scope, libraryOnly);
+        await chooseDefaultAgent(f.session, f.scope, pollen);
+      });
+      return answer;
+    };
+    const full = () => {
+      const set = Storage.prototype.setItem;
+      return vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(function (this: Storage, key, value) {
+          if (key.includes("bestie-owner-welcome")) throw new Error("full");
+          return set.call(this, key, value);
+        });
+    };
+    const winner = { agent: fizz, channel: fizzDM, state: "sent" };
+
+    it("is never undone by a later visit while that welcome is unsettled", async () => {
+      const f = await start();
+      const blocked = full();
+      const answer = await reselect(f);
+      await act(async () => answer(winner));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(record.value).toBe(pollen);
+      blocked.mockRestore();
+      cleanup();
+      f.enqueue.mockResolvedValue(winner);
+      f.mount();
+      await waitFor(() => expect(f.enqueue).toHaveBeenCalledTimes(2));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(record.value).toBe(pollen);
+      expect(readView(f.scope, "solo:default-agent", null)).toBe(pollen);
+      expect(
+        readView(f.scope, `bestie-welcome-kept.v1:${pollen}`, null),
+      ).toBeNull();
+    });
+
+    it("ends with that welcome, so a later explicit choice is honoured", async () => {
+      const f = await start();
+      const answer = await reselect(f);
+      await act(async () => answer(winner));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(record.value).toBe(pollen);
+      cleanup();
+      await chooseDefaultAgent(f.session, f.scope, libraryOnly);
+      f.mount();
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(f.enqueue).toHaveBeenCalledOnce();
+      expect(record.value).toBe(libraryOnly);
+      cleanup();
+      await chooseDefaultAgent(f.session, f.scope, pollen);
+      f.mount();
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(f.enqueue).toHaveBeenCalledOnce();
+      expect(record.value).toBe(pollen);
+    });
+  });
+
   it("asks again on a later visit while the claimed agent is still missing", async () => {
     const f = await hostedFirst();
     f.hide(fizz);

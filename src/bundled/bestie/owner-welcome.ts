@@ -9,7 +9,13 @@ import {
   savedAgentStore,
 } from "../../features/solo/default-agent";
 import { bestieChat, rememberWelcomedChat, welcomedChat } from "./chat";
-import { forgetFirstAgent, rememberFirstAgent } from "./FirstAgentWelcome";
+import {
+  bestieKept,
+  forgetFirstAgent,
+  keepBestie,
+  releaseBestie,
+  rememberFirstAgent,
+} from "./FirstAgentWelcome";
 
 export type OwnerWelcome = NonNullable<RemoteAgentType["welcome"]>;
 
@@ -129,18 +135,22 @@ export function useOwnerWelcome({
           throw new Error("The greeted DM isn't available here yet.");
         if (!rememberWelcomedChat(scope, agent, greeted))
           throw new Error("The greeted DM couldn't be saved.");
+        releaseBestie(scope, agent);
         return;
       }
       followProviderName(scope, claimed);
       if (!(await selectableAfterRefresh(session, claimed)))
         throw new Error("The claimed agent isn't available yet.");
-      // A Bestie chosen or removed meanwhile is newer, and stays.
-      if (!unchanged()) throw new Error("The Bestie changed.");
+      // A Bestie chosen or removed meanwhile is newer, and stays, on this
+      // visit and every later one, until this welcome settles.
+      const kept = bestieKept(scope, agent, channel) || !unchanged();
+      if (kept && !keepBestie(scope, agent, channel))
+        throw new Error("The Bestie's choice couldn't be saved.");
       // Not greeted yet, so its own DM asks for the greeting.
       if (unclaimed) rememberFirstAgent(scope, claimed);
       if (claimedChat && !rememberWelcomedChat(scope, claimed, claimedChat))
         throw new Error("The greeted DM couldn't be saved.");
-      await chooseDefaultAgent(session, scope, claimed);
+      if (!kept) await chooseDefaultAgent(session, scope, claimed);
       forgetFirstAgent(scope, agent);
     })().catch(() => attempted.delete(id));
   }, [session, scope, community, agent, channel, welcome]);

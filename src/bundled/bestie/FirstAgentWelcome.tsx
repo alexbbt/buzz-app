@@ -9,6 +9,7 @@ import {
 } from "../../shared/theme/message-density";
 import {
   clearView,
+  readView,
   replaceView,
   subscribeView,
   viewRevision,
@@ -20,6 +21,7 @@ const key = (agent: string) => `bestie-first-agent.v1:${agent}`;
 // Builds before provider welcomes kept only the receipt above, for a first
 // agent of any harness, so only this marks one its provider may greet.
 const greetingKey = (agent: string) => `bestie-provider-welcome.v1:${agent}`;
+const keptKey = (agent: string) => `bestie-welcome-kept.v1:${agent}`;
 
 /** Capture creation provenance before the saved choice can unmount its chooser.
  * Optional local decoration: storage failure must not block agent creation. */
@@ -31,7 +33,24 @@ export function rememberFirstAgent(scope: string, agent: string) {
 /** Drops `agent`'s first-agent provenance once another agent is the owner's
  * first agent, so it stays an ordinary agent that nothing greets. */
 export function forgetFirstAgent(scope: string, agent: string) {
-  clearView(scope, key(agent), greetingKey(agent));
+  clearView(scope, key(agent), greetingKey(agent), keptKey(agent));
+}
+
+/** Records that the owner chose or removed a Bestie while `agent`'s welcome
+ * in the DM `channel` was pending: no provider answer replaces that choice
+ * automatically, on this visit or a later one, until that welcome settles.
+ * Stable never reads this key. */
+export function keepBestie(scope: string, agent: string, channel: string) {
+  return writeView(scope, keptKey(agent), channel);
+}
+
+export function bestieKept(scope: string, agent: string, channel: string) {
+  return readView<unknown>(scope, keptKey(agent), null) === channel;
+}
+
+/** Ends the protection once the welcome it kept the Bestie for has settled. */
+export function releaseBestie(scope: string, agent: string) {
+  clearView(scope, keptKey(agent));
 }
 
 /** Whether this build's first-agent setup made `agent`, so its provider, when
