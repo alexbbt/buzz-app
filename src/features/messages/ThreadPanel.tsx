@@ -962,27 +962,36 @@ function ThreadMessages({
     session.agentChoices.snapshot,
   );
   // Remembered agents follow the viewer's latest message here, not the root.
-  // Before the viewer writes, a fully loaded thread that only one of their own
-  // agents has written in is addressed to that agent; any other author ends
-  // that. Undefined until the first page lands: the seeded root is not yet the
-  // thread.
+  // Before the viewer writes, a thread that only one of their own agents has
+  // written in is addressed to that agent; any other author ends that. Rows
+  // resumed from a closed view, or missing older pages, may not be the whole
+  // thread, so they never seed it. Keyed by the root, so the agent's next
+  // reply doesn't bring back a tag the viewer removed. Undefined until the
+  // first page lands: the seeded root is not yet the thread.
   const threadSeed = useMemo(() => {
     if (snapshot.status !== "ready") return undefined;
     const own = rows.filter((row) => row.authorId === session.viewer).at(-1);
-    if (own || !snapshot.root || snapshot.canLoadMore) return own;
-    const agent = snapshot.root.authorId;
-    const latest = rows.at(-1);
-    return latest &&
-      rows.every((row) => row.authorId === agent) &&
+    const root = snapshot.root;
+    if (
+      own ||
+      !root ||
+      snapshot.canLoadMore ||
+      snapshot.limited ||
+      snapshot.resumed
+    )
+      return own;
+    return rows.every((row) => row.authorId === root.authorId) &&
       agentChoices.identities.some(
-        (choice) => choice.pubkey === agent && !choice.deleting,
+        (choice) => choice.pubkey === root.authorId && !choice.deleting,
       )
-      ? { id: latest.id, mentions: [agent] }
+      ? { id: root.id, mentions: [root.authorId] }
       : undefined;
   }, [
     snapshot.status,
     snapshot.root,
     snapshot.canLoadMore,
+    snapshot.limited,
+    snapshot.resumed,
     rows,
     session.viewer,
     agentChoices,
