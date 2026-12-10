@@ -1012,7 +1012,33 @@ var unproject = (x, y, zoom) => {
 	const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * y / size))) * 180 / Math.PI;
 	return [Math.max(-180, Math.min(180, lng)), Math.max(-85.0511, Math.min(MAX_LAT, lat))];
 };
-function MapView({ state, interactive, update, tiles }) {
+/** The public tile server, which asks for no key. */
+var openStreetMap = {
+	url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+	credit: "© OpenStreetMap contributors"
+};
+/** Mapbox's streets, light or dark, drawn at twice the size for sharp screens. */
+var mapbox = (token, dark) => ({
+	url: `https://api.mapbox.com/styles/v1/mapbox/${dark ? "dark-v11" : "streets-v12"}/tiles/256/{z}/{x}/{y}@2x?access_token=${encodeURIComponent(token)}`,
+	credit: "© Mapbox © OpenStreetMap"
+});
+var isDark = () => document.documentElement.classList.contains("dark");
+var watchDark = (listener) => {
+	const observer = new MutationObserver(listener);
+	observer.observe(document.documentElement, { attributeFilter: ["class"] });
+	return () => observer.disconnect();
+};
+function MapView({ state, interactive, update, source }) {
+	const dark = useSyncExternalStore(watchDark, isDark);
+	const [token, setToken] = useState();
+	useEffect(() => {
+		let live = true;
+		source.then((value) => live && setToken(value ?? null));
+		return () => {
+			live = false;
+		};
+	}, [source]);
+	const tiles = token === void 0 ? void 0 : token ? mapbox(token, dark) : openStreetMap;
 	const frame = useRef(null);
 	const [size, setSize] = useState({
 		width: 0,
@@ -1039,14 +1065,14 @@ function MapView({ state, interactive, update, tiles }) {
 	const top = centerY - size.height / 2;
 	const count = 2 ** zoom;
 	const images = [];
-	if (size.width && size.height) for (let row = Math.max(0, Math.floor(top / TILE)); row <= Math.min(count - 1, Math.floor((top + size.height) / TILE)); row++) for (let column = Math.floor(left / TILE); column <= Math.floor((left + size.width) / TILE); column++) {
+	if (tiles && size.width && size.height) for (let row = Math.max(0, Math.floor(top / TILE)); row <= Math.min(count - 1, Math.floor((top + size.height) / TILE)); row++) for (let column = Math.floor(left / TILE); column <= Math.floor((left + size.width) / TILE); column++) {
 		const wrapped = (column % count + count) % count;
 		images.push(/* @__PURE__ */ createElement("img", {
 			key: `${zoom}/${column}/${row}`,
 			className: styles.tile,
 			alt: "",
 			draggable: false,
-			src: tiles.replace("{z}", String(zoom)).replace("{x}", String(wrapped)).replace("{y}", String(row)),
+			src: tiles.url.replace("{z}", String(zoom)).replace("{x}", String(wrapped)).replace("{y}", String(row)),
 			style: {
 				left: column * TILE - left,
 				top: row * TILE - top
@@ -1109,12 +1135,12 @@ function MapView({ state, interactive, update, tiles }) {
 		"aria-label": "Zoom out",
 		disabled: zoom <= 0,
 		onClick: () => zoomTo(zoom - 1)
-	}, "−")), /* @__PURE__ */ createElement("span", { className: styles.credit }, "© OpenStreetMap contributors")));
+	}, "−")), /* @__PURE__ */ createElement("span", { className: styles.credit }, tiles?.credit)));
 }
 var place = ([lng, lat]) => `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
-/** A map drawn from raster tiles, with no map library or API key. `tiles` is a
-* `{z}/{x}/{y}` address template. */
-var mapView = (tiles = "https://tile.openstreetmap.org/{z}/{x}/{y}.png") => ({
+/** A map drawn from raster tiles, with no map library: Mapbox's with a token,
+* OpenStreetMap's without. */
+var mapView = (source = Promise.resolve(void 0)) => ({
 	type: "map",
 	title: "Map",
 	initial: {
@@ -1126,7 +1152,7 @@ var mapView = (tiles = "https://tile.openstreetmap.org/{z}/{x}/{y}.png") => ({
 	describe: (state) => `A map centred on ${place(state.center)} at zoom ${state.zoom}${state.markers.length ? `, with ${state.markers.length} marker${state.markers.length === 1 ? "" : "s"}: ${state.markers.slice(0, 20).map((marker) => marker.label ?? place(marker.coordinates)).join("; ")}` : ""}.`,
 	component: (props) => /* @__PURE__ */ createElement(MapView, {
 		...props,
-		tiles
+		source
 	})
 });
 //#endregion
@@ -1400,12 +1426,15 @@ var videoView = {
 * a view's id for that view's own tab. */
 var CANVAS_TARGET = "buzz-canvas:";
 var still = () => () => {};
+/** Where this device keeps a Mapbox access token, if it has one. */
+var MAPBOX_TOKEN = "~/.config/buzz-map/mapbox-token";
 var inject = [
 	"react",
 	"panels",
 	"relay",
 	"agents",
-	"browser"
+	"browser",
+	"host"
 ];
 function apply(ctx) {
 	useHost(ctx.react);
@@ -1420,7 +1449,7 @@ function apply(ctx) {
 	ctx.provide?.("canvasViews", views);
 	views.register(browserView(ctx.browser));
 	views.register(webView);
-	views.register(mapView());
+	views.register(mapView(Promise.resolve(ctx.host?.readFile?.(MAPBOX_TOKEN)).then((bytes) => bytes && new TextDecoder().decode(bytes).trim()).catch(() => void 0)));
 	views.register(videoView);
 	const rooms = /* @__PURE__ */ new Map();
 	const looks = createCanvasLooks();

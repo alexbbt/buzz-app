@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type PointerEvent,
 } from "react";
 import { Button } from "../kit";
@@ -82,12 +83,51 @@ const unproject = (x: number, y: number, zoom: number): Point => {
   ];
 };
 
+/** Where a map's pictures come from: a `{z}/{x}/{y}` address template, and the
+ * credit its terms ask for. */
+export type Tiles = { url: string; credit: string };
+/** The public tile server, which asks for no key. */
+export const openStreetMap: Tiles = {
+  url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  credit: "© OpenStreetMap contributors",
+};
+/** Mapbox's streets, light or dark, drawn at twice the size for sharp screens. */
+export const mapbox = (token: string, dark: boolean): Tiles => ({
+  url: `https://api.mapbox.com/styles/v1/mapbox/${
+    dark ? "dark-v11" : "streets-v12"
+  }/tiles/256/{z}/{x}/{y}@2x?access_token=${encodeURIComponent(token)}`,
+  credit: "© Mapbox © OpenStreetMap",
+});
+
+/** A Mapbox access token, or nothing where this device has none. */
+type Source = Promise<string | undefined>;
+
+// The host marks its dark theme with a class on the document.
+const isDark = () => document.documentElement.classList.contains("dark");
+const watchDark = (listener: () => void) => {
+  const observer = new MutationObserver(listener);
+  observer.observe(document.documentElement, { attributeFilter: ["class"] });
+  return () => observer.disconnect();
+};
+
 function MapView({
   state,
   interactive,
   update,
-  tiles,
-}: CanvasViewProps<MapState> & { tiles: string }) {
+  source,
+}: CanvasViewProps<MapState> & { source: Source }) {
+  const dark = useSyncExternalStore(watchDark, isDark);
+  // Nothing is drawn until the source has settled, so no map flashes by.
+  const [token, setToken] = useState<string | null>();
+  useEffect(() => {
+    let live = true;
+    source.then((value) => live && setToken(value ?? null));
+    return () => {
+      live = false;
+    };
+  }, [source]);
+  const tiles =
+    token === undefined ? undefined : token ? mapbox(token, dark) : openStreetMap;
   const frame = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   useEffect(() => {
@@ -115,7 +155,7 @@ function MapView({
   const top = centerY - size.height / 2;
   const count = 2 ** zoom;
   const images = [];
-  if (size.width && size.height)
+  if (tiles && size.width && size.height)
     for (
       let row = Math.max(0, Math.floor(top / TILE));
       row <= Math.min(count - 1, Math.floor((top + size.height) / TILE));
@@ -134,7 +174,7 @@ function MapView({
             className={styles.tile}
             alt=""
             draggable={false}
-            src={tiles
+            src={tiles.url
               .replace("{z}", String(zoom))
               .replace("{x}", String(wrapped))
               .replace("{y}", String(row))}
@@ -219,7 +259,7 @@ function MapView({
             </Button>
           </div>
         )}
-        <span className={styles.credit}>© OpenStreetMap contributors</span>
+        <span className={styles.credit}>{tiles?.credit}</span>
       </div>
     </div>
   );
@@ -227,10 +267,10 @@ function MapView({
 
 const place = ([lng, lat]: Point) => `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
 
-/** A map drawn from raster tiles, with no map library or API key. `tiles` is a
- * `{z}/{x}/{y}` address template. */
+/** A map drawn from raster tiles, with no map library: Mapbox's with a token,
+ * OpenStreetMap's without. */
 export const mapView = (
-  tiles = "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  source: Source = Promise.resolve(undefined),
 ): CanvasViewType<MapState> => ({
   type: "map",
   title: "Map",
@@ -245,5 +285,5 @@ export const mapView = (
             .join("; ")}`
         : ""
     }.`,
-  component: (props) => <MapView {...props} tiles={tiles} />,
+  component: (props) => <MapView {...props} source={source} />,
 });

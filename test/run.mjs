@@ -58,12 +58,13 @@ try {
     assert.equal(await page.evaluate(() => window.canvasHarness.opened()), 4);
     console.log("ok: one address bar with the host's browser view, and its navigation is shared");
   }
-  for (const ui of ["", "?ui"]) {
+  // The second pass also has what a device with a Mapbox token has.
+  for (const ui of ["", "?ui&mapbox"]) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 800 } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => message.type() === "error" && errors.push(message.text()));
-  await page.route("https://tile.openstreetmap.org/**", (route) => route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64") }));
+  await page.route(/^https:\/\/(tile\.openstreetmap\.org|api\.mapbox\.com)\//, (route) => route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64") }));
   await page.route("https://pages.example/**", (route) => route.fulfill({ contentType: "text/html", body: "<h1>Roadmap</h1>" }));
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/fixtures/zz-canvas-plugin.html${ui}`);
   const ada = page.getByRole("region", { name: "Ada's screen" });
@@ -97,6 +98,20 @@ try {
   assert.deepEqual(await ben.getByRole("tab").allTextContents(), ["Browser", "Coffee"]);
   assert.equal(await ben.getByRole("tab", { name: "Coffee" }).getAttribute("aria-selected"), "true");
   assert.equal(await status(ada), "Following Scout.");
+  // Mapbox draws the map for a device with a token, in the host's theme;
+  // OpenStreetMap draws it for one without.
+  const tiles = (from) => ben.locator(`img[src^="${from}"]`).first().waitFor({ state: "attached" });
+  if (ui) {
+    await tiles("https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/256/13/");
+    assert.match(await ben.locator("img").first().getAttribute("src"), /@2x\?access_token=pk\.test$/);
+    await page.evaluate(() => document.documentElement.classList.add("dark"));
+    await tiles("https://api.mapbox.com/styles/v1/mapbox/dark-v11/");
+    await page.evaluate(() => document.documentElement.classList.remove("dark"));
+    await ben.getByText("© Mapbox © OpenStreetMap").waitFor();
+  } else {
+    await tiles("https://tile.openstreetmap.org/13/");
+    await ben.getByText("© OpenStreetMap contributors").waitFor();
+  }
 
   // A follower's tab click changes nothing for anyone.
   await ben.getByRole("tab", { name: "Browser" }).click();

@@ -78,5 +78,7 @@ node test/run.mjs   # plugin.js in headless Chromium against a pretend host
 - On desktop, arbitrary video hosts and external frames are blocked by the
   app's content security policy; the browser view uses the host's native view,
   which is macOS only.
-- Map tiles come from the public OpenStreetMap server.
+- Map tiles come from Mapbox when `~/.config/buzz-map/mapbox-token` holds an
+  access token (the reason the plugin asks to read files), following the app's
+  light or dark theme; otherwise from the public OpenStreetMap server.
 - Video sync trusts both people's clocks to agree within about a second.

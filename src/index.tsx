@@ -27,7 +27,10 @@ import { videoView } from "./views/video";
 const CANVAS_TARGET = "buzz-canvas:";
 const still = () => () => {};
 
-export const inject = ["react", "panels", "relay", "agents", "browser"];
+/** Where this device keeps a Mapbox access token, if it has one. */
+const MAPBOX_TOKEN = "~/.config/buzz-map/mapbox-token";
+
+export const inject = ["react", "panels", "relay", "agents", "browser", "host"];
 export function apply(ctx: PluginContext) {
   useHost(ctx.react);
   // Optional on older hosts; the kit falls back to plain elements.
@@ -46,7 +49,14 @@ export function apply(ctx: PluginContext) {
   // Shows pages natively on macOS; elsewhere a page falls back to a frame.
   views.register(browserView(ctx.browser));
   views.register(webView);
-  views.register(mapView());
+  // A token is this device's own, so it is read here and never shared.
+  views.register(
+    mapView(
+      Promise.resolve(ctx.host?.readFile?.(MAPBOX_TOKEN))
+        .then((bytes) => bytes && new TextDecoder().decode(bytes).trim())
+        .catch(() => undefined),
+    ),
+  );
   views.register(videoView);
 
   // Each view is a tab of its own, so one canvas is shared by several panels.

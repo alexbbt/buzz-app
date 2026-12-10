@@ -110,6 +110,8 @@ export type PluginContext = {
     addTool(tool: AddedTool): void;
     addInstructions(instructions: { id: string; text: string }): void;
   };
+  /** Reads a file as the person could, where the manifest asks for files. */
+  host?: { readFile?(path: string): Promise<Uint8Array> };
   reflect: { get(name: string): unknown };
   effect(start: () => () => void): void;
   provide?(name: string, value: unknown): void;

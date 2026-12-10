@@ -93,6 +93,7 @@ function host(viewer) {
     },
     relay: { subscribe: () => () => {}, snapshot: () => snapshot },
     agents: { addTool: (tool) => seat.tools.push(tool), addInstructions() {} },
+    host: new URLSearchParams(location.search).has("mapbox") ? { readFile: async () => new TextEncoder().encode("pk.test\n") } : undefined,
     reflect: { get: (name) => (name === "ui" && hostUi) || undefined },
     effect: (start) => seat.effects.push(start()),
     provide() {},
