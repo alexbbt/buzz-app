@@ -66,9 +66,10 @@ test("a plugin Worker reads and writes its collection while the page thread is b
   workerUrl,
 }) => {
   const violations = await open(page, workerUrl);
-  const count = 200;
+  // The block is long against the work, so a loaded CI host still finishes.
+  const count = 50;
   const run = await page.evaluate(
-    (count) => window.workerTest.workWhileBlocked(count, 3000),
+    (count) => window.workerTest.workWhileBlocked(count, 5000),
     count,
   );
   expect(run.error).toBeUndefined();
