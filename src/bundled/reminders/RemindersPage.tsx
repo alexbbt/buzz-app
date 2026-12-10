@@ -635,8 +635,12 @@ function ReminderRow({
             </span>
           )}
           {!pending && (
-            // How it closed, quietly: the row's description reads it aloud.
-            <span className={`text-caption text-subtle ${styles.closed}`}>
+            // How it closed, quietly: the row's description reads it aloud,
+            // on rows without a link too, so this copy is hidden from it.
+            <span
+              aria-hidden="true"
+              className={`text-caption text-subtle ${styles.closed}`}
+            >
               {`${closedLabel(reminder)} · ${shortRelativeTimestamp(reminder.createdAt, now)}`}
             </span>
           )}
