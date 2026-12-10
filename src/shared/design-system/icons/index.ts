@@ -8,6 +8,7 @@ export const GripHorizontalIcon = defineIcon(
 );
 export type { DefinedIcon } from "./createDecorativeIcon";
 import { BestieMarkArtwork } from "./BestieMark";
+import { CircleCheckBigArtwork } from "./CircleCheckBig";
 import { GitHubIssueArtwork } from "./GitHubIssue";
 import { GitPullRequestApprovedArtwork } from "./GitPullRequestApproved";
 import { OneDriveLogoArtwork } from "./OneDriveLogo";
@@ -139,12 +140,6 @@ import TablerBookmarkFilledIcon from "@tabler/icons-react/dist/esm/icons/IconBoo
 export const BookmarkFilledIcon = defineIcon(
   "tabler",
   TablerBookmarkFilledIcon,
-);
-// Lucide's square-check-big: a check breaking out of its square, for marking done.
-import TablerSquareCheckBigIcon from "@tabler/icons-react/dist/esm/icons/IconCheckbox.mjs";
-export const SquareCheckBigIcon = defineIcon(
-  "tabler",
-  TablerSquareCheckBigIcon,
 );
 import TablerBellIcon from "@tabler/icons-react/dist/esm/icons/IconBell.mjs";
 export const BellIcon = defineIcon("tabler", TablerBellIcon);
@@ -411,6 +406,13 @@ export const OneDriveLogoIcon = defineIcon("custom", OneDriveLogoArtwork, {
   provenance:
     "Custom current-color outline recreation of the Microsoft OneDrive cloud mark.",
   intendedSizes: [{ width: 14, height: 14 }],
+});
+export const CircleCheckBigIcon = defineIcon("custom", CircleCheckBigArtwork, {
+  meaning: "Mark done",
+  category: "Action",
+  provenance:
+    "Buzz-owned artwork after Lucide's circle-check-big, on Tabler's grid and circle radius.",
+  intendedSizes: [{ width: 24, height: 24 }],
 });
 export const GitHubIssueIcon = defineIcon("custom", GitHubIssueArtwork, {
   meaning: "Open GitHub issue",

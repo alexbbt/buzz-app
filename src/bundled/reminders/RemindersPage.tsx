@@ -37,7 +37,7 @@ import {
 import {
   AlarmIcon,
   ArrowCounterClockwiseIcon,
-  SquareCheckBigIcon,
+  CircleCheckBigIcon,
   ArrowSquareOutIcon,
   BookmarkIcon,
   ChatCircleIcon,
@@ -715,23 +715,26 @@ function ReminderRow({
       <div className={styles.rowSurface} aria-busy={busy}>
         <span className={styles.completion}>
           {/* A check, not an empty box: it marks this item done, never
-              selects rows. Restore takes its place once the item closes. */}
+              selects rows. Restore takes its place once the item closes.
+              Both use the larger artwork, as the checkbox's box was. */}
           {pending ? (
             <IconButton
               data-row-toggle=""
+              size="md"
               disabled={busy}
               aria-label={`Mark done: ${sender}`}
               title="Mark done"
-              icon={<SquareCheckBigIcon size={16} />}
+              icon={<CircleCheckBigIcon stroke="1.5" />}
               onClick={() => update(() => reminders.complete(reminder.id))}
             />
           ) : (
             <IconButton
               data-row-toggle=""
+              size="md"
               disabled={busy}
               aria-label={`Restore: ${sender}`}
               title="Restore"
-              icon={<ArrowCounterClockwiseIcon size={16} />}
+              icon={<ArrowCounterClockwiseIcon stroke="1.5" />}
               onClick={() => update(() => reminders.restore(reminder.id))}
             />
           )}

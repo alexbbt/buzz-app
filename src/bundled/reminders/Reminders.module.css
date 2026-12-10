@@ -83,12 +83,12 @@
   padding-block: var(--space-2);
 }
 
-/* Mark done and Restore center on the avatar: the slot is as tall as the
-   avatar's line. */
+/* Mark done and Restore are medium icon buttons, centered on the avatar:
+   the slot is their size, as tall as the avatar's line. */
 .completion {
   display: flex;
   align-items: center;
-  width: var(--size-control-sm);
+  width: var(--size-control);
   min-block-size: var(--size-control);
 }
 
