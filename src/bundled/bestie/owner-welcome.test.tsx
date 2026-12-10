@@ -92,13 +92,13 @@ async function firstRun(
 ) {
   relay = { agent: undefined, version: 0 };
   const p = await boot();
+  const unsaved = failWrites(...failing);
   p.saved.rememberFirstAgent(scope, first);
   await p.choose(first);
   let fail!: (reason: unknown) => void;
   p.enqueue.mockImplementation(
     () => new Promise((_, reject) => (fail = reject)),
   );
-  const unsaved = failWrites(...failing);
   const view = await p.run();
   await waitFor(() => expect(p.enqueue).toHaveBeenCalledOnce());
   const reselect = async () => {
@@ -174,6 +174,21 @@ describe("a welcome recovered after a restart", () => {
     );
     expect(relay.agent).toBe(first);
     expect(p.enqueue).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the owner's explicit choice when neither the welcome's start nor its protection could be saved and storage works again", async () => {
+    await firstRun("during", ["bestie-welcome-"]);
+
+    const p = await boot();
+    p.enqueue.mockResolvedValue({
+      agent: winner,
+      channel: winnerDM,
+      state: "sent",
+    });
+    await p.run();
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(p.enqueue).toHaveBeenCalledOnce();
+    expect(relay.agent).toBe(first);
   });
 
   it("keeps a choice made after an earlier attempt failed, and settles", async () => {
