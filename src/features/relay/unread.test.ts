@@ -5005,6 +5005,7 @@ it("a DM reading lease reports nothing read for a message it never retained", as
   const later = message(h.alice, "dm", "Later", 30);
   h.emit([later]);
   expect(await lease.observe([later.id])).toEqual([]);
+  expect(await lease.catchUp(later.id)).toBe(false);
   expect(h.journal()?.state.frontiers.dm).toBe(20);
   lease.dispose();
 });

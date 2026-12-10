@@ -3404,7 +3404,8 @@ export function createUnread({
           if (dm === null) return false;
           if (dm) {
             await dm;
-            return true;
+            // The lease's first cutoff: a newer message waits for the next.
+            return dmCovered(channelId, [id], dmReadCut).length > 0;
           }
           const event = requireMessage(target, id);
           // A broadcast reply is shown in the channel but never its cutoff.

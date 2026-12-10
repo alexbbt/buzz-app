@@ -289,18 +289,15 @@ const scopeKey = (intent: ReadIntent) =>
 /** Resending `earlier` after `later` would undo it, per the contract's
  * intent rules: a read position only moves forward, `mark_unread` only
  * back. So only an unread and a read cross: a catch-up clears an earlier
- * Mark as unread (and reading a message clears an earlier Mark as unread
- * from it), while a Mark as unread undoes an earlier catch-up, or an
- * earlier mention read when it unreads from a message. Anything else lands
+ * Mark as unread, and a Mark as unread undoes an earlier catch-up, or an
+ * earlier mention read when it unreads from a message. A mention read never
+ * stands in for an earlier Mark as unread from it, which also brings back
+ * the messages after it. Anything else lands
  * the same in either order (an older catch-up never moves a newer one back),
  * so it stays owed. */
 function covers(later: ReadIntent, earlier: ReadIntent) {
   if (scopeKey(later) !== scopeKey(earlier)) return false;
   if (later.type === "mark_through") return earlier.type === "mark_unread";
-  if (later.type === "mark_read")
-    return (
-      earlier.type === "mark_unread" && earlier.messageId === later.messageId
-    );
   if (later.type !== "mark_unread") return false;
   return (
     earlier.type === "mark_through" ||
@@ -308,12 +305,11 @@ function covers(later: ReadIntent, earlier: ReadIntent) {
   );
 }
 
-/** Unknown outcomes after which a later intent, sent in the same drain,
- * was applied and `matches` them. */
-function overtaken(
+/** Unknown outcomes that a later intent, sent in the same drain and
+ * applied, covers: resent, they would land after it. */
+function replaced(
   intents: readonly ReadIntent[],
   outcomes: readonly IntentOutcome[],
-  matches: (later: ReadIntent, earlier: ReadIntent) => boolean,
 ) {
   const gone = new Set<ReadIntent>();
   intents.forEach((earlier, index) => {
@@ -321,32 +317,12 @@ function overtaken(
     const later = intents.slice(index + 1);
     const moot = later.some(
       (intent, offset) =>
-        outcomes[index + 1 + offset] === "applied" && matches(intent, earlier),
+        outcomes[index + 1 + offset] === "applied" && covers(intent, earlier),
     );
     if (moot) gone.add(earlier);
   });
   return gone;
 }
-
-/** Unknown outcomes a later applied intent covers: resent, they would land
- * after it. */
-const replaced = (
-  intents: readonly ReadIntent[],
-  outcomes: readonly IntentOutcome[],
-) => overtaken(intents, outcomes, covers);
-
-/** Unknown outcomes with a later applied intent for their scope: the relay's
- * row already shows what came after them, so they are no longer shown over
- * it, though still owed. */
-const shadowed = (
-  intents: readonly ReadIntent[],
-  outcomes: readonly IntentOutcome[],
-) =>
-  overtaken(
-    intents,
-    outcomes,
-    (later, earlier) => scopeKey(later) === scopeKey(earlier),
-  );
 
 /** Marks from `send` the relay has not answered yet: held until the
  * carryover settles (the contract's step 4), then in flight, or owed a
@@ -712,7 +688,6 @@ export class ActivityStore {
       this.supersede(batch);
       const outcomes = await this.postAll(batch, true);
       this.giveWay(replaced(batch, outcomes));
-      this.pending.settle([...shadowed(batch, outcomes)]);
     };
     await this.serial(this.epoch, job, () => undefined);
     void this.sync();
