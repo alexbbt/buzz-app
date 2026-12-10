@@ -11,6 +11,10 @@ beforeEach(() => {
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, value: string) => storage.set(key, value),
     removeItem: (key: string) => storage.delete(key),
+    get length() {
+      return storage.size;
+    },
+    key: (index: number) => [...storage.keys()][index] ?? null,
   });
 });
 afterEach(() => {
@@ -736,6 +740,24 @@ it("asks for a first agent's reservation only when onboarding one", async () => 
     first_agent: true,
     community_url: community,
   });
+});
+it("recovers a first agent whose response was lost when the same name is created ordinarily", async () => {
+  const h = await fixture();
+  vi.mocked(h.host.request).mockRejectedValueOnce(new Error("offline"));
+  await expect(
+    h.client.register("Helper", h.signal, h.retain, undefined, { community }),
+  ).rejects.toThrow("Retry the same name");
+  vi.mocked(h.host.request).mockResolvedValue(
+    response({
+      status: 1,
+      agent_id: row.agent_id,
+      agent_pubkey: row.agent_pubkey,
+    }),
+  );
+  const agent = await h.client.register("Helper", h.signal, h.retain);
+  expect(agent.id).toBe(row.agent_id);
+  expect(body(h, 1)).toEqual(body(h, 0));
+  expect(h.retain).toHaveBeenCalledOnce();
 });
 it.each([
   ["number", 7],

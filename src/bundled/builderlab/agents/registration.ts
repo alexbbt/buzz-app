@@ -13,6 +13,68 @@ export type RegistrationIntent = Readonly<{
   createdAt?: number;
 }>;
 
+const scopeKey = (target: string, subject: string, name: string) =>
+  JSON.stringify([target, subject, name]);
+
+function savedIntent(storageKey: string): RegistrationIntent | undefined {
+  let saved: { key: string; createdAt: number; picture?: unknown } | null;
+  try {
+    saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+  } catch {
+    throw new Error(
+      "Could not read the pending creation. No new agent was registered.",
+    );
+  }
+  if (!saved) return undefined;
+  const now = Date.now();
+  if (
+    typeof saved.key !== "string" ||
+    !UUID.test(saved.key) ||
+    !Number.isFinite(saved.createdAt) ||
+    saved.createdAt > now ||
+    now - saved.createdAt >= RETRY_WINDOW ||
+    (saved.picture !== undefined && typeof saved.picture !== "string")
+  )
+    throw new Error(
+      "This pending creation cannot be retried safely. Check the agent list before creating with a different name.",
+    );
+  return {
+    storageKey,
+    key: saved.key,
+    ...(saved.picture ? { picture: saved.picture } : {}),
+    createdAt: saved.createdAt,
+  };
+}
+
+/** The community of a first agent's request that may have registered without
+ * its response arriving. An ordinary creation of the same name replays it
+ * rather than allocate a second agent: Stable doesn't know these requests,
+ * and an ordinary pending creation of its own takes precedence. */
+export function pendingFirstAgent(
+  target: string,
+  subject: string,
+  name: string,
+): Readonly<{ community: string }> | undefined {
+  const ordinary = PREFIX + scopeKey(target, subject, name);
+  try {
+    if (savedIntent(ordinary)) return undefined;
+  } catch {
+    return undefined;
+  }
+  const firstPrefix = `${ordinary.slice(0, -1)},"first-agent",`;
+  for (let i = 0; i < localStorage.length; i++) {
+    const storageKey = localStorage.key(i);
+    if (!storageKey?.startsWith(firstPrefix)) continue;
+    try {
+      if (savedIntent(storageKey))
+        return { community: JSON.parse(storageKey.slice(PREFIX.length))[4] };
+    } catch {
+      // An unusable intent can't be replayed, so it doesn't hold the name.
+    }
+  }
+  return undefined;
+}
+
 /** Persist only the intent, never the credential or owner proof. */
 export function registrationIntent(
   target: string,
@@ -25,39 +87,12 @@ export function registrationIntent(
   // community's, so none of them may replay another's key.
   const storageKey =
     PREFIX +
-    JSON.stringify(
-      first
-        ? [target, subject, name, "first-agent", first.community]
-        : [target, subject, name],
-    );
-  let saved: { key: string; createdAt: number; picture?: unknown } | null;
-  try {
-    saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
-  } catch {
-    throw new Error(
-      "Could not read the pending creation. No new agent was registered.",
-    );
-  }
+    (first
+      ? JSON.stringify([target, subject, name, "first-agent", first.community])
+      : scopeKey(target, subject, name));
+  const saved = savedIntent(storageKey);
+  if (saved) return saved;
   const now = Date.now();
-  if (saved) {
-    if (
-      typeof saved.key !== "string" ||
-      !UUID.test(saved.key) ||
-      !Number.isFinite(saved.createdAt) ||
-      saved.createdAt > now ||
-      now - saved.createdAt >= RETRY_WINDOW ||
-      (saved.picture !== undefined && typeof saved.picture !== "string")
-    )
-      throw new Error(
-        "This pending creation cannot be retried safely. Check the agent list before creating with a different name.",
-      );
-    return {
-      storageKey,
-      key: saved.key,
-      ...(saved.picture ? { picture: saved.picture } : {}),
-      createdAt: saved.createdAt,
-    };
-  }
   const key = crypto.randomUUID();
   try {
     localStorage.setItem(

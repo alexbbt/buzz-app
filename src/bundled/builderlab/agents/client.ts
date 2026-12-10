@@ -26,6 +26,7 @@ import {
 } from "../session";
 import {
   clearRegistration,
+  pendingFirstAgent,
   registrationIntent,
   type RegistrationIntent,
 } from "./registration";
@@ -788,14 +789,22 @@ export function createAgentClient(
       const { account } = credential;
       // The server this account is on, read with it.
       check(credential, signal);
+      const target = sessionTarget(session);
+      // A first agent's request whose response was lost is recovered, not
+      // duplicated, when the same name is created without onboarding.
+      const asFirst =
+        first ??
+        (replay
+          ? undefined
+          : pendingFirstAgent(target, account.subject, agentName));
       const intent =
         replay ??
         registrationIntent(
-          sessionTarget(session),
+          target,
           account.subject,
           agentName,
           picture,
-          first,
+          asFirst,
         );
       let result: Record<string, unknown>;
       try {
@@ -804,8 +813,8 @@ export function createAgentClient(
           {
             agent_name: agentName,
             ...(intent.picture ? { agent_picture_url: intent.picture } : {}),
-            ...(first
-              ? { first_agent: true, community_url: first.community }
+            ...(asFirst
+              ? { first_agent: true, community_url: asFirst.community }
               : {}),
             idempotency_key: intent.key,
           },
@@ -825,7 +834,7 @@ export function createAgentClient(
         }
         throw error;
       }
-      if (first && statusIs(result.status, USE_EXISTING, "USE_EXISTING")) {
+      if (asFirst && statusIs(result.status, USE_EXISTING, "USE_EXISTING")) {
         clearRegistration(intent);
         throw existingAgent(result);
       }
