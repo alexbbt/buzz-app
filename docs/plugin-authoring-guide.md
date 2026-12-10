@@ -328,10 +328,10 @@ Among active matching contributions, the lowest contribution key
 (`pluginId/id`) wins, regardless of activation order. The viewer must choose
 **Gutter marks** in the channel menu; contributions do not make other messages eligible.
 Single marks and each hover row show the kind badge. `open` runs when the
-viewer Command/Control-clicks a single mark, clicks a hover row, or opens a
-row's thread from the expanded tray. Return `true` after opening the
-destination. Other results, or a thrown error, fall back to the host thread.
-Replying from a tray row always opens the host thread. Without a matching
+viewer Command/Control-clicks a single mark, clicks a hover row, or clicks a
+title line in the expanded tray. Return `true` after opening the destination.
+Other results, or a thrown error, fall back to the host thread. Reply and the
+reply count always open the host thread. Without a matching
 contribution, the host uses its thread badge and thread destination.
 
 The optional `ctx.conversation.ui.SubtaskIcon` supplies the host's decorative

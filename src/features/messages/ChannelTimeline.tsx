@@ -2927,7 +2927,7 @@ function Timeline({
             const renderMessage = (
               row: ChannelMessage,
               inside = false,
-              openThread = onOpenThread,
+              onOpenTitle?: () => void,
             ) => {
               return (
                 <MessageRow
@@ -2974,7 +2974,8 @@ function Timeline({
                   media={queries.media}
                   onOpenLink={onOpenLink}
                   canOpenLink={canOpenLink}
-                  onOpenThread={openThread}
+                  onOpenThread={onOpenThread}
+                  onOpenTitle={onOpenTitle}
                   startsThreads={startsThreads}
                   {...(onOpenMediaReview ? { onOpenMediaReview } : {})}
                   retry={queries.outbox?.retry}
@@ -3089,8 +3090,8 @@ function Timeline({
                           readingPositioned(element);
                           return measured;
                         }}
-                        renderHistory={(entry, openThread) =>
-                          renderMessage(entry, true, openThread)
+                        renderHistory={(entry, openTitle) =>
+                          renderMessage(entry, true, openTitle)
                         }
                         onOpenThread={onOpenThread}
                         previousId={previousRow?.id}

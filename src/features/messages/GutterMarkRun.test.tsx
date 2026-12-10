@@ -113,7 +113,7 @@ it("keeps the matching mark stable across reactivation and falls back after refu
     await user.hover(button);
     await user.click(
       await screen.findByRole("button", {
-        name: "Open thread: Plan the launch by Avery",
+        name: "Task: Plan the launch by Avery",
       }),
     );
     // A hover row opens the mark's destination, like a modified click.
@@ -172,7 +172,7 @@ it("keeps the matching mark stable across reactivation and falls back after refu
   }
 });
 
-it("shows one face per author, counts the threads without one, and opens rows through the mark", async () => {
+it("shows one face per author, counts the threads without one, and opens rows and titles through the mark", async () => {
   const showPopover = HTMLElement.prototype.showPopover;
   HTMLElement.prototype.showPopover = function () {
     this.style.display = "block";
@@ -217,21 +217,10 @@ it("shows one face per author, counts the threads without one, and opens rows th
           expanded={expanded}
           onToggle={() => {}}
           onOpenThread={fallback}
-          renderHistory={(entry, openThread) => (
-            <>
-              <button
-                type="button"
-                onClick={() => openThread?.(entry.id, entry.id)}
-              >
-                {`View ${entry.content}`}
-              </button>
-              <button
-                type="button"
-                onClick={() => openThread?.(entry.id, entry.id, "reply")}
-              >
-                {`Reply to ${entry.content}`}
-              </button>
-            </>
+          renderHistory={(entry, openTitle) => (
+            <button type="button" onClick={openTitle}>
+              {`Title ${entry.content}`}
+            </button>
           )}
           gutterMarks={registry}
         />
@@ -266,9 +255,9 @@ it("shows one face per author, counts the threads without one, and opens rows th
     result.rerender(view(rows));
     const user = userEvent.setup();
     await user.hover(screen.getByRole("button", { name: "2 updates" }));
-    const hoverRow = (name: string) =>
-      screen.findByRole("button", { name: `Open thread: ${name}` });
-    await user.click(await hoverRow("Thread a by Avery"));
+    // A row the mark opens is named for its destination.
+    const hoverRow = (name: string) => screen.findByRole("button", { name });
+    await user.click(await hoverRow("Task: Thread a by Avery"));
     expect(open).toHaveBeenLastCalledWith(rows[0]);
     expect(fallback).not.toHaveBeenCalled();
     for (const refuse of [
@@ -279,30 +268,27 @@ it("shows one face per author, counts the threads without one, and opens rows th
     ]) {
       open.mockImplementationOnce(refuse);
       await user.hover(screen.getByRole("button", { name: "2 updates" }));
-      await user.click(await hoverRow("Thread a by Avery"));
+      await user.click(await hoverRow("Task: Thread a by Avery"));
       expect(fallback).toHaveBeenLastCalledWith("a", "a");
     }
     fallback.mockClear();
     open.mockClear();
     await user.hover(screen.getByRole("button", { name: "2 updates" }));
-    await user.click(await hoverRow("Thread unmatched by Blake"));
+    await user.click(await hoverRow("Open thread: Thread unmatched by Blake"));
     expect(open).not.toHaveBeenCalled();
     expect(fallback).toHaveBeenCalledWith("unmatched", "unmatched");
 
     fallback.mockClear();
     result.rerender(view(rows, true));
-    await user.click(screen.getByRole("button", { name: "View Thread a" }));
+    await user.click(screen.getByRole("button", { name: "Title Thread a" }));
     expect(open).toHaveBeenCalledWith(rows[0]);
     expect(fallback).not.toHaveBeenCalled();
     open.mockReturnValueOnce(false);
-    await user.click(screen.getByRole("button", { name: "View Thread a" }));
+    await user.click(screen.getByRole("button", { name: "Title Thread a" }));
     expect(fallback).toHaveBeenLastCalledWith("a", "a");
     open.mockClear();
-    await user.click(screen.getByRole("button", { name: "Reply to Thread a" }));
-    expect(open).not.toHaveBeenCalled();
-    expect(fallback).toHaveBeenLastCalledWith("a", "a", "reply");
     await user.click(
-      screen.getByRole("button", { name: "View Thread unmatched" }),
+      screen.getByRole("button", { name: "Title Thread unmatched" }),
     );
     expect(open).not.toHaveBeenCalled();
     expect(fallback).toHaveBeenLastCalledWith("unmatched", "unmatched");
