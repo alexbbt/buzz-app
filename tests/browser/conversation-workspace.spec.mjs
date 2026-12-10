@@ -956,6 +956,29 @@ test.describe("reply hold", () => {
     await settle(page, region);
     expect(Math.abs((await gap(region)) - near)).toBeLessThan(2);
   });
+  test.describe("in a thread", () => {
+    // Enough replies that the thread overflows its view.
+    test.use({ exactMessages: true });
+
+    test("a release keeps a pinned thread at its end", async ({
+      page,
+      app,
+    }) => {
+      await open(page, app);
+      const region = thread(page);
+      await select(page, {
+        channelId: "alpha",
+        threadId: app.exact.root.id,
+        hold: true,
+      });
+      await expect(region.locator("[data-message-id]").first()).toBeVisible();
+      await expectBottom(page, region);
+      // The release remounts the composer, which can clamp the thread short.
+      await hold(page, false);
+      await settle(page, region);
+      await expectBottom(page, region);
+    });
+  });
   test("held text reaches a moved thread whose composer mounts after the release", async ({
     page,
     app,
