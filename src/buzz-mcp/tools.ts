@@ -41,6 +41,7 @@ import { createIdentityArchives } from "../features/relay/identity-archives";
 import type { RelayReader } from "../features/relay/reader";
 import { normalizeName } from "../features/search/person-match";
 import {
+  mentionStarts,
   profileMentionNames,
   renderedProfileMentionParts,
 } from "../features/messages/profile-mentions";
@@ -3411,12 +3412,9 @@ class Tools {
     const keys = new Set(explicit.map(pubkey));
     for (const match of content.matchAll(/nostr:(npub1[02-9ac-hj-np-z]{58})/g))
       keys.add(pubkey(match[1] as string));
-    const prose = content
-      .replace(/^```[\s\S]*?^```/gm, " ")
-      .replace(/`[^`\n]*`/g, " ");
-    // Only an @ that starts a word can name someone, so an email address or
-    // a URL reads no names.
-    const tags = [...prose.matchAll(/(^|\s)@/g)];
+    // Read @names exactly where the app would render one: never in code, a
+    // link or other literal Markdown, nor in a body it shows as plain text.
+    const { text: prose, starts: tags } = mentionStarts(content);
     if (!tags.length && !keys.size) return [];
     const members = await this.members(channel);
     const outside = [...keys].filter(
@@ -3433,10 +3431,17 @@ class Tools {
       const byName = aliasesOf(directory);
       const named = new Map<string, string>();
       const longest = [...byName.keys()].sort((a, b) => b.length - a.length);
-      const unknown: string[] = [];
-      for (const match of tags) {
-        const at = (match.index ?? 0) + match[0].length;
-        const rest = prose.slice(at).toLowerCase();
+      const unknown: { token: string; ambiguous: boolean }[] = [];
+      const unknownText = () =>
+        unknown
+          .map(
+            ({ token, ambiguous }) =>
+              `${quoted(`@${token}`)}${ambiguous ? " (ambiguous)" : ""}`,
+          )
+          .join(", ");
+      /** The name `rest` (lowercased text after an `@`) starts with, and who
+       * holding it in its strongest form it tags. */
+      const resolve = (rest: string) => {
         const matches = longest.filter(
           (candidate) =>
             rest.startsWith(candidate) &&
@@ -3458,7 +3463,22 @@ class Tools {
                 strongest(candidate) < NAME_WEIGHT.displayName,
             )
           : matches[0];
-        const found = name ? bestNamed(byName.get(name)) : [];
+        return { name, found: name ? bestNamed(byName.get(name)) : [] };
+      };
+      for (const start of tags) {
+        const at = start + 1;
+        const rest = prose.slice(at).toLowerCase();
+        // `@Name (<pubkey>)` names its member outright.
+        const qualified = QUALIFIED.exec(rest);
+        if (qualified) {
+          const key = qualified[2] as string;
+          if (!members.some((member) => member.pubkey === key))
+            throw new Error(`Not in this channel: ${key}`);
+          keys.add(key);
+          named.set(key, `@${prose.slice(at, at + qualified[0].length)}`);
+          continue;
+        }
+        const { name, found } = resolve(rest);
         if (found.length === 1) {
           keys.add(found[0] as string);
           named.set(
@@ -3467,21 +3487,24 @@ class Tools {
           );
         } else {
           const token = name ?? rest.match(/^[a-z0-9._-]+/)?.[0];
-          if (token)
-            unknown.push(
-              `${quoted(`@${token}`)}${found.length ? " (ambiguous)" : ""}`,
-            );
+          if (token) unknown.push({ token, ambiguous: found.length > 1 });
         }
       }
       if (unknown.length && !explicit.length)
         throw new Error(
-          `No single channel member is ${unknown.join(", ")}. Pass their pubkeys in mentions, or drop the @.`,
+          `No single channel member is ${unknownText()}. Pass their pubkeys in mentions, or drop the @.`,
         );
       const recipients = [...keys];
       const profiles = shownProfiles(directory);
       const tagged = new Set(renderedTags(content, recipients, profiles));
+      // A suggested name must resolve to its person among every member, not
+      // just render as theirs.
+      const resolves = (name: string, key: string) => {
+        const { found } = resolve(name.toLowerCase());
+        return found.length === 1 && found[0] === key;
+      };
       const who = (key: string) =>
-        `${quoted(profiles.get(key)?.name || key)} is ${taggingName(key, recipients, profiles)}`;
+        `${quoted(profiles.get(key)?.name || key)} is ${taggingName(key, recipients, profiles, resolves)}`;
       // Each name written must show as its person's tag, or they are
       // notified by a name the app shows as plain text.
       const plain = [...named].filter(([key]) => !tagged.has(key));
@@ -3489,13 +3512,24 @@ class Tools {
         throw new Error(
           `${plain.map(([key, written]) => `${quoted(written)} won't show as a tag: ${who(key)}`).join("; ")}. Write that instead. Nothing was posted.`,
         );
-      // A guessed name beside a recipient left untagged most likely meant them.
+      // A guessed name beside an untagged recipient it could name (the start
+      // of one of their names) most likely meant them. Other @text, such as
+      // `@types/node` beside a silent recipient, stays text.
+      const names = (key: string) =>
+        [
+          ...profileNames(directory.profiles.get(key) ?? {}),
+          ...verifiedAliases(directory.verified.get(key)),
+        ].map((name) => name.toLowerCase());
       const untagged = [...new Set(explicit.map(pubkey))].filter(
-        (key) => !tagged.has(key),
+        (key) =>
+          !tagged.has(key) &&
+          unknown.some(({ token }) =>
+            names(key).some((name) => name.startsWith(token)),
+          ),
       );
-      if (unknown.length && untagged.length)
+      if (untagged.length)
         throw new Error(
-          `No single channel member is ${unknown.join(", ")}, and ${untagged.length > 1 ? "these recipients don't" : "this recipient doesn't"} show as a tag: ${untagged.map(who).join("; ")}. Write that instead, or drop the @. Nothing was posted.`,
+          `No single channel member is ${unknownText()}, and ${untagged.length > 1 ? "these recipients don't" : "this recipient doesn't"} show as a tag: ${untagged.map(who).join("; ")}. Write that instead, or drop the @. Nothing was posted.`,
         );
     }
     return [...keys].slice(0, 50);
@@ -3938,6 +3972,7 @@ function taggingName(
   key: string,
   recipients: readonly string[],
   profiles: ReadonlyMap<string, Profile>,
+  resolves: (name: string, key: string) => boolean,
 ) {
   const profile = profiles.get(key);
   const names = [
@@ -3949,12 +3984,14 @@ function taggingName(
   );
   const tags = (text: string) =>
     renderedTags(text, recipients, profiles).includes(key);
-  const bare = names.find((name) => tags(`@${name}`));
+  const bare = names.find((name) => resolves(name, key) && tags(`@${name}`));
   if (bare) return `@${bare}`;
   const qualified = names[0] && `@${names[0]} (${key})`;
   return qualified && tags(qualified) ? qualified : `nostr:${npubEncode(key)}`;
 }
 
+/** `@Name (<pubkey>)` after its `@`, lowercased: a name qualified by its key. */
+const QUALIFIED = /^([^\n()]{1,100}?) \(([0-9a-f]{64})\)/;
 /** The longest name an error or a suggestion repeats as written. */
 const NAME_BOUND = 64;
 /** Control and bidirectional formatting characters, which could forge or
@@ -3975,10 +4012,12 @@ function bestNamed(holders: ReadonlyMap<string, number> | undefined) {
     .map(([key]) => key);
 }
 
+/** A profile's own names as the app takes them: trimmed, without control
+ * or bidirectional formatting characters. */
 const profileNames = (profile: Record<string, unknown>) =>
-  [profile.display_name, profile.name].filter(
-    (name): name is string => typeof name === "string" && !!name.trim(),
-  );
+  [profile.display_name, profile.name]
+    .map((name) => (typeof name === "string" ? name.trim() : ""))
+    .filter((name) => !!name && !UNSAFE_NAME.test(name));
 const profileName = (profile: Record<string, unknown>) =>
   profileNames(profile)[0];
 function parse(content: string): Record<string, unknown> {

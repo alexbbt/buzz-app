@@ -234,6 +234,33 @@ export function renderedProfileMentionParts(
   });
 }
 
+/** Where a mention can start in `content` as the renderer reads it: each `@`
+ * outside code, links and other literal Markdown, in the prepared text
+ * returned with them. None in a body the renderer shows as plain text. */
+export function mentionStarts(content: string) {
+  const prepared = preparedMarkdown(content);
+  if (prepared.kind === "plain")
+    return { text: prepared.content, starts: [] as number[] };
+  const text = prepared.content;
+  const linkEnd = linkEnds(text);
+  const starts: number[] = [];
+  for (let i = 0; i < text.length; ) {
+    const protectedEnd = protectedTextEnd(text, i, linkEnd);
+    if (protectedEnd > i) {
+      i = protectedEnd;
+      continue;
+    }
+    if (
+      text[i] === "@" &&
+      !(i > 0 && /[\p{L}\p{N}_@/\\]/u.test(text[i - 1] ?? "")) &&
+      !prepared.literalRanges.some(({ start, end }) => start <= i && i < end)
+    )
+      starts.push(i);
+    i++;
+  }
+  return { text, starts };
+}
+
 const QUALIFIER = /^ \(([a-f0-9]{64})\)/i;
 
 // Evaluate exclusions on the full body BEFORE splitting link/emoji rendering.

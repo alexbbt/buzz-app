@@ -771,24 +771,84 @@ it("refuses to post a name it cannot resolve unless told who it means", async ()
   await expect(
     callTool(client, context, "send", {
       audience: "everyone",
-      text: "hi @Carol",
+      text: "hi @Bo",
       mentions: [bob],
     }),
   ).rejects.toThrow(
-    `No single channel member is "@carol", and this recipient doesn't show as a tag: "Bob" is @Bob.`,
+    `No single channel member is "@bo", and this recipient doesn't show as a tag: "Bob" is @Bob.`,
   );
   // Other @text stays once every recipient shows as a tag, and a recipient
   // the prose doesn't name at all is notified silently.
-  for (const text of ["hi @Bob, see @types/node", "hi there"])
+  // An @word that can't name the untagged recipient is just text.
+  for (const text of [
+    "hi @Bob, see @types/node",
+    "hi there",
+    "bump @types/node",
+    "hi @Carol",
+  ])
     await callTool(client, context, "send", {
       audience: "everyone",
       text,
       mentions: [bob],
     });
-  expect(published.map((event) => event.tags)).toEqual([
-    expect.arrayContaining([["p", bob]]),
-    expect.arrayContaining([["p", bob]]),
+  expect(published.map((event) => event.tags)).toEqual(
+    Array(4).fill(expect.arrayContaining([["p", bob]])),
+  );
+});
+
+it.each([
+  // The renderer reads no names in code or links, so neither does send.
+  ["`@Carol`", [], []],
+  ["[@Carol](https://example.test)", [], []],
+  // A key-qualified name tags its member outright.
+  [`hi @Bob (${bob})`, [], [bob]],
+  [`hi @Bob (${"e".repeat(64)})`, [], "Not in this channel"],
+  // A trimmed profile name still names its holder.
+  ["hi @Alice Smith", [], [alice]],
+] as const)(
+  "resolves %s as the app renders it",
+  async (text, mentions, want) => {
+    const { client, published } = fake(community);
+    const sent = callTool(client, { channel: "chan", root }, "send", {
+      audience: "everyone",
+      text,
+      mentions: [...mentions],
+    });
+    if (typeof want === "string") {
+      await expect(sent).rejects.toThrow(want);
+      return;
+    }
+    await sent;
+    const tagged = (published.at(-1)?.tags ?? [])
+      .filter(([name]) => name === "p")
+      .map(([, key]) => key);
+    expect(tagged).toEqual(want);
+  },
+);
+
+it("suggests a link when a recipient's own name would tag someone else", async () => {
+  const twin = "d".repeat(64);
+  const { client } = fake([
+    event({
+      kind: 39002,
+      tags: [
+        ["d", "chan"],
+        ["p", bob, "", "member"],
+        ["p", twin, "", "member"],
+        ["p", me, "", "bot"],
+      ],
+    }),
+    profile(bob, "Bob"),
+    profile(twin, "Bob"),
+    event({ id: root }),
   ]);
+  await expect(
+    callTool(client, { channel: "chan", root }, "send", {
+      audience: "everyone",
+      text: "hi @Bo",
+      mentions: [bob],
+    }),
+  ).rejects.toThrow(`"Bob" is @Bob (${bob})`);
 });
 
 it("tags a verified handle over a longer name someone gave themselves", async () => {
@@ -835,7 +895,8 @@ it("tags a verified handle over a longer name someone gave themselves", async ()
 });
 
 it("quotes names in refusals and suggests a link for a name unsafe to repeat", async () => {
-  for (const name of ["Eve\u202eevil", "E".repeat(65)]) {
+  {
+    const name = "E".repeat(65);
     const eve = keypair().pubkey;
     const { client, published } = fake([
       event({
@@ -851,11 +912,11 @@ it("quotes names in refusals and suggests a link for a name unsafe to repeat", a
     ]);
     const refusal = await callTool(client, { channel: "chan", root }, "send", {
       audience: "everyone",
-      text: "hi @Carol",
+      text: "hi @EE",
       mentions: [eve],
     }).catch((error: Error) => error.message);
     expect(refusal).toContain(
-      `${JSON.stringify(name.length > 64 ? `${name.slice(0, 64)}…` : name)} is nostr:${npubEncode(eve)}`,
+      `${JSON.stringify(`${name.slice(0, 64)}…`)} is nostr:${npubEncode(eve)}`,
     );
     expect(published).toEqual([]);
   }
