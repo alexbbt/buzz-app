@@ -607,6 +607,34 @@ it("reports a save whose handle did not land as not current", async () => {
   ).toBeVisible();
 });
 
+it("reports an admitted save whose kept username did not land as not current", async () => {
+  const { publish } = verifiedProfileSettings("Signed name", "checked");
+  publish.mockResolvedValue();
+  const user = userEvent.setup();
+
+  const about = await screen.findByLabelText("Profile description (optional)");
+  await waitFor(() => expect(about).toBeEnabled());
+  vi.mocked(communityApi.inspectProfile)
+    .mockResolvedValueOnce({
+      exists: true,
+      existing: { name: "verified", display_name: "Verified Name" },
+      profile: { name: "Verified Name", picture: "", about: "" },
+    })
+    // The relay holds the new bio, but `name` is no longer the username.
+    .mockResolvedValue({
+      exists: true,
+      existing: { name: "Verified Name", display_name: "Verified Name" },
+      profile: { name: "Verified Name", picture: "", about: "Bio" },
+    });
+  await user.type(about, "Bio");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(
+    await screen.findByText(/Your profile change is not current/),
+  ).toBeVisible();
+  expect(publish.mock.calls[0]?.[3]).toBe("verified");
+  expect(publish.mock.calls[0]?.[5]).toBe(true);
+});
+
 it("keeps a newer profile seed when an older community publication finishes last", async () => {
   const service = communities();
   const olderPublication = deferred();
