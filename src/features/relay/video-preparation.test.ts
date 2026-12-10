@@ -64,7 +64,9 @@ it("converts audio files only when their name and bytes agree", () => {
       bytes("\0\0\0\x1cftypisom\0\0\x02\0isomiso2M4A "),
     ),
   ).toBe("mov");
-  expect(audioUploadDemuxer("Song.m4a", bmff("isom"))).toBeUndefined();
+  // Generic brands, as on a Buzz-converted .m4a that is attached again.
+  expect(audioUploadDemuxer("Song.m4a", bmff("isom"))).toBe("mov");
+  expect(audioUploadDemuxer("Song.m4a", bytes("ID3"))).toBe("mp3");
   expect(audioUploadDemuxer("report.bin", wav)).toBeUndefined();
 });
 

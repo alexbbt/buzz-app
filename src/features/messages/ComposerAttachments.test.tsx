@@ -357,6 +357,45 @@ it("hands retry focus to an audio draft's player and falls back when it cannot p
   expect(screen.getByRole("button", { name: "Preview Take.mp3" })).toBeTruthy();
 });
 
+it("keeps an audio draft playing its local file when the upload lands", () => {
+  const file = new File(["mp3"], "Take.mp3", { type: "audio/mpeg" });
+  const props = {
+    disabled: false,
+    retry: vi.fn(),
+    remove: vi.fn(),
+    media: (url: string) => `buzz-media://localhost/${encodeURIComponent(url)}`,
+  };
+  const { container, rerender } = render(
+    <ComposerAttachments
+      {...props}
+      items={[{ id: "take", file, status: "uploading" }]}
+    />,
+  );
+  const local = container.querySelector("audio")?.getAttribute("src");
+  expect(local).toBeTruthy();
+  rerender(
+    <ComposerAttachments
+      {...props}
+      items={[
+        {
+          id: "take",
+          file,
+          status: "ready",
+          uploaded: {
+            url: `https://relay.test/media/${"b".repeat(64)}.mp4`,
+            name: "Take.m4a",
+            type: "video/mp4",
+            size: 3,
+            sha256: "b".repeat(64),
+          },
+        },
+      ]}
+    />,
+  );
+  expect(container.querySelector("audio")?.getAttribute("src")).toBe(local);
+  expect(screen.getByRole("button", { name: "Play Take.mp3" })).toBeTruthy();
+});
+
 it.each([
   ["report.pdf", "application/pdf"],
   ["photo.png", "image/png"],

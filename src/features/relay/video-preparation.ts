@@ -81,6 +81,15 @@ export function audioUploadDemuxer(
   header: Uint8Array,
 ): string | undefined {
   if (!isVoiceNote(name) && !AUDIO_FILE.test(name)) return undefined;
+  // An .m4a named as audio is converted as audio whatever its brands say:
+  // generic isom/mp42 exports, and Buzz's own converted files (which carry a
+  // blank video track) when downloaded and attached again. Conversion keeps
+  // only the audio stream.
+  if (
+    /\.m4[ab]$/i.test(name) &&
+    String.fromCharCode(...header.subarray(4, 8)) === "ftyp"
+  )
+    return "mov";
   return audioDemuxer(header);
 }
 

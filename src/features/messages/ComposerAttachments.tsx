@@ -258,9 +258,23 @@ function AttachmentItem({
   retry?: ((id: string) => void) | undefined;
 }) {
   const { instant, appearance } = useItemAppearance();
-  const { source, image, video, type } = useDraftAttachmentSource(item, media);
   const previewButton = useRef<HTMLButtonElement>(null);
   const [failedSource, setFailedSource] = useState<string>();
+  // An audio draft keeps playing its local file once the upload lands, so a
+  // listener is not cut off when the converted copy replaces it. It moves to
+  // the uploaded copy only if the local file cannot play.
+  const localAudio = useRef<DraftAttachment>(undefined);
+  if (
+    !item.uploaded &&
+    !item.voice &&
+    draftAttachmentMedia(item).type.startsWith("audio/")
+  )
+    localAudio.current = item;
+  const keepLocal = localAudio.current?.file === item.file && !failedSource;
+  const { source, image, video, type } = useDraftAttachmentSource(
+    keepLocal && localAudio.current ? localAudio.current : item,
+    media,
+  );
   const element = useMediaElementSource(video ? source : undefined);
   const videoSource = element.src;
   const failed = !!source && (failedSource === source || element.unavailable);
