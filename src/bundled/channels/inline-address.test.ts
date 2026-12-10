@@ -55,6 +55,31 @@ describe("inline address", () => {
     expect(parseOpenTarget(closed?.fallback)).toEqual(conversation);
   });
 
+  it("closes a thread opened from Home or a page back to that view", () => {
+    const opener: OpenTarget = {
+      version: 1,
+      kind: "page",
+      pluginId: "example.tasks",
+      pageId: "task",
+    };
+    const opened = { ...inline, inlineMessage: reply };
+    expect(inlineDismissal(opened, root, false, opener)?.fallback).toBe(opener);
+    const home: OpenTarget = { version: 1, kind: "home" };
+    expect(inlineDismissal(opened, root, false, home)?.fallback).toBe(home);
+    // Beneath a conversation, or with a layer left over this one, the
+    // conversation stays.
+    expect(
+      parseOpenTarget(
+        inlineDismissal(opened, root, false, elsewhere)?.fallback,
+      ),
+    ).toEqual(conversation);
+    const layered = { ...inline, layer: { messageId: reply } };
+    expect(inlineDismissal(layered, root, false, opener)?.fallback).toEqual({
+      ...conversation,
+      layer: { messageId: reply },
+    });
+  });
+
   it("keeps the visits of tabs opened beside the inline thread when it closes or moves", () => {
     const other = "d".repeat(64);
     const tab = {

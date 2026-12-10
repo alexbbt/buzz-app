@@ -162,3 +162,63 @@ test("a Solo chat link goes to the chat instead of opening its tab", async ({
   await page.goBack();
   await expect.poll(async () => (await address(page)).channelId).toBe("alpha");
 });
+
+test.describe("A thread a page opens", () => {
+  test.use({ enabledPlugins: ["fixture.navigation"] });
+
+  test("closing its sheet returns to the page, and Forward leaves it closed", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    const root = app.append("primary", "alpha", "Source root");
+    const reply = app.append(
+      "primary",
+      "alpha",
+      "Source reply",
+      true,
+      true,
+      root.id,
+    );
+    const visit = () =>
+      page.evaluate(() => window.fixtureNavigation.snapshot().entry.id);
+    const fixturePage = page.getByRole("button", {
+      name: "Break fixture page",
+      exact: true,
+    });
+    await page.evaluate(() =>
+      window.fixtureNavigation.open({
+        version: 1,
+        kind: "page",
+        pluginId: "fixture.navigation",
+        pageId: "retry",
+      }),
+    );
+    await expect(fixturePage).toBeVisible();
+    const opener = await visit();
+    // A control on the page opens a message in a channel.
+    await page.evaluate(
+      (target) => void window.fixtureNavigation.open(target),
+      {
+        version: 1,
+        kind: "conversation",
+        scope: {
+          viewer: app.viewer,
+          communityOrigin: "https://primary.example",
+        },
+        channelId: "alpha",
+        messageId: reply.id,
+        threadRootId: root.id,
+      },
+    );
+    const thread = titled(page, "Thread");
+    await expect(thread.getByText("Source reply")).toBeVisible();
+    await thread.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(fixturePage).toBeVisible();
+    await expect(sheets(page)).toHaveCount(0);
+    expect(await visit()).toBe(opener);
+    await page.goForward();
+    await expect(fixturePage).toBeVisible();
+    await expect(sheets(page)).toHaveCount(0);
+  });
+});
