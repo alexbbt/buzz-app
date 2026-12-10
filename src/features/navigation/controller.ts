@@ -101,12 +101,18 @@ export type Navigation = Readonly<{
   retry(): Promise<OpenResult>;
 }>;
 
-// The visit Back returns to from the one on screen, for host code only.
-const beneath = new WeakMap<Navigation, () => NavigationEntry | undefined>();
-/** Host-only: the retained visit beneath the one on screen, which Back
- * returns to, when the history driver knows it. */
-export const visitBeneath = (navigation: Navigation | undefined) =>
-  navigation ? beneath.get(navigation)?.() : undefined;
+// What a dismissal leaves on screen, for host code only.
+const beneath = new WeakMap<
+  Navigation,
+  (visits: DismissedVisits) => NavigationEntry | undefined
+>();
+/** Host-only: the retained visit a dismissal of `visits` would leave on top,
+ * the first one beneath the visit on screen that it doesn't retire, when the
+ * history driver knows it. */
+export const visitBeneath = (
+  navigation: Navigation | undefined,
+  visits: DismissedVisits,
+) => (navigation ? beneath.get(navigation)?.(visits) : undefined);
 
 /** The host alone receives completion/cancellation authority. Plugins get Navigation. */
 export function createNavigationController(
@@ -624,10 +630,10 @@ export function createNavigationController(
       );
     },
   });
-  beneath.set(navigation, () =>
+  beneath.set(navigation, (visits) =>
     disposed || history.snapshot().invalidAddress
       ? undefined
-      : history.snapshot().previous,
+      : history.beneath(visits),
   );
   return {
     navigation,

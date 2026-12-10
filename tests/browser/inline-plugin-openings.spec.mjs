@@ -166,7 +166,7 @@ test("a Solo chat link goes to the chat instead of opening its tab", async ({
 test.describe("A thread a page opens", () => {
   test.use({ enabledPlugins: ["fixture.navigation"] });
 
-  test("closing its sheet returns to the page, and Forward leaves it closed", async ({
+  test("closing its sheet returns to the page past each visit of the sheet, and Forward leaves it closed", async ({
     page,
     app,
   }) => {
@@ -176,6 +176,14 @@ test.describe("A thread a page opens", () => {
       "primary",
       "alpha",
       "Source reply",
+      true,
+      true,
+      root.id,
+    );
+    const later = app.append(
+      "primary",
+      "alpha",
+      "Later reply",
       true,
       true,
       root.id,
@@ -196,10 +204,8 @@ test.describe("A thread a page opens", () => {
     );
     await expect(fixturePage).toBeVisible();
     const opener = await visit();
-    // A control on the page opens a message in a channel.
-    await page.evaluate(
-      (target) => void window.fixtureNavigation.open(target),
-      {
+    const openMessage = (messageId) =>
+      page.evaluate((target) => void window.fixtureNavigation.open(target), {
         version: 1,
         kind: "conversation",
         scope: {
@@ -207,12 +213,18 @@ test.describe("A thread a page opens", () => {
           communityOrigin: "https://primary.example",
         },
         channelId: "alpha",
-        messageId: reply.id,
+        messageId,
         threadRootId: root.id,
-      },
-    );
+      });
+    // A control on the page opens a message in a channel, and a second
+    // opening in the same thread adds a visit of the sheet of its own.
+    await openMessage(reply.id);
     const thread = titled(page, "Thread");
     await expect(thread.getByText("Source reply")).toBeVisible();
+    const first = await visit();
+    await openMessage(later.id);
+    await expect.poll(visit).not.toBe(first);
+    await expect(thread.getByText("Later reply")).toBeVisible();
     await thread.getByRole("button", { name: "Close", exact: true }).click();
     await expect(fixturePage).toBeVisible();
     await expect(sheets(page)).toHaveCount(0);

@@ -2351,7 +2351,11 @@ function ChannelWorkspace({
       navigator?.snapshot().entry.target,
       rootId,
       !!routedThread,
-      visitBeneath(navigator)?.target,
+      (visits) =>
+        visitBeneath(
+          navigator,
+          inlineLinkNavigation ? [inlineLinkNavigation.entryId] : visits,
+        )?.target,
     );
     if (dismissal) dismissInline(dismissal);
   };

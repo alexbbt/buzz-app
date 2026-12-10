@@ -46,12 +46,16 @@ const alone = (target: ConversationTarget): ConversationTarget => ({
   channelId: target.channelId,
 });
 
-/** Whether `visit`, beneath a thread read inline, is a view other than a
- * conversation that opened it: Home or a page, never a dialog over one. */
+/** Whether `visit`, left beneath a thread read inline, is a page other than
+ * Channels that opened it, never a dialog over one. Home and a Channels visit
+ * only open a conversation, as one not yet resolved does under a cold link. */
 const openerView = (visit: OpenTarget | undefined) =>
-  !!visit &&
-  (visit.kind === "home" || visit.kind === "page" || visit.kind === "plugin") &&
-  !visit.join;
+  (visit?.kind === "page" || visit?.kind === "plugin") &&
+  !visit.join &&
+  !(
+    visit.pluginId === "buzz.channels" &&
+    (visit.pageId ?? "channels") === "channels"
+  );
 
 /** ✕, Escape and the scrim on the inline thread with `rootId`: its visits
  * retire, with a layer read over it and the reply it was opened at, which an
@@ -59,15 +63,15 @@ const openerView = (visit: OpenTarget | undefined) =>
  * The visits of tabs opened beside the sheet stay. When `current` is one,
  * `besideTab`, the fallback is the conversation alone: the side pane keeps
  * the tab it shows, or the one chosen since, shown or hidden as it is.
- * A thread opened from Home or a page, the visit `beneath` this one, was
- * read over a conversation the reader never chose: closing it returns to
- * that view instead, as Back would, unless a layer stays over the
- * conversation. */
+ * A thread opened from a page was read over a conversation the reader never
+ * chose: when that page is what the closing leaves, `beneath` the visits it
+ * retires, it returns there instead, as Back would, unless a layer stays
+ * over the conversation. */
 export function inlineDismissal(
   current: OpenTarget | undefined,
   rootId: string,
   besideTab = false,
-  beneath?: OpenTarget,
+  beneath?: (visits: Dismissal["visits"]) => OpenTarget | undefined,
 ): Dismissal | undefined {
   const target = conversation(current);
   if (target?.inline !== rootId) return;
@@ -87,12 +91,14 @@ export function inlineDismissal(
   } = named;
   const rest = besideTab ? alone : named;
   const kept = layer && layer.rootId !== rootId ? layer : undefined;
+  const visits = sheetVisits(target, rootId);
+  const opener = kept || besideTab ? undefined : beneath?.(visits);
   return {
-    visits: sheetVisits(target, rootId),
+    visits,
     fallback: kept
       ? { ...rest, layer: kept }
-      : !besideTab && beneath && openerView(beneath)
-        ? beneath
+      : opener && openerView(opener)
+        ? opener
         : rest,
   };
 }

@@ -55,7 +55,7 @@ describe("inline address", () => {
     expect(parseOpenTarget(closed?.fallback)).toEqual(conversation);
   });
 
-  it("closes a thread opened from Home or a page back to that view", () => {
+  it("closes a thread opened from a page back to that page", () => {
     const opener: OpenTarget = {
       version: 1,
       kind: "page",
@@ -63,18 +63,26 @@ describe("inline address", () => {
       pageId: "task",
     };
     const opened = { ...inline, inlineMessage: reply };
-    expect(inlineDismissal(opened, root, false, opener)?.fallback).toBe(opener);
-    const home: OpenTarget = { version: 1, kind: "home" };
-    expect(inlineDismissal(opened, root, false, home)?.fallback).toBe(home);
-    // Beneath a conversation, or with a layer left over this one, the
-    // conversation stays.
-    expect(
-      parseOpenTarget(
-        inlineDismissal(opened, root, false, elsewhere)?.fallback,
-      ),
-    ).toEqual(conversation);
+    const closed = (visit: OpenTarget, current: OpenTarget = opened) =>
+      inlineDismissal(current, root, false, () => visit)?.fallback;
+    expect(closed(opener)).toBe(opener);
+    // Home and a Channels visit only open a conversation, as one a cold link
+    // was pushed over before it resolved: the thread's conversation stays.
+    // So it does beneath another conversation, or with a layer left over it.
+    for (const visit of [
+      { version: 1, kind: "home" },
+      {
+        version: 1,
+        kind: "page",
+        pluginId: "buzz.channels",
+        pageId: "channels",
+      },
+      { version: 1, kind: "plugin", pluginId: "buzz.channels" },
+      elsewhere,
+    ] satisfies OpenTarget[])
+      expect(parseOpenTarget(closed(visit))).toEqual(conversation);
     const layered = { ...inline, layer: { messageId: reply } };
-    expect(inlineDismissal(layered, root, false, opener)?.fallback).toEqual({
+    expect(closed(opener, layered)).toEqual({
       ...conversation,
       layer: { messageId: reply },
     });
