@@ -1558,7 +1558,9 @@ export type AgentType<Config = unknown> = {
  * must be safe to repeat. `community` is the agent's `wss://` community. */
 export type RemoteAgentType = Readonly<{
   /** Makes the agent and resolves with its pubkey and the picture it was
-   * made with, which a retried creation keeps. Not yet its owner's. */
+   * made with, which a retried creation keeps. Not yet its owner's. A shared
+   * agent is the provider's own, so its owner signs nothing for it: it says
+   * `shared`, and `activateShared` finishes it. */
   provision(
     input: Readonly<{
       name: string;
@@ -1568,7 +1570,7 @@ export type RemoteAgentType = Readonly<{
       config?: unknown;
       signal: AbortSignal;
     }>,
-  ): Promise<Readonly<{ pubkey: string; picture?: string }>>;
+  ): Promise<Readonly<{ pubkey: string; picture?: string; shared?: true }>>;
   /** Hands over the owner's attestation (NIP-OA), which the agent attaches to
    * what it signs. The provider publishes its profile with the name and
    * picture it was made with, and starts it. */
@@ -1578,6 +1580,17 @@ export type RemoteAgentType = Readonly<{
       name: string;
       community: string;
       auth: NipOaAuthorization;
+      config?: unknown;
+      signal: AbortSignal;
+    }>,
+  ): Promise<void>;
+  /** Activates an agent `provision` made `shared`, which its owner signs
+   * nothing for. Without it, a provider cannot make shared agents. */
+  activateShared?(
+    input: Readonly<{
+      pubkey: string;
+      name: string;
+      community: string;
       config?: unknown;
       signal: AbortSignal;
     }>,
@@ -6777,7 +6790,11 @@ export class AgentsService extends Service implements Agents {
   ) {
     const binding = this.selectedBinding();
     const community = wssOf(binding.origin);
-    const { pubkey, picture: made } = await remote.provision({
+    const {
+      pubkey,
+      picture: made,
+      shared,
+    } = await remote.provision({
       name,
       ...(picture ? { picture } : {}),
       community,
@@ -6806,6 +6823,7 @@ export class AgentsService extends Service implements Agents {
         relay: community,
         owner: binding.viewer,
         ...(made ? { picture: made } : {}),
+        ...(shared ? { shared: true as const } : {}),
         ...(config !== undefined ? { config } : {}),
       },
     ]);
@@ -6826,17 +6844,25 @@ export class AgentsService extends Service implements Agents {
     const binding = this.bindingOf(setup);
     if (!origin || !binding) throw new Error("Connect to its community first");
     const { signal } = binding.controller;
-    const auth = await this.authorize(pubkey, signal);
-    if (auth[1] !== setup.owner)
-      throw new Error("Sign in as the agent's owner to finish its setup");
-    await remote.activate({
+    const { config } = setup;
+    const input = {
       pubkey,
       name: setup.name,
       community: setup.relay,
-      auth,
-      ...(setup.config !== undefined ? { config: setup.config } : {}),
+      ...(config !== undefined ? { config } : {}),
       signal,
-    });
+    };
+    if (setup.shared) {
+      // The provider owns it: nothing of its creator's is signed.
+      if (!remote.activateShared)
+        throw new Error("That agent type can't make shared agents");
+      await remote.activateShared(input);
+    } else {
+      const auth = await this.authorize(pubkey, signal);
+      if (auth[1] !== setup.owner)
+        throw new Error("Sign in as the agent's owner to finish its setup");
+      await remote.activate({ ...input, auth });
+    }
     // Live at its provider, it no longer offers what a failed Delete did.
     this.strand(binding.scope, pubkey);
     const { picture } = setup;
