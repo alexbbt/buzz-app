@@ -300,6 +300,49 @@ it("keeps a username kind:0 already carries on an admitted save", async () => {
   );
 });
 
+it.each([
+  [
+    "the username in both fields",
+    { name: "verified", display_name: "verified" },
+  ],
+  [
+    "a name that isn't the username",
+    { name: "Verified N", display_name: "Verified Name" },
+  ],
+  [
+    "the username beside a display name that isn't current",
+    { name: "verified", display_name: "Old Name" },
+  ],
+])(
+  "writes the verified name, no username, on an admitted save over %s",
+  async (_case, existing) => {
+    const { publish } = verifiedProfileSettings("Signed name", "checked");
+    const user = userEvent.setup();
+
+    const about = await screen.findByLabelText(
+      "Profile description (optional)",
+    );
+    await waitFor(() => expect(about).toBeEnabled());
+    vi.mocked(communityApi.inspectProfile).mockResolvedValue({
+      exists: true,
+      existing,
+      profile: { name: "Verified Name", picture: "", about: "" },
+    });
+    await user.type(about, "Bio");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(publish).toHaveBeenCalledWith(
+        "community-id",
+        expect.objectContaining({ name: "Verified Name", about: "Bio" }),
+        expect.anything(),
+        undefined,
+        undefined,
+        true,
+      ),
+    );
+  },
+);
+
 it("saves the checked verified name on a time zone change alone", async () => {
   const { publish } = verifiedProfileSettings("Signed name", "checked");
   const user = userEvent.setup();

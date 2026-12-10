@@ -588,14 +588,20 @@ it.each([
   });
 });
 
-it("keeps a username kind:0 already carries when it syncs the display name", async () => {
-  const { run, content } = reconcile(
-    { name: "rvale", display_name: "Rowan V", tz: "" },
-    { names: verified },
-  );
+it.each([
+  [
+    "a username beside a stale display name",
+    { name: "rvale", display_name: "Rowan V" },
+  ],
+  [
+    "a stale name beside the verified one",
+    { name: "stale", display_name: "Rowan Vale" },
+  ],
+])("syncs %s to the full name in both fields", async (_case, names) => {
+  const { run, content } = reconcile({ ...names, tz: "" }, { names: verified });
   expect(await run()).toBe(true);
   expect(content()).toMatchObject({
-    name: "rvale",
+    name: "Rowan Vale",
     display_name: "Rowan Vale",
   });
 });
@@ -688,7 +694,7 @@ it("tries a name sync again after it failed in transit", async () => {
   });
 });
 
-it("upgrades a kind:0 that holds the handle in both fields to the full display name", async () => {
+it("moves a kind:0 that holds the handle in both fields to the full name", async () => {
   const { publish, run, content } = reconcile(
     { name: "rvale", display_name: "rvale", tz: "Pacific/Honolulu" },
     { names: verified },
@@ -697,7 +703,7 @@ it("upgrades a kind:0 that holds the handle in both fields to the full display n
   expect(await run()).toBe(false);
   expect(publish).toHaveBeenCalledOnce();
   expect(content()).toMatchObject({
-    name: "rvale",
+    name: "Rowan Vale",
     display_name: "Rowan Vale",
   });
 });

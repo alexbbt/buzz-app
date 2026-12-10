@@ -89,6 +89,16 @@ function carriesVerifiedName(
   );
 }
 
+/** The username kind:0 keeps through a verified write: only one already in
+ * the two-name form, which Stable never wrote and so already reads. */
+export const twoNameHandle = (
+  { name, display_name }: Record<string, unknown>,
+  verified: VerifiedNames,
+) =>
+  name === verified.username && display_name === verifiedProfileName(verified)
+    ? verified.username
+    : undefined;
+
 /** kind:0's `name`, when a write that doesn't edit names can hand it back to
  * the writer as the handle unchanged. */
 export function keptHandle({ name }: Record<string, unknown>) {
@@ -271,13 +281,9 @@ async function attemptReconcile(
         ? { ...current.profile, name: verifiedProfileName(synced) }
         : current.profile,
       next.tz ? withDeviceTimeZone(current.existing, zone) : current.existing,
-      // Stable reads `name` as the display name: write no username, but
-      // keep one kind:0 already carries.
-      synced
-        ? keptHandle(current.existing) === synced.username
-          ? synced.username
-          : undefined
-        : keptHandle(current.existing),
+      // Stable reads `name` as the display name: a sync writes no username
+      // (kind:0 in the two-name form never needs one).
+      synced ? undefined : keptHandle(current.existing),
       current.signedAt,
       // A synced name is this community's binding: keep it here, as any
       // later write keeps a protected head protected.
