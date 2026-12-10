@@ -1584,12 +1584,6 @@ export type RemoteAgentType = Readonly<{
       signal: AbortSignal;
     }>,
   ): Promise<void>;
-  /** Whether the provider holds the agent as a shared one: its answer
-   * decides how setup finishes, over the saved `shared` hint, which a build
-   * that predates it may have dropped. Undefined when it can't say. */
-  shared?(
-    input: Readonly<{ pubkey: string; community: string; signal: AbortSignal }>,
-  ): Promise<boolean | undefined>;
   /** Activates an agent `provision` made `shared`, which its owner signs
    * nothing for. Without it, a provider cannot make shared agents. */
   activateShared?(
@@ -6858,11 +6852,9 @@ export class AgentsService extends Service implements Agents {
       ...(config !== undefined ? { config } : {}),
       signal,
     };
-    // The provider knows whether it owns the agent; the saved flag is a hint.
-    const shared =
-      (await remote.shared?.({ pubkey, community: setup.relay, signal })) ??
-      setup.shared;
-    if (shared) {
+    // Shared setups are kept apart (`SHARED_UNFINISHED_KEY`), so this is
+    // known before anything is signed.
+    if (setup.shared) {
       // The provider owns it: nothing of its creator's is signed.
       if (!remote.activateShared)
         throw new Error("That agent type can't make shared agents");
