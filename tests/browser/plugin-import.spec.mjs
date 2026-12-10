@@ -25,7 +25,9 @@ test.describe.configure({ mode: "parallel" });
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 // A closed review returns to the Plugins page.
 async function expectOnlyPluginsPage(page) {
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    page.getByRole("dialog", { name: /^(?!Plugin details$)/ }),
+  ).toHaveCount(0);
   await expect(pluginsPage(page)).toBeVisible();
 }
 async function openNativePlugins(page, origin) {
@@ -192,8 +194,10 @@ async function nativeImports(
           return;
         }
         if (command === "plugin_catalog") return ready();
-        if (command === "plugin_marketplace_catalog")
+        if (command === "plugin_marketplace_catalog") {
+          await window.heldPublisherCatalog;
           return JSON.stringify(window.publisherMarketplaceCatalog);
+        }
         if (command === "plugin_update_check") {
           const plugin = plugins.find(
             (plugin) => plugin.manifest.id === args.id,
@@ -412,19 +416,32 @@ test("Marketplace opens the native install review from the Plugins tab", async (
   await page.getByRole("tab", { name: "Marketplace", exact: true }).click();
   const panel = page.getByRole("tabpanel", { name: "Marketplace" });
   await button(panel, "Details for Counter playground").click();
-  const detail = page.getByRole("tabpanel", { name: "Counter playground" });
-  await button(detail, "Add to Buzz").click();
-  const review = page.getByRole("dialog", { name: "Add a plugin" });
-  await expect(review.getByLabel("Git or GitHub repository")).toHaveValue(
-    "https://github.com/block/buzz-app",
-  );
-  await button(review, "Find plugins").click();
-  await button(page, "Install plugin").click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await button(detail, "Manage").click();
+  const detail = page.getByRole("dialog", { name: "Plugin details" });
   await expect(
-    page.getByRole("tab", { name: "Marketplace", exact: true }),
-  ).toHaveAttribute("aria-selected", "true");
+    detail.getByRole("heading", { name: "Counter playground", exact: true }),
+  ).toBeVisible();
+  await button(detail, "Close").click();
+  await page.evaluate(() =>
+    window.deliverPluginLink(
+      "buzz://plugin?id=buzz.community-marketplace&page=marketplace&route.slug=github-com--block--buzz-app--examples--plugins--counter",
+    ),
+  );
+  await expect(
+    detail.getByRole("heading", { name: "Counter playground", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Add a plugin" })).toHaveCount(
+    0,
+  );
+  await button(detail, "Install").click();
+  const permissions = page.getByRole("dialog", {
+    name: "Review Counter playground Plugin access",
+  });
+  await expect(
+    permissions.getByRole("complementary", { name: "Plugin summary" }),
+  ).toContainText("example.counter");
+  await button(permissions, "Install plugin").click();
+  await expect(permissions).toBeHidden();
+  await button(detail, "Manage").click();
   await expect(
     page.getByRole("complementary", { name: "Counter playground details" }),
   ).toBeVisible();
@@ -442,11 +459,19 @@ publisherTest(
   async ({ page, app }) => {
     const id = "example.publisher-listing";
     const sha256 = "a".repeat(64);
-    const url = "https://plugins.example/artifacts/publisher-listing.json";
+    const url = `https://plugins.example/artifacts/publisher-listing-${sha256}.json`;
+    const catalogRevision = "b".repeat(64);
+    const video = "https://plugins.example/publisher-demo.mp4";
+    await page.route(video, (route) =>
+      route.fulfill({
+        path: "tests/fixtures/message-gallery/assets/sample.mp4",
+        contentType: "video/mp4",
+      }),
+    );
     const link =
       "buzz://plugin?id=example.legacy-marketplace&page=marketplace&route.slug=publisher-listing";
     await page.addInitScript(
-      ({ id, sha256, url }) => {
+      ({ id, sha256, url, video }) => {
         window.installedPlugins = [
           {
             manifest: { id: "buzz.usage", name: "Usage", apiVersion: 1 },
@@ -480,12 +505,14 @@ publisherTest(
               id,
               name: "Example publisher plugin",
               tagline: "A released listing",
+              description: "## Getting started\n\nRead the plugin guide.",
               artifact: { url, sha256 },
+              demo: { video: { url: video } },
             },
           ],
         };
       },
-      { id, sha256, url },
+      { id, sha256, url, video },
     );
     await nativeImports(
       page,
@@ -518,6 +545,17 @@ publisherTest(
     await expect(publisherListing).toBeVisible();
     await expect(communityListing).toBeVisible();
 
+    const play = button(marketplace, "Play Example publisher plugin demo");
+    await play.click();
+    const viewer = page.getByRole("dialog", { name: "Demo viewer" });
+    await expect(viewer).toBeVisible();
+    await button(viewer, "Close fullscreen viewer").click();
+    await expect(viewer).toBeHidden();
+    await expect(play).toBeFocused();
+    await expect(
+      page.getByRole("tablist", { name: "Plugin details" }),
+    ).toHaveCount(0);
+
     const search = page.getByRole("searchbox", { name: "Search plugins" });
     await search.fill("Example publisher plugin");
     await expect(publisherListing).toBeVisible();
@@ -526,42 +564,102 @@ publisherTest(
     await expect(publisherListing).toBeHidden();
     await expect(communityListing).toBeVisible();
     await search.clear();
-    await publisherListing.click();
-    const listing = page.getByRole("region", {
+    await button(marketplace, "Install Example publisher plugin").click();
+    const product = page.getByRole("dialog", { name: "Plugin details" });
+    const listing = product.getByRole("region", {
       name: "Example publisher plugin",
       exact: true,
     });
-    await expect(listing).toBeVisible();
-    const detailTabs = page.getByRole("tablist", { name: "Plugin details" });
-    await expect(
-      detailTabs.getByRole("tab", { name: "Example publisher plugin" }),
-    ).toBeVisible();
-    await page.getByRole("tab", { name: "Featured", exact: true }).click();
-    await button(page, "View Usage details").click();
-    await expect(
-      detailTabs.getByRole("tab", { name: "Usage" }),
-    ).toHaveAttribute("aria-selected", "true");
-    await detailTabs
-      .getByRole("tab", { name: "Example publisher plugin" })
-      .click();
-    await expect(listing).toBeVisible();
-    await page.getByRole("tab", { name: "Marketplace", exact: true }).click();
-    await button(listing, "Install").click();
+    await expect(listing.getByText("Read the plugin guide.")).toBeVisible();
+    const demo = listing.getByRole("region", {
+      name: "Example publisher plugin demo",
+    });
+    const inlineVideo = demo.locator("video");
+    await button(demo, "Play video").click();
+    await expect(inlineVideo).toHaveJSProperty("paused", false);
+    await expect(viewer).toHaveCount(0);
+    const expand = button(demo, "Open video in media viewer");
+    await expand.click();
+    await expect(viewer).toBeVisible();
+    await button(viewer, "Close fullscreen viewer").click();
+    await expect(viewer).toBeHidden();
+    await expect(inlineVideo).toHaveJSProperty("paused", true);
+    await expect(expand).toBeFocused();
     const review = page.getByRole("dialog", {
       name: "Review Example publisher plugin Plugin access",
     });
-    await expect(review).toContainText(sha256);
-    await expect(review).toContainText(url);
+    await expect(review).toHaveCount(0);
+    await button(listing, "Install").click();
+    const summary = review.getByRole("complementary", {
+      name: "Plugin summary",
+    });
+    await expect(summary).toContainText(sha256);
+    await expect(summary).toContainText(url);
+    await button(review, "Back to plugin").click();
+    await expect(button(listing, "Install")).toBeFocused();
+    await button(product, "Close").click();
+    await expect(product).toBeHidden();
+
+    await page.evaluate((link) => window.deliverPluginLink(link), link);
+    await expect(listing.getByText("Read the plugin guide.")).toBeVisible();
+    await expect(review).toHaveCount(0);
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("buzz:history-back")),
+    );
+    await expect(product).toBeHidden();
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("buzz:history-forward")),
+    );
+    await expect(listing.getByText("Read the plugin guide.")).toBeVisible();
+    await button(product, "Close").click();
+    await expect(product).toBeHidden();
+
+    await page.goto(`${app.origin}/?linked=1`);
+    await openPage(page, "Messages");
+    const installLink = `buzz://plugin-install?id=${id}&url=${encodeURIComponent(url)}&sha256=${sha256}`;
+    await page.evaluate(
+      ({ installLink, catalogRevision }) => {
+        const artifact = window.publisherMarketplaceCatalog.plugins[0].artifact;
+        artifact.url = artifact.url.replace(artifact.sha256, catalogRevision);
+        artifact.sha256 = catalogRevision;
+        window.heldPublisherCatalog = new Promise(() => {});
+        window.deliverPluginLink(installLink);
+      },
+      { installLink, catalogRevision },
+    );
+    const loading = product.getByText("Loading plugin details…");
+    await expect(loading).toBeVisible();
+    await expect(button(product, "Install")).toHaveCount(0);
+    await expect(loading).toBeHidden();
+    await expect(
+      product.getByText("Couldn’t load the Marketplace catalog."),
+    ).toBeVisible();
+    await page.evaluate(() => {
+      window.heldPublisherCatalog = undefined;
+    });
+    await button(product, "Retry").click();
+    await expect(listing.getByText("Read the plugin guide.")).toBeVisible();
+    await expect(pluginsPage(page)).toHaveCount(0);
+    await expect(review).toHaveCount(0);
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("buzz:history-back")),
+    );
+    await expect(product).toBeHidden();
+    await expect(page.getByRole("navigation", { name: "Pages" })).toBeVisible();
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("buzz:history-forward")),
+    );
+    await expect(listing.getByText("Read the plugin guide.")).toBeVisible();
+    await button(listing, "Install").click();
+    await expect(summary).toContainText(sha256);
     await button(review, "Install plugin").click();
     await expect(review).toBeHidden();
-    await expect(button(listing, "Manage")).toBeVisible();
-    await openPage(page, "Messages");
-    await expect(listing).toBeHidden();
-    await page.evaluate((link) => window.deliverPluginLink(link), link);
-    await expect(listing).toBeVisible();
+    await button(listing, "Manage").click();
     await expect(
-      page.getByRole("tab", { name: "Marketplace" }),
-    ).toHaveAttribute("aria-selected", "true");
+      product.getByRole("complementary", {
+        name: "Example publisher plugin details",
+      }),
+    ).toBeVisible();
   },
 );
 
@@ -1290,7 +1388,10 @@ test("folder/Git preview selects the exact subfolder and preserves enabled state
   ).toContainText("Plugins aren’t sandboxed");
   await accessDialog.getByRole("button", { name: "Done", exact: true }).click();
   await expect(button(page, "More plugin actions")).toBeFocused();
-  await button(page, "Close Example two tab").click();
+  await button(
+    page.getByRole("dialog", { name: "Plugin details" }),
+    "Close",
+  ).click();
   await button(page, "More actions for Example two").click();
   await page
     .getByRole("menuitem", { name: "Review access", exact: true })
@@ -1453,7 +1554,10 @@ test("folder/Git preview selects the exact subfolder and preserves enabled state
   });
   await deletion.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(button(page, "More plugin actions")).toBeFocused();
-  await button(page, "Close Example two tab").click();
+  await button(
+    page.getByRole("dialog", { name: "Plugin details" }),
+    "Close",
+  ).click();
   await page
     .getByRole("region", { name: "Manage plugins", exact: true })
     .screenshot({ path: info.outputPath("plugin-row-update.png") });
@@ -1514,8 +1618,13 @@ test("folder/Git preview selects the exact subfolder and preserves enabled state
   await button(page, "Open in Buzz").click();
   await expectOnlyPluginsPage(page);
   await expect(pane).toBeVisible();
-  await expect(pane).toBeFocused();
-  await button(page, "Close Example two tab").click();
+  await expect(
+    page.getByRole("dialog", { name: "Plugin details" }).locator(":focus"),
+  ).toHaveCount(1);
+  await button(
+    page.getByRole("dialog", { name: "Plugin details" }),
+    "Close",
+  ).click();
   await expect(button(page, "View Example two details")).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(pane).toBeVisible();
@@ -1528,31 +1637,24 @@ test("folder/Git preview selects the exact subfolder and preserves enabled state
   await expect(button(page, "View Example two details")).toHaveCount(0);
 });
 
-test("resizing over the catalog keeps focus in visible plugin details", async ({
+test("plugin details retains keyboard focus as the catalog narrows", async ({
   page,
   app,
 }) => {
   await nativeImports(page);
   await page.setViewportSize({ width: 1440, height: 950 });
   await openPlugins(page, app.origin);
-  await button(page, "View github details").click();
-  const pane = page.getByRole("complementary", { name: "github details" });
-  await expect(pane).toBeFocused();
-  await pluginAction(page, "github").focus();
+  const row = button(page, "View github details");
+  await row.press("Enter");
+  const product = page.getByRole("dialog", { name: "Plugin details" });
+  const pane = product.getByRole("complementary", { name: "github details" });
+  const control = button(pane, "Disable");
+  await control.focus();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(pane).toBeFocused();
+  await expect(control).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(pane).toHaveCount(0);
-  await page.setViewportSize({ width: 1440, height: 950 });
-  await button(page, "View github details").click();
-  await button(page, "Add").click();
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.keyboard.press("Escape");
-  await expectOnlyPluginsPage(page);
-  await expect(
-    page.locator("[data-plugin-inspector]:focus-within"),
-  ).toHaveCount(1);
+  await expect(product).toBeHidden();
+  await expect(row).toBeFocused();
 });
 
 test("leaving Settings discards a late preview without installing", async ({
@@ -1699,7 +1801,9 @@ test("Retry recovers installed activation without installing or enabling again",
     .poll(() => page.evaluate(() => globalThis.retryAttempts))
     .toBe(2);
   await expect(button(page, "Retry")).toHaveCount(0);
-  await expect(pane).toBeFocused();
+  await expect(
+    page.getByRole("dialog", { name: "Plugin details" }).locator(":focus"),
+  ).toHaveCount(1);
   await expect(pane.getByText(/Temporary startup failure/)).toHaveCount(0);
   await expect(button(page, "Disable")).toBeVisible();
   expect(
@@ -2366,7 +2470,10 @@ test("a background Git update refreshes an already open details pane", async ({
   ).toBeVisible();
   await expect(pane.getByText("Up to date", { exact: true })).toHaveCount(0);
   await dismissUpdateNotice(page, "Refresh example");
-  await button(page, "Close Refresh example tab").click();
+  await button(
+    page.getByRole("dialog", { name: "Plugin details" }),
+    "Close",
+  ).click();
   await expect(button(page, "Update Refresh example")).toBeVisible();
 });
 
@@ -2508,7 +2615,9 @@ test("a recommended plugin URL installs the pinned artifact without Git", async 
     name: "Review Artifact Plugin access",
     exact: true,
   });
-  await expect(review).toContainText(`SHA-256: ${artifactSha}`);
+  await expect(
+    review.getByRole("complementary", { name: "Plugin summary" }),
+  ).toContainText(artifactSha);
   await expect(review).toContainText("Recommended by Example Org");
   await review
     .getByRole("button", { name: "Install plugin", exact: true })
@@ -2541,6 +2650,8 @@ test("a recommended plugin URL whose download doesn't match its SHA-256 never in
   await servesArtifact(page);
   await openRecommendedPlugins(page, app.origin);
   await button(page, "Install example.artifact").click();
+  const product = page.getByRole("dialog", { name: "Plugin details" });
+  await button(product, "Install example.artifact").click();
   const review = page.getByRole("dialog", {
     name: "Review example.artifact",
     exact: true,
@@ -2572,13 +2683,22 @@ test("an artifact link reviews and installs the pinned URL", async ({
     name: "Review Artifact Plugin access",
     exact: true,
   });
+  const overview = page.getByRole("dialog", { name: "Plugin details" });
+  await expect(overview.getByText(artifactUrl, { exact: true })).toBeVisible();
+  await expect(pluginsPage(page)).toHaveCount(0);
+  await expect(review).toHaveCount(0);
+  await button(overview, "Install").click();
   await expect(review).toContainText("Requested by A link");
   await expect(review).toContainText(artifactUrl);
-  await expect(review).toContainText(`SHA-256: ${artifactSha}`);
+  await expect(
+    review.getByRole("complementary", { name: "Plugin summary" }),
+  ).toContainText(artifactSha);
   await review
     .getByRole("button", { name: "Install plugin", exact: true })
     .click();
   await expect(review).toBeHidden();
+  await button(overview, "Close").click();
+  await openNativePlugins(page, app.origin);
   await pluginsPage(page)
     .getByRole("button", { name: "View Artifact details", exact: true })
     .click();
@@ -2629,6 +2749,8 @@ test("a new pinned URL link updates a URL installation without Git discovery", a
     name: "Review Artifact Plugin access",
     exact: true,
   });
+  const overview = page.getByRole("dialog", { name: "Plugin details" });
+  await button(overview, "Install").click();
   await review
     .getByRole("button", { name: "Install plugin", exact: true })
     .click();
@@ -2645,12 +2767,21 @@ test("a new pinned URL link updates a URL installation without Git discovery", a
     name: "Update Artifact",
     exact: true,
   });
+  await expect(
+    overview.getByRole("heading", { name: "Artifact" }),
+  ).toBeVisible();
+  await expect(updateReview).toHaveCount(0);
+  await button(overview, "Update").click();
   await expect(updateReview).toBeVisible();
-  await expect(updateReview).toContainText(`SHA-256: ${next}`);
+  await expect(
+    updateReview.getByRole("complementary", { name: "Plugin summary" }),
+  ).toContainText(next);
   await updateReview
     .getByRole("button", { name: "Update", exact: true })
     .click();
   await expect(updateReview).toBeHidden();
+  await button(overview, "Close").click();
+  await openNativePlugins(page, app.origin);
   await pluginsPage(page)
     .getByRole("button", { name: "View Artifact details", exact: true })
     .click();
@@ -3456,7 +3587,7 @@ test("installed documents reuse host Markdown, workspace tabs and persisted spli
   await reader
     .getByRole("button", { name: "Markdown source", exact: true })
     .click();
-  await expect(markdownSource).toHaveValue("C:" + "\\".repeat(3) + "\nnext");
+  await expect(markdownSource).toHaveValue(`C:${"\\".repeat(3)}\nnext`);
   await reader.getByRole("button", { name: "Rich text", exact: true }).click();
   await reader.getByRole("button", { name: "Read Guide", exact: true }).click();
   await expect(body.locator(":scope > p br")).toHaveCount(1);

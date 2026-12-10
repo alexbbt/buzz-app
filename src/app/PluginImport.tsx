@@ -1,3 +1,4 @@
+import { PluginCheckout } from "./PluginCheckout";
 import { SettingsGroup } from "../shared/design-system/ui/SettingsGroup";
 import { Field } from "../shared/design-system/ui/Field";
 import { Input } from "../shared/design-system/ui/Input";
@@ -150,6 +151,8 @@ export function PluginImport({
   onRequestEnded,
   holdReview,
   queuedUpdate,
+  productDialog,
+  productRequestOrigin,
 }: {
   initialGit?: GitPluginSource | undefined;
   updateAction?:
@@ -160,6 +163,8 @@ export function PluginImport({
       }
     | undefined;
   requestSignal?: AbortSignal | undefined;
+  productDialog?: HTMLElement | undefined;
+  productRequestOrigin?: string | undefined;
   initialUpdateAvailable?: boolean;
   updateChecks?: PluginUpdateChecks | undefined;
   plugins: PluginManager;
@@ -547,6 +552,25 @@ export function PluginImport({
       if (current.active) startRequestedReview();
     });
   }, [reviewRequested, busy]);
+
+  const previewedProductRequest = useRef<number | undefined>(undefined);
+  const previewProductRequest = useEffectEvent(
+    (current: GitPluginInstallRequest) => {
+      void loadGit(current.source.repository, current.source.reference);
+    },
+  );
+  useEffect(() => {
+    if (
+      !productDialog ||
+      !bound?.source.commit ||
+      bound.origin.id !== productRequestOrigin ||
+      busy ||
+      previewedProductRequest.current === bound.id
+    )
+      return;
+    previewedProductRequest.current = bound.id;
+    previewProductRequest(bound);
+  }, [bound, busy, productDialog, productRequestOrigin]);
 
   const linkedRequest = useRef<AbortSignal | GitPluginSource>(undefined);
   const startLinkedGit = useEffectEvent(() => {
@@ -1096,6 +1120,8 @@ export function PluginImport({
       )}
       <Dialog
         open={open}
+        placement={productDialog ? "inline" : undefined}
+        container={productDialog}
         onOpenChange={(next) => {
           if (!next) void close();
         }}
@@ -1198,7 +1224,8 @@ export function PluginImport({
                       !(savedSource && "root" in savedSource)
                     ) {
                       setReviewing(false);
-                    } else void dismiss();
+                    } else if (productDialog) void close();
+                    else void dismiss();
                   }}
                 >
                   Back
@@ -1567,14 +1594,17 @@ export function PluginImport({
                 {reviewing && updateError && error?.message !== updateError && (
                   <p className="m-0">{updateError}</p>
                 )}
-                {reviewing && (requested || pinned) && preview.commit && (
-                  <p className="m-0 break-all text-caption text-muted">
-                    Commit {shortCommit(preview.commit)}
-                    {pinned && !pinError
-                      ? ` (matches the requested commit, verified on ${constraint?.reference || "the repository default branch"})`
-                      : ""}
-                  </p>
-                )}
+                {reviewing &&
+                  !productDialog &&
+                  (requested || pinned) &&
+                  preview.commit && (
+                    <p className="m-0 break-all text-caption text-muted">
+                      Commit {shortCommit(preview.commit)}
+                      {pinned && !pinError
+                        ? ` (matches the requested commit, verified on ${constraint?.reference || "the repository default branch"})`
+                        : ""}
+                    </p>
+                  )}
                 {reviewing && conflict && <p className="m-0">{conflict}</p>}
                 {reviewing && updating && !updateId && !requested && (
                   <p>
@@ -1586,14 +1616,33 @@ export function PluginImport({
                   candidate &&
                   (existing?.source !== "bundled" || loading) &&
                   !conflict &&
-                  (!existing || !!updateId || requested) && (
-                    <PluginAccessReview
-                      manifest={candidate.manifest}
-                      previousManifest={existing?.manifest}
-                      unchangedTrigger={unchangedTrigger}
-                      onShowUnchanged={() => setShowUnchanged(true)}
-                    />
-                  )}
+                  (!existing || !!updateId || requested) &&
+                  (() => {
+                    const access = (
+                      <PluginAccessReview
+                        manifest={candidate.manifest}
+                        previousManifest={existing?.manifest}
+                        unchangedTrigger={unchangedTrigger}
+                        onShowUnchanged={() => setShowUnchanged(true)}
+                      />
+                    );
+                    return productDialog ? (
+                      <PluginCheckout
+                        name={candidate.manifest.name}
+                        id={candidate.manifest.id}
+                        source={preview.source}
+                        release={
+                          preview.commit
+                            ? { label: "Commit", value: preview.commit }
+                            : undefined
+                        }
+                      >
+                        {access}
+                      </PluginCheckout>
+                    ) : (
+                      access
+                    );
+                  })()}
                 {reviewing && existing?.source === "bundled" && !loading && (
                   <p className="m-0 text-body-sm">
                     This plugin is included with Buzz. Update Buzz to get its

@@ -125,8 +125,20 @@ export function createServices() {
   const pluginInstallCore = createPluginInstallCore({
     plugins,
     requests: pluginInstallRequests,
-    openPlugins: () =>
-      navigation.open({ version: 1, kind: "settings", section: "plugins" }),
+    openPlugins: async () => {
+      const current = navigation.snapshot();
+      if (
+        current.status === "opened" &&
+        current.entry.target.kind === "settings" &&
+        current.entry.target.section === "plugins"
+      )
+        return { status: "opened" };
+      return navigation.open({
+        version: 1,
+        kind: "settings",
+        section: "plugins",
+      });
+    },
   });
   createPluginInstallerService(ctx, { core: pluginInstallCore });
   const sidebarScope = new SidebarScopeService(ctx);

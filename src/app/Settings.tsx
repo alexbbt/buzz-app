@@ -1,6 +1,7 @@
 import { PluginDetailHeader } from "./PluginDetailHeader";
 import type { MarketplaceSnapshot } from "../bundled/community-marketplace/view";
-import { PanelWorkspace } from "../features/panels/PanelWorkspace";
+import { Dialog } from "../shared/design-system/ui/Dialog";
+import { behindModal } from "../shared/design-system/overlayLayer";
 import {
   PublisherMarketplace,
   usePublisherCatalog,
@@ -9,6 +10,7 @@ import {
   publisherCatalogEnabled,
   publisherCatalogName,
   marketplaceSlug,
+  communityMarketplaceSlug,
 } from "../features/marketplace/publisher-catalog";
 import type { UrlPluginSource } from "../features/navigation/targets";
 import {
@@ -327,7 +329,7 @@ function PluginDetails({
   updateChecks,
   holdReview,
   openUpdateSettings = false,
-  tabbed = false,
+  inDialog = false,
   sections,
   openSection,
 }: {
@@ -350,13 +352,15 @@ function PluginDetails({
   updateChecks: PluginUpdateChecks;
   holdReview: (() => () => void) | undefined;
   openUpdateSettings?: boolean;
-  tabbed?: boolean;
+  inDialog?: boolean;
   sections: readonly SettingsSection[];
   openSection: ((section: string) => void) | undefined;
 }) {
   const detailsId = useId();
-  const accessId = tabbed ? `${detailsId}-access` : "plugin-detail-access";
-  const metadataId = tabbed ? `${detailsId}-metadata` : "plugin-metadata-title";
+  const accessId = inDialog ? `${detailsId}-access` : "plugin-detail-access";
+  const metadataId = inDialog
+    ? `${detailsId}-metadata`
+    : "plugin-metadata-title";
   const detailBody = useRef<HTMLElement>(null);
   const accessReason = restrictedPlugin(plugin)
     ? accessMessage(plugin, access)
@@ -366,8 +370,8 @@ function PluginDetails({
   const toggle = useRef<HTMLButtonElement>(null);
   const [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
-    if (!tabbed) close.current?.focus({ preventScroll: true });
-  }, [close, tabbed]);
+    if (!inDialog) close.current?.focus({ preventScroll: true });
+  }, [close, inDialog]);
   // READMEs ship with Buzz; never attach one to an external plugin.
   const readme =
     plugin.source === "bundled" && bundledReadmes.get(plugin.manifest.id);
@@ -377,13 +381,17 @@ function PluginDetails({
   return (
     <aside
       ref={detailBody}
-      id={tabbed ? undefined : "plugin-details"}
-      tabIndex={tabbed ? -1 : undefined}
-      data-tab-focus={tabbed || undefined}
+      id={inDialog ? undefined : "plugin-details"}
+      tabIndex={inDialog ? -1 : undefined}
       className={styles.pluginAside}
       aria-label={`${plugin.manifest.name} details`}
       onKeyDown={(event) => {
-        if (event.defaultPrevented || event.key !== "Escape" || event.shiftKey)
+        if (
+          inDialog ||
+          event.defaultPrevented ||
+          event.key !== "Escape" ||
+          event.shiftKey
+        )
           return;
         event.stopPropagation();
         onClose();
@@ -410,7 +418,7 @@ function PluginDetails({
             )
           }
         />
-        {!tabbed && (
+        {!inDialog && (
           <IconButton
             ref={close}
             aria-label="Close plugin details"
@@ -680,6 +688,7 @@ export function Settings({
   navigationPane = false,
   pluginsPage = false,
   onMarketplaceRoute,
+  onMarketplaceClosed,
   onDeparturePending,
   onUnsavedChange,
 }: {
@@ -711,6 +720,7 @@ export function Settings({
   navigationPane?: boolean;
   pluginsPage?: boolean;
   onMarketplaceRoute?: (slug: string | null, source?: UrlPluginSource) => void;
+  onMarketplaceClosed?: () => void;
   onDeparturePending?: (pending: boolean) => void;
   onUnsavedChange?: (unsaved: boolean) => void;
 }) {
@@ -981,11 +991,15 @@ export function Settings({
     );
   };
   const publisherSlug = marketplaceSlug(navigation?.target);
+  const communitySlug = communityMarketplaceSlug(navigation?.target);
   const [pluginFilter, setPluginFilter] = useState<
     "installed" | "bundled" | "marketplace"
-  >(publisherSlug !== undefined ? "marketplace" : "installed");
+  >(publisherSlug !== undefined || communitySlug ? "marketplace" : "installed");
   useLayoutEffect(() => {
-    if (marketplaceSlug(navigation?.target) !== undefined) {
+    if (
+      marketplaceSlug(navigation?.target) !== undefined ||
+      communityMarketplaceSlug(navigation?.target)
+    ) {
       setPluginFilter("marketplace");
     }
   }, [navigation]);
@@ -1089,9 +1103,14 @@ export function Settings({
       navigation.savePosition(PLUGIN_DETAILS, shown ?? null);
     }
   }, [requestedPluginId, requestedSection, navigation, selected]);
-  const [pluginTabsOpen, setPluginTabsOpen] = useState<
-    { key: string; label: string }[]
-  >([]);
+  const [pluginProduct, setPluginProduct] = useState<string>();
+  const [checkout, setCheckout] = useState<UrlPluginSource>();
+  const [productHost, setProductHost] = useState<HTMLDivElement | null>(null);
+  const productContent = useRef<HTMLDivElement>(null);
+  const productOpener = useRef<HTMLElement | null>(null);
+  const checkoutOpener = useRef<HTMLElement | null>(null);
+  const urlLink =
+    linkedPlugin && "url" in linkedPlugin ? linkedPlugin : undefined;
   const showRecommendationMetadata =
     pluginFilter === "bundled" &&
     managed?.status === "ready" &&
@@ -1103,11 +1122,24 @@ export function Settings({
       selected === "plugins" &&
       (showRecommendationMetadata ||
         (pluginFilter === "marketplace" && !!onMarketplaceRoute) ||
-        pluginTabsOpen.some(
-          ({ key }) =>
-            key.startsWith("publisher:") || key.startsWith("recommended:"),
-        )),
+        !!urlLink ||
+        !!pluginProduct?.match(/^(?:publisher|recommended):/)),
   );
+  // A storefront listing can describe this link only if it refers to the exact release.
+  const linkedListing =
+    urlLink &&
+    publisherCatalog.listings?.find(
+      ({ artifact }) =>
+        artifact.id === urlLink.id &&
+        artifact.url === urlLink.url &&
+        artifact.sha256 === urlLink.sha256,
+    );
+  const waitingForLinkedListing =
+    pluginsPage &&
+    !!urlLink &&
+    publisherCatalogEnabled &&
+    !publisherCatalog.unavailable &&
+    !publisherCatalog.listings;
   const matchingRecommendations = searchManagedPlugins(
     plugins.imports && pluginFilter === "bundled" ? managed : undefined,
     publisherCatalog.listings,
@@ -1119,74 +1151,56 @@ export function Settings({
       community: [],
     },
   );
-  const communityDetailOpen = pluginTabsOpen.some(({ key }) =>
-    key.startsWith("community:"),
-  );
-  const [activePluginTab, setActivePluginTab] = useState<string>();
-  const focusOpenedPlugin = useRef<string | undefined>(undefined);
-  const openPluginTab = useCallback((key: string, label: string) => {
-    setPluginTabsOpen((tabs) => {
-      const existing = tabs.find((tab) => tab.key === key);
-      if (existing) {
-        return existing.label === label
-          ? tabs
-          : tabs.map((tab) => (tab.key === key ? { key, label } : tab));
-      }
-      return [...tabs, { key, label }];
-    });
-    focusOpenedPlugin.current = key;
-    setActivePluginTab(key);
+  const communityDetailOpen = pluginProduct?.startsWith("community:");
+  const openPluginProduct = useCallback((key: string) => {
+    const element = document.activeElement;
+    if (
+      element instanceof HTMLElement &&
+      element !== document.body &&
+      !element.closest('[aria-modal="true"]')
+    )
+      productOpener.current = element;
+    setCheckout(undefined);
+    setPluginProduct(key);
   }, []);
-  const closePluginTab = (key: string) => {
-    const index = pluginTabsOpen.findIndex((tab) => tab.key === key);
-    const next = pluginTabsOpen.filter((tab) => tab.key !== key);
-    setPluginTabsOpen(next);
-    if (activePluginTab === key) {
-      setActivePluginTab(next[Math.min(index, next.length - 1)]?.key);
-      if (!next.length) {
-        holdPluginRow(pluginTrigger.current);
-        restorePluginFocus.current = true;
-      }
-    }
-    if (key === `installed:${requestedPluginId}`) onPluginDetailsClosed?.();
-  };
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A fresh visit can reopen the same listing.
+  const addressedProduct = !pluginsPage
+    ? undefined
+    : publisherSlug || linkedListing
+      ? `publisher:${publisherSlug || linkedListing?.slug}`
+      : communitySlug
+        ? `community:${communitySlug}`
+        : requestedPluginId
+          ? `installed:${requestedPluginId}`
+          : undefined;
+  const previousAddressedProduct = useRef<string | undefined>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A new visit can reopen the same product.
   useLayoutEffect(() => {
-    if (pluginsPage && publisherSlug)
-      openPluginTab(`publisher:${publisherSlug}`, publisherCatalogName);
-  }, [pluginsPage, publisherSlug, navigation?.entryId, openPluginTab]);
-  const requestedPluginName = catalog?.plugins.find(
-    ({ manifest }) => manifest.id === requestedPluginId,
-  )?.manifest.name;
-  const previousAddressedPlugin = useRef<string | undefined>(undefined);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A fresh visit can reopen the same plugin.
-  useLayoutEffect(() => {
-    const previous = previousAddressedPlugin.current;
-    previousAddressedPlugin.current = requestedPluginId;
-    if (!pluginsPage) return;
-    if (requestedPluginId && requestedPluginName) {
-      openPluginTab(`installed:${requestedPluginId}`, requestedPluginName);
-    } else if (previous && !requestedPluginId) {
-      const key = `installed:${previous}`;
-      const remaining = pluginTabsOpen.filter((tab) => tab.key !== key);
-      setPluginTabsOpen(remaining);
-      setActivePluginTab((active) =>
-        active === key ? remaining.at(-1)?.key : active,
+    const previous = previousAddressedProduct.current;
+    previousAddressedProduct.current = addressedProduct;
+    if (addressedProduct) openPluginProduct(addressedProduct);
+    else if (previous) {
+      setPluginProduct((current) =>
+        current === previous ? undefined : current,
       );
+      setCheckout(undefined);
     }
-  }, [
-    pluginsPage,
-    requestedPluginId,
-    requestedPluginName,
-    navigation?.entryId,
-    openPluginTab,
-  ]);
+  }, [addressedProduct, navigation?.entryId, openPluginProduct]);
+  useEffect(() => {
+    if (linkedListing && pluginsPage) setPluginFilter("marketplace");
+  }, [linkedListing, pluginsPage]);
+  const closePluginProduct = () => {
+    setCheckout(undefined);
+    setPluginProduct(undefined);
+    setReviewPluginId(undefined);
+    if (pluginProduct === addressedProduct) {
+      if (requestedPluginId) onPluginDetailsClosed?.();
+      else onMarketplaceClosed?.();
+    }
+  };
   const showPluginDetails = (id: string | undefined) => {
     if (pluginsPage && id) {
-      const plugin = catalog?.plugins.find(
-        ({ manifest }) => manifest.id === id,
-      );
-      if (plugin) openPluginTab(`installed:${id}`, plugin.manifest.name);
+      openPluginProduct(`installed:${id}`);
+      if (pluginTrigger.current) productOpener.current = pluginTrigger.current;
       return;
     }
     setSelectedPluginId(id);
@@ -1208,21 +1222,15 @@ export function Settings({
   const restorePluginFocus = useRef(false);
   const pluginSection = useRef<HTMLElement>(null);
   const layout = useRef<HTMLDivElement>(null);
+  const setPluginLayout = useCallback(
+    (element: HTMLDivElement | null) => {
+      layout.current = element;
+      if (pluginsPage) setProductHost(element);
+    },
+    [pluginsPage],
+  );
   const detailsClose = useRef<HTMLButtonElement>(null);
-  const detailFocusTarget = () =>
-    detailsClose.current ??
-    layout.current?.querySelector<HTMLElement>(
-      '[role="tabpanel"]:not([aria-hidden="true"]) [data-tab-focus]',
-    );
-  // Explicit catalog openings focus the details; keyboard tab selection is
-  // left to PanelWorkspace's roving focus.
-  useLayoutEffect(() => {
-    if (!activePluginTab || focusOpenedPlugin.current !== activePluginTab)
-      return;
-    focusOpenedPlugin.current = undefined;
-    if (!document.querySelector('dialog[open], [aria-modal="true"]'))
-      detailFocusTarget()?.focus({ preventScroll: true });
-  });
+  const detailFocusTarget = () => detailsClose.current;
   // Opening or closing details can resize the catalog column and reflow rows
   // above the chosen one. Browser scroll anchoring does not reliably hold it
   // (it can jump on close), so keep the chosen row where the user saw it.
@@ -1247,19 +1255,14 @@ export function Settings({
   }, [selected]);
   useEffect(() => {
     const element = layout.current;
-    if ((!showingDetails && !activePluginTab) || !element) return;
+    if (!showingDetails || !element) return;
     // Resizing can hide the focused catalog control; keep focus in details.
     // A hidden control's focus falls back to a container: the page, or the
     // Settings modal that hosts this layout.
     const observer = new ResizeObserver(() => {
       const active = document.activeElement;
-      const close =
-        detailsClose.current ??
-        element.querySelector<HTMLElement>(
-          '[role="tabpanel"]:not([aria-hidden="true"]) [data-tab-focus]',
-        );
-      const details =
-        close?.closest("[data-plugin-inspector]") ?? close?.closest("aside");
+      const close = detailsClose.current;
+      const details = close?.closest("aside");
       if (
         covered(pluginSection.current) &&
         active &&
@@ -1270,7 +1273,7 @@ export function Settings({
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [activePluginTab, showingDetails]);
+  }, [showingDetails]);
   useEffect(() => {
     if (selectedPluginId && catalog && !selectedPlugin) {
       pluginSection.current?.focus();
@@ -1324,10 +1327,7 @@ export function Settings({
     if (port && shift) port.scrollTop += shift;
   });
   useLayoutEffect(() => {
-    if (
-      !(pluginsPage ? activePluginTab : selectedPlugin) &&
-      restorePluginFocus.current
-    ) {
+    if (!selectedPlugin && restorePluginFocus.current) {
       restorePluginFocus.current = false;
       const visible = pluginGroups.some((group) =>
         group.plugins.some(
@@ -1339,7 +1339,7 @@ export function Settings({
         preventScroll: true,
       });
     }
-  }, [activePluginTab, pluginsPage, selectedPlugin, pluginGroups]);
+  }, [selectedPlugin, pluginGroups]);
   const selectedRunning = selectedPlugin
     ? activation[selectedPlugin.manifest.id]
     : undefined;
@@ -1449,7 +1449,7 @@ export function Settings({
                       }
                       aria-expanded={
                         pluginsPage
-                          ? activePluginTab === `installed:${id}`
+                          ? pluginProduct === `installed:${id}`
                           : active
                       }
                       aria-controls={
@@ -1647,7 +1647,7 @@ export function Settings({
     plugin: PluginInfo,
     catalog: Catalog,
     close: () => void,
-    tabbed = false,
+    inDialog = false,
   ) => {
     const id = plugin.manifest.id;
     const running = activation[id];
@@ -1655,7 +1655,7 @@ export function Settings({
       <PluginDetails
         key={`${id}:${requestedPluginId ? navigation?.entryId : ""}`}
         plugin={plugin}
-        tabbed={tabbed}
+        inDialog={inDialog}
         openUpdateSettings={requestedPluginId === id}
         managed={managedBy(managed, id)}
         catalog={catalog}
@@ -1970,24 +1970,27 @@ export function Settings({
                   onOpenInstalled={openInstalledPlugin}
                 />
               )}
-              {catalog && linkedPlugin && "url" in linkedPlugin && (
-                <UrlPluginInstallReview
-                  key={`url:${navigation?.entryId}`}
-                  plugins={plugins}
-                  catalog={catalog}
-                  busy={busy}
-                  source={linkedPlugin}
-                  requester={
-                    publisherSlug !== undefined
-                      ? publisherCatalogName
-                      : "A link"
-                  }
-                  holdReview={installRequests?.holdReview}
-                  returnFocus={() => pluginSection.current}
-                  onOpenInstalled={openInstalledPlugin}
-                  onClose={closePluginImport}
-                />
-              )}
+              {catalog &&
+                urlLink &&
+                !waitingForLinkedListing &&
+                !addressedProduct?.startsWith("publisher:") && (
+                  <UrlPluginInstallReview
+                    key={`url:${navigation?.entryId}`}
+                    plugins={plugins}
+                    catalog={catalog}
+                    busy={busy}
+                    source={urlLink}
+                    requester={
+                      publisherSlug !== undefined
+                        ? publisherCatalogName
+                        : "A link"
+                    }
+                    holdReview={installRequests?.holdReview}
+                    returnFocus={() => pluginSection.current}
+                    onOpenInstalled={openInstalledPlugin}
+                    onClose={closePluginImport}
+                  />
+                )}
               {catalog ? (
                 <PluginImport
                   key={
@@ -2013,15 +2016,19 @@ export function Settings({
                   onRequestConfirmed={installRequests?.confirm}
                   onRequestEnded={installRequests?.end}
                   holdReview={installRequests?.holdReview}
+                  productDialog={
+                    communityDetailOpen ? (productHost ?? undefined) : undefined
+                  }
+                  productRequestOrigin={marketplacePluginId}
                   plugins={plugins}
                   catalog={catalog}
                   busy={busy}
                   authorizeGit={authorizePluginGit}
                   onOpenInstalled={openInstalledPlugin}
                   returnFocus={() =>
-                    layout.current?.querySelector<HTMLElement>(
-                      '[data-plugin-inspector] [role="tab"][aria-selected="true"]',
-                    ) ?? visibleReturn(null)
+                    productContent.current ??
+                    visibleReturn(null) ??
+                    pluginSection.current
                   }
                 />
               ) : configuration.status === "recovery" ? (
@@ -2075,8 +2082,7 @@ export function Settings({
                         <ManagedPlugins
                           onBrowse={
                             pluginsPage
-                              ? (id, name) =>
-                                  openPluginTab(`recommended:${id}`, name)
+                              ? (id) => openPluginProduct(`recommended:${id}`)
                               : undefined
                           }
                           matchingRows={matchingRecommendations}
@@ -2099,13 +2105,9 @@ export function Settings({
                             slug={pluginsPage ? null : (publisherSlug ?? null)}
                             query={marketplaceQuery}
                             catalog={catalog}
-                            onOpen={(slug, label) => {
-                              if (pluginsPage && slug)
-                                openPluginTab(
-                                  `publisher:${slug}`,
-                                  label ?? publisherCatalogName,
-                                );
-                              else onMarketplaceRoute(slug);
+                            onOpen={(slug, trigger) => {
+                              if (trigger) productOpener.current = trigger;
+                              onMarketplaceRoute(slug);
                             }}
                             onInstall={onMarketplaceRoute}
                             onManage={openInstalledPlugin}
@@ -2129,8 +2131,8 @@ export function Settings({
                             busy={busy}
                             onOpenListing={
                               pluginsPage
-                                ? (slug, label) =>
-                                    openPluginTab(`community:${slug}`, label)
+                                ? (slug) =>
+                                    openPluginProduct(`community:${slug}`)
                                 : undefined
                             }
                             onEnable={togglePlugin}
@@ -2186,72 +2188,110 @@ export function Settings({
         renderPluginDetails(selectedPlugin, catalog, closePluginDetails)}
     </>
   );
-  const inspector = pluginsPage &&
+  const productId = pluginProduct?.slice(pluginProduct.indexOf(":") + 1);
+  const productPlugin = catalog?.plugins.find(
+    ({ manifest }) => manifest.id === productId,
+  );
+  const productDialog = pluginsPage &&
     selected === "plugins" &&
-    activePluginTab &&
-    catalog && (
-      <div className={styles.pluginInspector} data-plugin-inspector="">
-        <PanelWorkspace
-          label="Plugin details"
-          value={activePluginTab}
-          select={setActivePluginTab}
-          items={pluginTabsOpen.map(({ key, label }) => {
-            const slug = key.slice(key.indexOf(":") + 1);
-            const close = () => closePluginTab(key);
-            const plugin = catalog.plugins.find(
-              ({ manifest }) => manifest.id === slug,
-            );
-            return {
-              id: key,
-              label,
-              close,
-              content:
-                key.startsWith("publisher:") && onMarketplaceRoute ? (
-                  <PublisherMarketplace
-                    data={publisherCatalog}
-                    slug={slug}
-                    catalog={catalog}
-                    tabbed
-                    onOpen={() => close()}
-                    onInstall={onMarketplaceRoute}
-                    onManage={openInstalledPlugin}
-                  />
-                ) : key.startsWith("community:") && pages ? (
-                  <PluginsMarketplace
-                    snapshot={communityCatalog}
-                    pages={pages}
-                    plugin={catalog.plugins.find(
-                      ({ manifest }) => manifest.id === marketplacePluginId,
-                    )}
-                    busy={busy}
-                    slug={slug}
-                    onCloseListing={close}
-                    onOpenListing={(next, name) =>
-                      openPluginTab(`community:${next}`, name)
-                    }
-                    onEnable={togglePlugin}
-                    onManage={openInstalledPlugin}
-                  />
-                ) : key.startsWith("recommended:") ? (
-                  <ManagedPlugins
-                    detailId={slug}
-                    listings={publisherCatalog.listings}
-                    plugins={plugins}
-                    managed={managed}
-                    catalog={catalog}
-                    busy={busy}
-                    authorizeGit={authorizePluginGit}
-                    holdReview={installRequests?.holdReview}
-                  />
-                ) : plugin ? (
-                  renderPluginDetails(plugin, catalog, close, true)
-                ) : (
-                  <p role="status">This plugin is unavailable.</p>
-                ),
-            };
-          })}
-        />
-      </div>
+    productHost &&
+    catalog &&
+    productId &&
+    pluginProduct && (
+      <Dialog
+        open
+        title="Plugin details"
+        placement="inline"
+        container={productHost}
+        size="wide"
+        chromeSpacing="padded"
+        visit={pluginProduct === addressedProduct}
+        initialFocus={productContent}
+        onOpenChange={(open) => {
+          if (!open) closePluginProduct();
+        }}
+        onEscape={() => behindModal(productContent.current)}
+        finalFocus={() =>
+          productOpener.current?.isConnected
+            ? productOpener.current
+            : pluginSection.current
+        }
+      >
+        <div ref={productContent} data-plugin-product="" tabIndex={-1}>
+          {announcement}
+          {pluginProduct.startsWith("publisher:") ? (
+            <PublisherMarketplace
+              data={publisherCatalog}
+              slug={productId}
+              catalog={catalog}
+              product
+              onOpen={closePluginProduct}
+              onInstall={(_slug, source) => {
+                const element = document.activeElement;
+                checkoutOpener.current =
+                  element instanceof HTMLElement ? element : null;
+                setCheckout(source);
+              }}
+              onManage={openInstalledPlugin}
+            />
+          ) : pluginProduct.startsWith("community:") && pages ? (
+            <PluginsMarketplace
+              snapshot={communityCatalog}
+              pages={pages}
+              plugin={catalog.plugins.find(
+                ({ manifest }) => manifest.id === marketplacePluginId,
+              )}
+              busy={busy}
+              slug={productId}
+              onCloseListing={closePluginProduct}
+              onOpenListing={(slug) => openPluginProduct(`community:${slug}`)}
+              onEnable={togglePlugin}
+              onManage={openInstalledPlugin}
+              product
+            />
+          ) : pluginProduct.startsWith("recommended:") ? (
+            <ManagedPlugins
+              detailId={productId}
+              listings={publisherCatalog.listings}
+              plugins={plugins}
+              managed={managed}
+              catalog={catalog}
+              busy={busy}
+              authorizeGit={authorizePluginGit}
+              holdReview={installRequests?.holdReview}
+              productDialog={productHost}
+              onProductInstalled={closePluginProduct}
+            />
+          ) : productPlugin ? (
+            renderPluginDetails(
+              productPlugin,
+              catalog,
+              closePluginProduct,
+              true,
+            )
+          ) : (
+            <p role="status">This plugin is unavailable.</p>
+          )}
+        </div>
+        {checkout && (
+          <UrlPluginInstallReview
+            plugins={plugins}
+            catalog={catalog}
+            busy={busy}
+            source={checkout}
+            requester={publisherCatalogName}
+            productDialog={productHost}
+            holdReview={installRequests?.holdReview}
+            returnFocus={() =>
+              checkoutOpener.current?.isConnected
+                ? checkoutOpener.current
+                : productContent.current
+            }
+            onOpenInstalled={openInstalledPlugin}
+            onClose={() => setCheckout(undefined)}
+          />
+        )}
+      </Dialog>
     );
   // The Settings modal supplies its own frame, title and section navigation.
   if (navigationPane)
@@ -2261,14 +2301,14 @@ export function Settings({
         data-plugin-page={pluginsPage || undefined}
         data-plugin-catalog={selected === "plugins" || undefined}
       >
-        {announcement}
+        {!productDialog && announcement}
         <div
-          ref={layout}
+          ref={setPluginLayout}
           className={styles.layout}
-          data-plugin-detail={showingDetails || inspector ? "" : undefined}
+          data-plugin-detail={showingDetails ? "" : undefined}
         >
           {detail}
-          {inspector}
+          {productDialog}
         </div>
       </div>
     );

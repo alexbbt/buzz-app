@@ -1,3 +1,4 @@
+import { PluginCheckout } from "./PluginCheckout";
 import { PluginDetailHeader } from "./PluginDetailHeader";
 import { MarketplaceDemo } from "./MarketplaceDemo";
 import { PluginReadme } from "./PluginReadme";
@@ -160,6 +161,8 @@ export function ManagedPlugins({
   busy,
   authorizeGit,
   holdReview,
+  productDialog,
+  onProductInstalled,
 }: {
   plugins: PluginManager;
   managed: ManagedPolicy | undefined;
@@ -171,6 +174,8 @@ export function ManagedPlugins({
   busy: boolean;
   authorizeGit?: Authorize | undefined;
   holdReview?: (() => () => void) | undefined;
+  productDialog?: HTMLElement | undefined;
+  onProductInstalled?: (() => void) | undefined;
 }) {
   const [reviewingId, setReviewingId] = useState<string>();
   const trigger = useRef<HTMLElement | null>(null);
@@ -207,6 +212,8 @@ export function ManagedPlugins({
       }
       authorizeGit={authorizeGit}
       holdReview={holdReview}
+      productDialog={productDialog}
+      onInstalled={onProductInstalled}
       returnFocus={() => trigger.current}
       onClose={() => setReviewingId(undefined)}
     />
@@ -227,7 +234,8 @@ export function ManagedPlugins({
         aria-label={`${label} ${name}`}
         onClick={(event) => {
           trigger.current = event.currentTarget;
-          setReviewingId(entry.id);
+          if (onBrowse) onBrowse(entry.id, name);
+          else setReviewingId(entry.id);
         }}
       >
         {label}
@@ -504,6 +512,7 @@ export function ManagedPluginReview({
   recheck,
   confirm,
   returnFocus,
+  productDialog,
   onInstalled,
   onOpen,
   onClose,
@@ -525,8 +534,9 @@ export function ManagedPluginReview({
   /** Marks the install as confirmed until the returned function runs. */
   confirm?: (() => () => void) | undefined;
   returnFocus: () => HTMLElement | null;
+  productDialog?: HTMLElement | undefined;
   /** Reports whether the install added the plugin or replaced one present as it started. */
-  onInstalled?: (outcome: "installed" | "updated") => void;
+  onInstalled?: ((outcome: "installed" | "updated") => void) | undefined;
   /** Shows the installed plugin a refusal names. */
   onOpen?: (() => void) | undefined;
   onClose: () => void;
@@ -727,10 +737,19 @@ export function ManagedPluginReview({
   }
 
   const busy = installing || managing || !ready;
+  const placement = productDialog ? "inline" : undefined;
   const name = candidate?.manifest.name ?? entry?.id ?? "plugin";
+  const access = candidate && (
+    <PluginAccessReview
+      manifest={candidate.manifest}
+      previousManifest={existing?.manifest}
+    />
+  );
   if ((refusal || opened) && !installing)
     return (
       <Dialog
+        placement={placement}
+        container={productDialog}
         open={!opened}
         onOpenChange={(next) => {
           if (!next) onClose();
@@ -766,6 +785,8 @@ export function ManagedPluginReview({
     );
   return (
     <Dialog
+      placement={placement}
+      container={productDialog}
       open
       onOpenChange={(next) => {
         if (!next) onClose();
@@ -815,7 +836,7 @@ export function ManagedPluginReview({
             </Button>
           )}
           <Button ref={cancel} disabled={installing} onClick={onClose}>
-            {ready ? "Cancel" : "Close"}
+            {productDialog ? "Back to plugin" : ready ? "Cancel" : "Close"}
           </Button>
           {ready && (
             <Button
@@ -861,22 +882,24 @@ export function ManagedPluginReview({
                 download. The URL below replaces its saved Git source.
               </p>
             )}
-          <code className={`${importStyles.sourcePath} break-all`}>
-            {/* A folder as this review read it, which is what installs. */}
-            {"folder" in entry
-              ? importLocation(review.preview, review.path)
-              : location(entry)}
-          </code>
-          {/* Hashes break anywhere; the folder note is prose. */}
-          <p
-            className={`mb-4 mt-1 ${"folder" in entry ? "break-words" : "break-all"} text-caption text-muted`}
-          >
-            {"url" in entry
-              ? `SHA-256: ${entry.sha256}`
-              : "folder" in entry
-                ? "Edits to the plugin in this folder update live."
-                : `Commit: ${review.preview.commit}`}
-          </p>
+          {!productDialog && (
+            <>
+              <code className={`${importStyles.sourcePath} break-all`}>
+                {"folder" in entry
+                  ? importLocation(review.preview, review.path)
+                  : location(entry)}
+              </code>
+              <p
+                className={`mb-4 mt-1 ${"folder" in entry ? "break-words" : "break-all"} text-caption text-muted`}
+              >
+                {"url" in entry
+                  ? `SHA-256: ${entry.sha256}`
+                  : "folder" in entry
+                    ? "Edits to the plugin in this folder update live."
+                    : `Commit: ${review.preview.commit}`}
+              </p>
+            </>
+          )}
           {existing?.source === "bundled" ? (
             <p className="m-0">
               This plugin is included with Buzz. Update Buzz to get its latest
@@ -891,10 +914,28 @@ export function ManagedPluginReview({
                   it is.
                 </p>
               )}
-              <PluginAccessReview
-                manifest={candidate.manifest}
-                previousManifest={existing?.manifest}
-              />
+              {productDialog ? (
+                <PluginCheckout
+                  name={candidate.manifest.name}
+                  id={candidate.manifest.id}
+                  source={
+                    "folder" in entry
+                      ? importLocation(review.preview, review.path)
+                      : location(entry)
+                  }
+                  release={
+                    "url" in entry
+                      ? { label: "SHA-256", value: entry.sha256 }
+                      : review.preview.commit
+                        ? { label: "Commit", value: review.preview.commit }
+                        : undefined
+                  }
+                >
+                  {access}
+                </PluginCheckout>
+              ) : (
+                access
+              )}
               {rollbackWarning && (
                 <p className="mb-0 mt-4">{rollbackWarning}</p>
               )}
@@ -919,6 +960,7 @@ export function UrlPluginInstallReview({
   holdReview,
   request,
   returnFocus,
+  productDialog,
   onOpenInstalled,
   onClose,
 }: {
@@ -939,6 +981,7 @@ export function UrlPluginInstallReview({
       }>
     | undefined;
   returnFocus: () => HTMLElement | null;
+  productDialog?: HTMLElement | undefined;
   /** Shows the installed plugin when a different source already holds it. */
   onOpenInstalled?: ((id: string) => void) | undefined;
   onClose?: (() => void) | undefined;
@@ -994,6 +1037,7 @@ export function UrlPluginInstallReview({
       }
       confirm={request && (() => request.confirm(request.id))}
       returnFocus={returnFocus}
+      productDialog={productDialog}
       onInstalled={(outcome) => request?.settle(request.id, outcome)}
       onOpen={onOpenInstalled && (() => onOpenInstalled(source.id))}
       onClose={close}

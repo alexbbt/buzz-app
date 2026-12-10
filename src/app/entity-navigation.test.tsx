@@ -1524,7 +1524,9 @@ it("says when the open page's plugin is turned off, again after Back, and its Ma
       current.pages.snapshot().some((page) => page.key === "buzz.inbox/inbox"),
     ).toBe(true),
   );
-  await userEvent.click(screen.getByRole("button", { name: "Go back" }));
+  act(() => {
+    window.dispatchEvent(new Event("buzz:history-back"));
+  });
   await waitFor(() =>
     expect(current.navigation.snapshot()).toMatchObject({
       status: "opened",

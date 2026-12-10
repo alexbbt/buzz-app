@@ -826,7 +826,10 @@ it("retires addressed plugin details on Close while keeping the Plugins page", a
   void current.navigation.open(target);
   await screen.findByRole("complementary", { name: "Pair mobile details" });
   fireEvent.click(
-    screen.getByRole("button", { name: "Close Pair mobile tab" }),
+    within(screen.getByRole("dialog", { name: "Plugin details" })).getByRole(
+      "button",
+      { name: "Close" },
+    ),
   );
   await waitFor(() =>
     expect(current.navigation.snapshot().entry.target).toEqual({

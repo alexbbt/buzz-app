@@ -70,6 +70,39 @@ export function legacyPublisherMarketplaceTarget(
   };
 }
 
+export function communityMarketplaceSlug(target: OpenTarget | undefined) {
+  if (target?.kind !== "settings" || target.section !== "plugins") return;
+  const params = target.route?.version === 1 ? target.route.params : undefined;
+  if (
+    params &&
+    typeof params === "object" &&
+    "communityListing" in params &&
+    typeof params.communityListing === "string" &&
+    slugPattern.test(params.communityListing)
+  )
+    return params.communityListing;
+}
+
+export function communityMarketplaceTarget(
+  target: OpenTarget,
+): OpenTarget | undefined {
+  if (
+    target.kind !== "plugin" ||
+    target.pluginId !== "buzz.community-marketplace" ||
+    target.pageId !== "marketplace"
+  )
+    return;
+  const slug = target.params?.slug;
+  if (typeof slug !== "string" || !slugPattern.test(slug)) return;
+  return {
+    version: 1,
+    kind: "settings",
+    section: "plugins",
+    route: { version: 1, params: { communityListing: slug } },
+    ...(target.scope !== undefined ? { scope: target.scope } : {}),
+  };
+}
+
 export type PublisherMarketplaceListing = {
   slug: string;
   name: string;
@@ -78,8 +111,10 @@ export type PublisherMarketplaceListing = {
   category: string;
   owner: string;
   artifact: UrlPluginSource;
+  logo?: string | undefined;
   demo: string | undefined;
   artwork: string | undefined;
+  screenshots?: readonly { url: string; caption: string }[];
 };
 
 function record(value: unknown): Record<string, unknown> {
@@ -120,6 +155,18 @@ export async function loadPublisherCatalog(): Promise<
       const artifact = parsePluginLinkSource({ id: item.id, url, sha256 });
       if (!("url" in artifact)) continue;
       const demo = record(item.demo);
+      const artwork =
+        https(record(demo.poster).url) ?? https(record(demo.preview).url);
+      const screenshots = new Map<string, { url: string; caption: string }>();
+      if (Array.isArray(demo.screenshots)) {
+        for (const value of demo.screenshots) {
+          const shot = record(value);
+          const url = https(shot.url);
+          if (url && url !== artwork && !screenshots.has(url)) {
+            screenshots.set(url, { url, caption: string(shot.caption) });
+          }
+        }
+      }
       listings.set(slug, {
         slug,
         name,
@@ -128,9 +175,10 @@ export async function loadPublisherCatalog(): Promise<
         category: string(item.category),
         owner: string(record(item.owners).team),
         artifact,
+        logo: https(item.logo) ?? https(record(item.logo).url),
         demo: https(record(demo.video).url),
-        artwork:
-          https(record(demo.poster).url) ?? https(record(demo.preview).url),
+        artwork,
+        screenshots: [...screenshots.values()],
       });
     } catch {
       // Only listings with a published, pinned install source are actionable.

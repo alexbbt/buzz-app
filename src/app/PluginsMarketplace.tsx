@@ -27,6 +27,7 @@ export function PluginsMarketplace({
   onOpenListing,
   onCloseListing,
   slug: detailSlug,
+  product = false,
   onEnable,
   onManage,
 }: {
@@ -35,6 +36,7 @@ export function PluginsMarketplace({
   busy: boolean;
   query?: string;
   slug?: string;
+  product?: boolean;
   snapshot?: MarketplaceSnapshot;
   publish?: ((snapshot: MarketplaceSnapshot) => void) | undefined;
   onOpenListing?: ((slug: string, label: string) => void) | undefined;
@@ -84,6 +86,7 @@ export function PluginsMarketplace({
                 query,
                 open,
                 manage: onManage,
+                product,
               }}
             >
               <MarketplaceData.Provider value={{ snapshot, publish }}>

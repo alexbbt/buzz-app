@@ -373,13 +373,16 @@ approve or decline.
 
 **Installed** shows plugins you added and bundled plugins you have on.
 **Featured** shows recommended plugins and bundled plugins available to enable.
-Open plugin details to collect and switch between tabs in the right pane as you browse.
+Open a plugin to see its details in a dialog over the catalog.
 Open the **Marketplace** tab to browse **Community Plugins**. Distributions with a
 configured catalog show it above the community listings.
 Marketplace search covers both sections. If Community Marketplace is off,
 choose **Enable Marketplace**.
-On desktop, adding a plugin opens Buzz's install review. Marketplace connects
-to `api.github.com` and `raw.githubusercontent.com` for public listings.
+On desktop, a Marketplace listing opens its product page, with the README and
+demos when available. An artifact install link opens the overview over your
+current view. Choose **Install** to review the access the plugin requests before
+confirming. Marketplace connects to `api.github.com` and
+`raw.githubusercontent.com` for public listings.
 
 The Notes reader is no longer bundled. When it becomes available in the
 Marketplace, install and enable it on desktop to restore **Shared notes**.

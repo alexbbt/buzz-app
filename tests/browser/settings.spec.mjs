@@ -2,7 +2,6 @@ import { animationsSettled } from "./animations.mjs";
 import { selectPluginTab, setPluginEnabled } from "./plugin-settings.mjs";
 import {
   closeSettings,
-  openManagePlugins,
   openCommunityPicker,
   openSettings,
   selectSettingsSection,
@@ -953,10 +952,10 @@ test("narrow plugin details moves focus, skips covered rows, and restores the tr
   app,
 }, info) => {
   await page.setViewportSize({ width: 480, height: 650 });
-  await page.goto(app.origin);
-  await button(page, "Show navigation").click();
-  await openManagePlugins(page);
-  await expect(button(page, "Show navigation")).toBeVisible();
+  const destination = { version: 1, kind: "settings", section: "plugins" };
+  await page.goto(
+    `${app.origin}/#buzz=${encodeURIComponent(JSON.stringify(destination))}`,
+  );
   for (const mode of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: mode });
     await expect(page.locator("html")).toHaveAttribute("data-color-mode", mode);
@@ -964,7 +963,8 @@ test("narrow plugin details moves focus, skips covered rows, and restores the tr
     await trigger.focus();
     await page.keyboard.press("Enter");
     const pane = page.getByRole("complementary", { name: "GitHub details" });
-    await expect(pane).toBeFocused();
+    const dialog = page.getByRole("dialog", { name: "Plugin details" });
+    await expect(dialog.locator(":focus-visible")).toBeVisible();
     await expect(trigger).toBeHidden();
     // The covered catalog is hidden from AT; its live feedback must stay exposed.
     await expect(page.getByRole("alert")).toHaveCSS("visibility", "visible");
@@ -993,21 +993,24 @@ test("narrow plugin details moves focus, skips covered rows, and restores the tr
   }
 });
 
-// Browser-only: the inspector narrows the catalog beside it, which reflows the
-// rows above. The chosen row must stay where it was in the catalog's real
-// scrollport on open and close; browser scroll anchoring alone can move it.
+// Keep the same catalog position through the product dialog's focus handoff.
 test("plugin details preserves the catalog scroll position on open and close", async ({
   page,
   app,
 }) => {
+  await page.setViewportSize({ width: 1080, height: 560 });
   await page.goto(app.origin);
   await openSettings(page);
   await selectSettingsSection(page, "Manage plugins");
   await selectPluginTab(page, "Featured");
   const trigger = button(page, "View Usage details");
-  await trigger.scrollIntoViewIfNeeded();
+  await trigger.evaluate((row) => row.scrollIntoView({ block: "center" }));
+  const anchoredRow = page.getByRole("button", {
+    name: "View Usage details",
+    includeHidden: true,
+  });
   const place = () =>
-    trigger.evaluate((row) => {
+    anchoredRow.evaluate((row) => {
       const port = row.closest(".buzz-settings-page");
       const offset =
         row.getBoundingClientRect().top - port.getBoundingClientRect().top;
@@ -1016,10 +1019,13 @@ test("plugin details preserves the catalog scroll position on open and close", a
   const before = await place();
   expect(before.scrolled).toBe(true);
   await trigger.click();
-  const close = button(page, "Close Usage tab");
+  const close = button(
+    page.getByRole("dialog", { name: "Plugin details" }),
+    "Close",
+  );
   await expect(
     page.getByRole("complementary", { name: "Usage details" }),
-  ).toBeFocused();
+  ).toBeVisible();
   await expect.poll(place).toEqual(before);
   await close.click();
   await expect(trigger).toBeFocused();

@@ -31,7 +31,7 @@ export type DialogProps = {
   /** Integrated sections for an expanded modal; Dialog owns framing and scrollports. */
   navigation?: { label: string; content: ReactNode };
   /** Position within a host; sectioned modals stay bounded. Null waits for its ref. */
-  container?: HTMLElement | null;
+  container?: HTMLElement | null | undefined;
   actions?: ReactNode;
   /** Both values use the shared 12px heading-to-body gap. Compact is a legacy alias. */
   headerGap?: "default" | "compact";
@@ -45,7 +45,7 @@ export type DialogProps = {
   headerActions?: ReactNode;
   /** Return true when an inner editor layer consumed Escape. */
   onEscape?: () => boolean;
-  placement?: "center" | "right";
+  placement?: "center" | "right" | "inline" | undefined;
   dismissOnOutsideClick?: boolean;
   closeLabel?: string;
   /** Reserve viewport-capped space for changing content; scroll only the body. */
@@ -259,6 +259,7 @@ export function Dialog({
           onLostPointerCapture={windowDrag.onLostPointerCapture}
           data-outside-dismissal={dismissOnOutsideClick || undefined}
           data-placement={placement}
+          data-contained={container ? "" : undefined}
           data-buzz-ui=""
           data-motion={transition}
           className="buzz-dialog-backdrop"

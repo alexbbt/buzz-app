@@ -1,4 +1,8 @@
-import { legacyPublisherMarketplaceTarget } from "../features/marketplace/publisher-catalog";
+import {
+  communityMarketplaceTarget,
+  legacyPublisherMarketplaceTarget,
+  marketplaceRoute,
+} from "../features/marketplace/publisher-catalog";
 import {
   useCallback,
   useEffect,
@@ -30,6 +34,17 @@ import { linkedPage, linkedPageTarget } from "../features/pages/plugin-link";
 import { offerMessageLink } from "../features/pages/message-link";
 
 const channelsKey = "buzz.channels/channels";
+export function linkedPluginArtifact(target: OpenTarget) {
+  if (
+    target.kind !== "settings" ||
+    target.section !== "plugins" ||
+    target.route
+  )
+    return;
+  const source = target.pluginImport;
+  return source && "url" in source ? source : undefined;
+}
+
 const isMessageLink = (target: OpenTarget) =>
   target.kind === "conversation" && target.messageLink === true;
 /** Presentation-only lease for an already-confirmed Settings departure. */
@@ -150,12 +165,13 @@ export function useAppNavigation(
     const previous = lastVisit.current;
     if (
       target.kind === "settings" &&
-      target.section !== "plugins" &&
+      (target.section !== "plugins" || linkedPluginArtifact(target)) &&
       !state.attempt.traversal
     ) {
       const opener =
         previous.target.kind === "settings" &&
-        previous.target.section === "plugins"
+        previous.target.section === "plugins" &&
+        !linkedPluginArtifact(previous.target)
           ? previous.target
           : settingsOpeners.current.get(previous.id);
       if (opener) settingsOpeners.current.set(state.entry.id, opener);
@@ -190,7 +206,10 @@ export function useAppNavigation(
   let failure: OpenFailure | undefined;
   const legacyHome = target.kind === "home";
   const legacyPage = useMemo(
-    () => legacyPublisherMarketplaceTarget(target) ?? legacyPageTarget(target),
+    () =>
+      legacyPublisherMarketplaceTarget(target) ??
+      communityMarketplaceTarget(target) ??
+      legacyPageTarget(target),
     [target],
   );
   const legacyMessagesSettings =
@@ -814,6 +833,20 @@ export function useAppNavigation(
       const { pluginImport: _pluginImport, ...settings } = current;
       navigation.dismiss([request.entryId], settings);
     },
+    dismissMarketplaceProduct(request: PageNavigation | undefined) {
+      const current = request?.target;
+      if (
+        !request ||
+        current?.kind !== "settings" ||
+        current.section !== "plugins"
+      )
+        return;
+      const { pluginImport: _pluginImport, ...settings } = current;
+      navigation.dismiss([request.entryId], {
+        ...settings,
+        route: marketplaceRoute(null),
+      });
+    },
     dismissPluginDetails(request: PageNavigation | undefined) {
       const current = request?.target;
       if (!request || current?.kind !== "settings" || !current.pluginId) return;
@@ -829,6 +862,7 @@ export function useAppNavigation(
     leaveSettings() {
       const current = navigation.snapshot().entry.target;
       if (current.kind !== "settings") return;
+      const closingArtifact = linkedPluginArtifact(current);
       const selectedClient = services.communities.snapshot();
       const here =
         selectedClient.viewer && selectedClient.selected
@@ -843,8 +877,10 @@ export function useAppNavigation(
         navigation.dismiss(
           (target) =>
             target.kind === "settings" &&
-            target.section !== "plugins" &&
-            settingsDialogKey(target, here) === dialogKey,
+            (closingArtifact
+              ? !!linkedPluginArtifact(target)
+              : target.section !== "plugins" &&
+                settingsDialogKey(target, here) === dialogKey),
           fallback,
         );
       const opener =

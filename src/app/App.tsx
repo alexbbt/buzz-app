@@ -56,11 +56,16 @@ import type { PageNavigation } from "../features/navigation/service";
 import { registerAppShortcuts } from "./shortcuts";
 import type { AppServices } from "./services";
 import { Settings } from "./Settings";
+import { LinkedPluginOverview } from "./LinkedPluginOverview";
 import { SettingsSidebar } from "./SettingsSidebar";
 import { pendingManaged } from "../plugins/managed";
 import { RecoveryScreen } from "./RecoveryScreen";
 import { PageView } from "../features/pages/PageView";
-import { useAppNavigation, type PendingSettingsDeparture } from "./navigation";
+import {
+  linkedPluginArtifact,
+  useAppNavigation,
+  type PendingSettingsDeparture,
+} from "./navigation";
 import { NavigationControls } from "./shell/NavigationControls";
 import { registerNavigationShortcuts } from "./shortcuts";
 import { AppShell } from "./shell/AppShell";
@@ -384,9 +389,12 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
   );
   const restoring = client.status === "loading" || !!connection.restoring;
   const settings = route.target.kind === "settings";
+  const linkedArtifact = linkedPluginArtifact(route.target);
   const pluginsPage =
-    route.target.kind === "settings" && route.target.section === "plugins";
-  const settingsModal = settings && !pluginsPage;
+    route.target.kind === "settings" &&
+    route.target.section === "plugins" &&
+    !linkedArtifact;
+  const settingsModal = settings && !pluginsPage && !linkedArtifact;
   const managePlugins = useMemo(
     () =>
       startup === "ready" || startup === "recovery"
@@ -1075,6 +1083,9 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
                     scope: selectedSettingsScope(services),
                   })
                 }
+                onMarketplaceClosed={() =>
+                  route.dismissMarketplaceProduct(request)
+                }
                 navigationPane
                 onDeparturePending={(pending) => {
                   const client = services.communities.snapshot();
@@ -1267,6 +1278,25 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
             )
           )}
         </AppShell>
+        {linkedArtifact && workspaceElement && !launching && !route.waiting && (
+          <LinkedPluginOverview
+            key={route.state.entry.id}
+            source={linkedArtifact}
+            plugins={plugins}
+            configuration={configuration}
+            container={workspaceElement}
+            holdReview={services.pluginInstallRequests.holdReview}
+            onClose={route.leaveSettings}
+            onManage={(pluginId) =>
+              void services.navigation.open({
+                version: 1,
+                kind: "settings",
+                section: "plugins",
+                pluginId,
+              })
+            }
+          />
+        )}
         <Dialog
           // The inert launch surface would swallow the modal's initial focus.
           open={settingsModal && !launching}

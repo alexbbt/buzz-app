@@ -108,12 +108,12 @@ test("the native Marketplace tab browses listings and details in the Plugins pag
     name: "Details for Counter playground",
   });
   await listing.click();
-  const details = page.getByRole("tabpanel", { name: "Counter playground" });
+  const details = page.getByRole("dialog", { name: "Plugin details" });
   await expect(
     details.getByRole("heading", { name: "Counter playground" }),
   ).toBeVisible();
-  await expect(listing).toBeVisible();
-  await details.getByRole("button", { name: "All plugins" }).click();
+  await expect(listing).toBeHidden();
+  await details.getByRole("button", { name: "Close", exact: true }).click();
   await expect(details).toHaveCount(0);
   await expect(listing).toBeVisible();
   await page.getByRole("button", { name: "Go back", exact: true }).click();

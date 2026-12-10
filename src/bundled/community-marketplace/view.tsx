@@ -65,6 +65,7 @@ export const MarketplaceData = createContext<{
 
 export const MarketplaceNavigation = createContext<{
   slug: string | null;
+  product?: boolean;
   query?: string | undefined;
   open(slug: string | null, label?: string): void;
   manage(id: string): void;
@@ -363,7 +364,10 @@ export function createViews(
     const reviewing = usePhase(listing.slug) === "review";
     const add = () => {
       if (!capability) return onManual();
-      if (!here) open(listing.slug, listing.name);
+      if (!here) {
+        open(listing.slug, listing.name);
+        if (embedded) return;
+      }
       void startInstall(listing);
     };
     if (installed && embedded)
@@ -403,7 +407,9 @@ export function createViews(
           ? "Reviewing in Buzz…"
           : installed
             ? "Reinstall"
-            : "Add to Buzz"}
+            : embedded && here
+              ? "Install"
+              : "Add to Buzz"}
       </button>
     );
   }
@@ -1238,6 +1244,7 @@ export function createViews(
     onManual(listing: Listing): void;
   }) {
     const open = useOpen();
+    const product = useContext(MarketplaceNavigation)?.product;
     const access = accessSummary(listing.host);
     const demo = listing.demo;
     const video = https(demo?.video?.url);
@@ -1252,9 +1259,11 @@ export function createViews(
     );
     return (
       <>
-        <button type="button" className="bm-back" onClick={() => open(null)}>
-          ← All plugins
-        </button>
+        {!product && (
+          <button type="button" className="bm-back" onClick={() => open(null)}>
+            ← All plugins
+          </button>
+        )}
         <div className="bm-detail">
           <div>
             <h1 className="bm-detail-name">
@@ -1336,24 +1345,26 @@ export function createViews(
                 </ol>
               </div>
             ) : null}
-            <div className="bm-aside-card">
-              <h3>Can access</h3>
-              {access.length ? (
-                <ul>
-                  {access.map((line) => (
-                    <li key={line}>
-                      <Markdown text={line} inline />
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <span className="bm-note">Nothing beyond Buzz itself.</span>
-              )}
-              <span className="bm-note">
-                Buzz shows the exact access for you to approve before it
-                installs anything.
-              </span>
-            </div>
+            {!product && (
+              <div className="bm-aside-card">
+                <h3>Can access</h3>
+                {access.length ? (
+                  <ul>
+                    {access.map((line) => (
+                      <li key={line}>
+                        <Markdown text={line} inline />
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="bm-note">Nothing beyond Buzz itself.</span>
+                )}
+                <span className="bm-note">
+                  Buzz shows the exact access for you to approve before it
+                  installs anything.
+                </span>
+              </div>
+            )}
             <div className="bm-aside-card">
               <h3>About</h3>
               <dl className="bm-kv">

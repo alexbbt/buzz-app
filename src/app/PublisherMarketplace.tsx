@@ -1,44 +1,93 @@
-import { PlayFilledIcon } from "../shared/design-system/icons";
+import { PuzzleIcon } from "../shared/design-system/icons";
 import { PluginDetailHeader } from "./PluginDetailHeader";
 import settingsStyles from "./Settings.module.css";
-import { usePanelTabTitle } from "../features/panels/PanelWorkspace";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import {
   loadPublisherCatalog,
   publisherCatalogName,
+  type PublisherMarketplaceListing,
 } from "../features/marketplace/publisher-catalog";
 import type { UrlPluginSource } from "../features/navigation/targets";
 import type { Catalog } from "../plugins/types";
 import { Button } from "../shared/design-system/ui/Button";
 import { InlineHeader } from "../shared/design-system/ui/Header";
-import { styles } from "../bundled/community-marketplace/styles";
+import { PreferenceRow } from "../shared/design-system/ui/PreferenceRow";
+import { SettingsGroup } from "../shared/design-system/ui/SettingsGroup";
 import { MarketplaceDemo } from "./MarketplaceDemo";
 import { PluginReadme } from "./PluginReadme";
 
 type Listings = Awaited<ReturnType<typeof loadPublisherCatalog>>;
+const CATALOG_TIMEOUT_MS = 8_000;
+let lastListings: Listings | null = null;
+let catalogRequest: Promise<Listings> | undefined;
+
+function requestPublisherCatalog() {
+  if (catalogRequest) return catalogRequest;
+  let deadline: number;
+  const timedOut = new Promise<never>((_, reject) => {
+    deadline = window.setTimeout(
+      () => reject(new Error("Marketplace catalog timed out")),
+      CATALOG_TIMEOUT_MS,
+    );
+  });
+  catalogRequest = Promise.race([loadPublisherCatalog(), timedOut])
+    .then((listings) => {
+      lastListings = listings;
+      return listings;
+    })
+    .finally(() => {
+      window.clearTimeout(deadline);
+      catalogRequest = undefined;
+    });
+  return catalogRequest;
+}
+
+function PublisherPluginIcon({
+  logo,
+}: Pick<PublisherMarketplaceListing, "logo">) {
+  return (
+    <span className={settingsStyles.publisherPluginIcon} aria-hidden="true">
+      <PuzzleIcon size={20} />
+      {logo && (
+        <img
+          key={logo}
+          src={logo}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={(event) => {
+            event.currentTarget.hidden = true;
+          }}
+        />
+      )}
+    </span>
+  );
+}
 
 export function usePublisherCatalog(enabled: boolean) {
-  const [listings, setListings] = useState<Listings | null>(null);
+  const [listings, setListings] = useState<Listings | null>(() =>
+    enabled ? lastListings : null,
+  );
   const [unavailable, setUnavailable] = useState(false);
   const [retry, setRetry] = useState(0);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retry starts a new catalog request.
   useEffect(() => {
     if (!enabled) return;
+    if (lastListings) setListings(lastListings);
     let live = true;
     let pending = false;
     const refresh = async () => {
       if (pending) return;
       pending = true;
       try {
-        const result = await loadPublisherCatalog();
+        const result = await requestPublisherCatalog();
         if (live) {
           setListings(result);
           setUnavailable(false);
         }
       } catch {
         if (live) {
-          setListings(null);
           setUnavailable(true);
         }
       } finally {
@@ -78,25 +127,50 @@ export function PublisherMarketplace({
   onOpen,
   onInstall,
   onManage,
-  tabbed = false,
+  product = false,
+  productAction,
 }: {
   data: ReturnType<typeof usePublisherCatalog>;
   slug: string | null;
   catalog: Catalog;
   query?: string;
-  onOpen(slug: string | null, label?: string): void;
+  onOpen(slug: string | null, trigger?: HTMLElement): void;
   onInstall(slug: string, source: UrlPluginSource): void;
   onManage(id: string): void;
-  tabbed?: boolean;
+  product?: boolean;
+  productAction?: ReactNode;
 }) {
   const { listings, unavailable, retryCatalog } = data;
   const item = slug
     ? listings?.find((listing) => listing.slug === slug)
     : undefined;
-  usePanelTabTitle(item?.name ?? publisherCatalogName);
   const titleId = useId();
+  const installedIds = new Set(
+    catalog.plugins.map(({ manifest }) => manifest.id),
+  );
+  const pluginAction = (
+    listing: PublisherMarketplaceListing,
+    inline = false,
+  ) => {
+    const installed = installedIds.has(listing.artifact.id);
+    const label = installed ? "Manage" : "Install";
+    return (
+      <Button
+        size="sm"
+        variant={inline || installed ? "subtle" : "prominent"}
+        aria-label={inline ? `${label} ${listing.name}` : undefined}
+        onClick={(event) => {
+          if (installed) onManage(listing.artifact.id);
+          else if (inline) onOpen(listing.slug, event.currentTarget);
+          else onInstall(listing.slug, listing.artifact);
+        }}
+      >
+        {label}
+      </Button>
+    );
+  };
 
-  if (unavailable || !listings)
+  if (!listings)
     return (
       <section aria-labelledby={titleId} className="flex flex-col gap-3">
         <InlineHeader id={titleId} level={2} title={publisherCatalogName} />
@@ -110,50 +184,63 @@ export function PublisherMarketplace({
     );
 
   if (slug) {
-    const installed =
-      item &&
-      catalog.plugins.some(({ manifest }) => manifest.id === item.artifact.id);
     return (
       <section aria-labelledby={titleId} className="flex flex-col gap-4">
-        {!tabbed && (
+        {!product && (
           <Button variant="subtle" onClick={() => onOpen(null)}>
             Back to {publisherCatalogName}
           </Button>
         )}
-        <PluginDetailHeader
-          id={titleId}
-          name={item?.name ?? "Plugin unavailable"}
-          description={item?.tagline}
-          provenance={
-            item && (
-              <span className={settingsStyles.pluginInstallBadge}>
-                {item.owner || publisherCatalogName}
-              </span>
-            )
-          }
-        />
         {item ? (
           <>
-            <div className="flex flex-col gap-2">
-              {installed ? (
-                <Button size="sm" onClick={() => onManage(item.artifact.id)}>
-                  Manage
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="prominent"
-                  onClick={() => onInstall(item.slug, item.artifact)}
-                >
-                  Install
-                </Button>
-              )}
+            <div
+              className={settingsStyles.publisherProductHero}
+              data-media={item.artwork || item.demo ? "" : undefined}
+            >
+              <div className="grid content-start gap-4">
+                <PluginDetailHeader
+                  id={titleId}
+                  name={item.name}
+                  description={item.tagline}
+                  icon={<PublisherPluginIcon logo={item.logo} />}
+                  provenance={
+                    <span className={settingsStyles.pluginInstallBadge}>
+                      {item.owner || publisherCatalogName}
+                    </span>
+                  }
+                />
+                <div>{productAction ?? pluginAction(item)}</div>
+              </div>
+              <MarketplaceDemo key={item.slug} listing={item} />
             </div>
-            <MarketplaceDemo key={item.slug} listing={item} />
             {item.description && <PluginReadme text={item.description} />}
+            {!!item.screenshots?.length && (
+              <section aria-label="Screenshots" className="grid gap-3">
+                <InlineHeader level={3} title="Screenshots" />
+                <div className={settingsStyles.publisherScreenshots}>
+                  {item.screenshots.map(({ url, caption }, index) => (
+                    <figure key={url} className="m-0 grid gap-1 content-start">
+                      <MarketplaceDemo
+                        listing={{ ...item, artwork: url, demo: undefined }}
+                        title={
+                          caption || `${item.name} screenshot ${index + 1}`
+                        }
+                      />
+                      {caption && (
+                        <figcaption className="text-caption text-secondary">
+                          {caption}
+                        </figcaption>
+                      )}
+                    </figure>
+                  ))}
+                </div>
+              </section>
+            )}
           </>
         ) : (
-          <p role="status">This listing is absent from the current catalog.</p>
+          <p id={titleId} role="status">
+            This listing is absent from the current catalog.
+          </p>
         )}
       </section>
     );
@@ -170,58 +257,38 @@ export function PublisherMarketplace({
     <section aria-labelledby={titleId} className="flex flex-col gap-3">
       <InlineHeader id={titleId} level={2} title={publisherCatalogName} />
       {results.length ? (
-        <div className="bm-grid">
-          <style>{styles}</style>
+        <SettingsGroup>
           {results.map((item) => (
-            <div className="bm-card" key={item.slug}>
-              <div className="bm-media relative" aria-hidden="true">
-                <div
-                  className="bm-art"
-                  style={{
-                    background:
-                      "var(--art-plugin-productivity-gradient, var(--surface-inverse))",
-                  }}
-                >
-                  <span>{item.name.slice(0, 2).toUpperCase()}</span>
-                </div>
-                {item.artwork && (
-                  <img
-                    key={item.artwork}
-                    src={item.artwork}
-                    alt=""
-                    loading="lazy"
-                    referrerPolicy="no-referrer"
-                    onError={(event) => {
-                      event.currentTarget.hidden = true;
-                    }}
-                  />
-                )}
-                {item.demo && (
-                  <span
-                    className={`absolute bottom-2 right-2 z-10 rounded-full p-2 ${settingsStyles.pluginDemoPlay}`}
-                  >
-                    <PlayFilledIcon size={14} />
-                  </span>
-                )}
-              </div>
-              <div className="bm-card-body">
-                <button
-                  type="button"
-                  className="bm-card-open"
-                  aria-label={`View ${item.name} listing`}
-                  aria-description={item.demo ? "Video demo" : undefined}
-                  onClick={() => onOpen(item.slug, item.name)}
-                >
-                  <span className="bm-card-name">{item.name}</span>
-                </button>
-                <span className="bm-card-tagline">{item.tagline}</span>
-                {item.owner && (
-                  <span className="bm-card-installs">by {item.owner}</span>
-                )}
+            <div className={settingsStyles.publisherPluginRow} key={item.slug}>
+              <PreferenceRow
+                title={item.name}
+                subtitle={
+                  item.tagline && (
+                    <span className="line-clamp-2">{item.tagline}</span>
+                  )
+                }
+                trailing={
+                  item.owner ? (
+                    <span className={settingsStyles.publisherPluginOwner}>
+                      {item.owner}
+                    </span>
+                  ) : undefined
+                }
+                aria-label={`View ${item.name} listing`}
+                aria-description={
+                  [item.tagline, item.owner].filter(Boolean).join(". ") ||
+                  undefined
+                }
+                icon={<PublisherPluginIcon logo={item.logo} />}
+                onClick={(event) => onOpen(item.slug, event.currentTarget)}
+              />
+              <div className={settingsStyles.publisherPluginActions}>
+                {item.demo && <MarketplaceDemo listing={item} compact />}
+                {pluginAction(item, true)}
               </div>
             </div>
           ))}
-        </div>
+        </SettingsGroup>
       ) : (
         <p role="status">No plugins match in this catalog.</p>
       )}
