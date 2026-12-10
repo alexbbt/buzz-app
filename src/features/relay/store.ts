@@ -4222,10 +4222,14 @@ export function createChannelStore(
     return ids
       .flatMap((id) => {
         const channel = discovery.get(id);
-        const roster = rosters.get(id);
+        const fetched = rosters.get(id);
         if (channel?.channelType !== "group") return [];
-        if (!roster) return [channel];
-        // The fresh roster decides both who's in it and the viewer's role.
+        if (!fetched) return [channel];
+        // The newest roster decides both who's in it and the viewer's role:
+        // usually this read's, unless discovery has since kept a newer one.
+        const held = discovery.rosterVersion(id);
+        const roster =
+          held && tag(held, "t") === "group" ? newer(held, fetched) : fetched;
         const { viewerRole: _stale, ...rest } = channel;
         const viewerRole = rosterViewerRole(roster, transport.viewer);
         return [
