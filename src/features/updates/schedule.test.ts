@@ -53,15 +53,7 @@ beforeEach(() => {
     // Each check finds the next queued release, or none.
     check: vi.fn(async () => {
       const version = releases.shift();
-      if (!version) return null;
-      const update = {
-        version,
-        download: vi.fn(async () => {}),
-        install: vi.fn(async () => {}),
-        close: vi.fn(async () => {}),
-      };
-      handles.push(update);
-      return update;
+      return version ? handle(version) : null;
     }),
     relaunch: vi.fn(async () => {}),
   };
@@ -75,6 +67,30 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+function handle(
+  version: string,
+  { isOlder = false, download = async () => {} } = {},
+) {
+  const update = {
+    version,
+    isOlder,
+    download: vi.fn(download),
+    install: vi.fn(async () => {}),
+    close: vi.fn(async () => {}),
+  };
+  handles.push(update);
+  return update;
+}
+
+/** Holds the next check until the returned answer, a release or none. */
+function holdCheck() {
+  let answer = (_found: ReturnType<typeof handle> | null) => {};
+  platform.check.mockImplementationOnce(
+    () => new Promise((resolve) => (answer = resolve)),
+  );
+  return (found: ReturnType<typeof handle> | null) => answer(found);
+}
+
 function storage(saved: Record<string, string> = {}) {
   const values = new Map(Object.entries(saved));
   return {
@@ -87,12 +103,19 @@ function storage(saved: Record<string, string> = {}) {
 }
 
 /** Launches the app at `at` with the schedule saved at `time`. */
-async function launch(at: string, time: string | null = "03:00") {
+async function launch(
+  at: string,
+  time: string | null = "03:00",
+  busy: Pick<
+    NonNullable<Parameters<typeof createInstallSchedule>[1]>,
+    "agentsWorking" | "inCall"
+  > = {},
+) {
   vi.setSystemTime(local(at));
   const host = storage(time ? { [INSTALL_SCHEDULE_KEY]: time } : {});
   const checks = platform.check.mock.calls.length;
   updates = createUpdates(platform, host);
-  schedule = createInstallSchedule(updates, { host });
+  schedule = createInstallSchedule(updates, { host, ...busy });
   // The launch check finds nothing.
   await vi.waitFor(() =>
     expect(platform.check).toHaveBeenCalledTimes(checks + 1),
@@ -266,4 +289,97 @@ it("skips to the next day when a call lasts the window", async () => {
   expect(installed()).toBe(0);
   await runUntil("2026-06-12T04:56");
   expect(installed()).toBe(1);
+});
+
+it("looks again right before installing, after the feed check", async () => {
+  let calling = false;
+  let working = false;
+  const { updates } = await launch("2026-06-10T22:00", "03:00", {
+    inCall: () => calling,
+    agentsWorking: () => working,
+  });
+  // The hourly check readies it before the time.
+  releases.push("1.2.4");
+  await runUntil("2026-06-10T23:30");
+  expect(updates.snapshot().state).toBe("ready");
+  await runUntil("2026-06-11T02:59");
+  // A call, then an agent's turn, starts while the install checks the feed.
+  for (const start of [() => (calling = true), () => (working = true)]) {
+    const answer = holdCheck();
+    await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
+    await settle();
+    expect(updates.snapshot()).toMatchObject({ state: "installing" });
+    start();
+    answer(null);
+    await settle();
+    expect(updates.snapshot().state).toBe("ready");
+    expect(handles[0]?.install).not.toHaveBeenCalled();
+    calling = working = false;
+  }
+  await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
+  await settle();
+  expect(installed()).toBe(1);
+});
+
+it("drops a check or install in flight when the schedule changes", async () => {
+  const { updates, schedule } = await launch("2026-06-10T22:00");
+  // Saving 22:00 while the 03:00 check is out.
+  let answer = holdCheck();
+  await runUntil("2026-06-11T03:00");
+  schedule.setTime("22:00");
+  answer(handle("1.2.4"));
+  await runUntil("2026-06-11T04:00");
+  expect(updates.snapshot().state).toBe("ready");
+  expect(installed()).toBe(0);
+
+  // Turning it off while the install downloads a newer release.
+  let finish = () => {};
+  answer = holdCheck();
+  await runUntil("2026-06-11T22:00");
+  answer(
+    handle("1.2.5", { download: () => new Promise((done) => (finish = done)) }),
+  );
+  await settle();
+  expect(updates.snapshot()).toMatchObject({ step: "downloading" });
+  schedule.setTime(null);
+  finish();
+  await runUntil("2026-06-11T23:00");
+  expect(updates.snapshot()).toMatchObject({
+    state: "ready",
+    version: "1.2.5",
+  });
+  expect(installed()).toBe(0);
+});
+
+it("retries a failed check once a minute within the window", async () => {
+  // Hourly background checks run at half past.
+  await launch("2026-06-10T22:30");
+  await runUntil("2026-06-11T02:59");
+  const checks = platform.check.mock.calls.length;
+  for (let i = 0; i < 3; i++)
+    platform.check.mockRejectedValueOnce(new Error("offline"));
+  await runUntil("2026-06-11T03:02");
+  expect(platform.check).toHaveBeenCalledTimes(checks + 3);
+  releases.push("1.2.4");
+  await runUntil("2026-06-11T03:04");
+  expect(installed()).toBe(1);
+});
+
+it("looks past an older release a manual check offered", async () => {
+  const { updates } = await launch("2026-06-10T22:00");
+  platform.check.mockImplementationOnce(async () =>
+    handle("1.2.0", { isOlder: true }),
+  );
+  await updates.checkForUpdate();
+  await settle();
+  expect(updates.snapshot()).toMatchObject({ state: "ready", isOlder: true });
+  // Nothing newer: the offer stays.
+  await runUntil("2026-06-11T03:01");
+  expect(updates.snapshot()).toMatchObject({ state: "ready", isOlder: true });
+  expect(handles[0]?.close).not.toHaveBeenCalled();
+  releases.push("1.2.5");
+  await runUntil("2026-06-12T03:01");
+  expect(handles[0]?.close).toHaveBeenCalled();
+  expect(handles[0]?.install).not.toHaveBeenCalled();
+  expect(handles[1]?.install).toHaveBeenCalledOnce();
 });

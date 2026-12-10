@@ -150,8 +150,8 @@ export function createUpdates(
   let disposed = false;
   let update: UpdateHandle | null = null;
   let checkInFlight = false;
-  /** Settles when the check in flight does. */
-  let checkSettled: Promise<void> | null = null;
+  /** Settles when the check in flight does, with whether it completed. */
+  let checkSettled: Promise<boolean> | null = null;
   let downloadInFlight = false;
   let installInFlight = false;
   let manualResultRequested = false;
@@ -199,7 +199,12 @@ export function createUpdates(
     }
   };
 
-  const installAndRelaunch = async (shown: UpdateStatus) => {
+  /** `proceed` has the last word, right before the install: false puts the
+   * update back to ready. */
+  const installAndRelaunch = async (
+    shown: UpdateStatus,
+    proceed?: () => boolean,
+  ) => {
     const current = update;
     if (
       disposed ||
@@ -254,6 +259,10 @@ export function createUpdates(
         }
       }
       if (disposed) return;
+      if (proceed && !proceed()) {
+        setReady(current);
+        return;
+      }
       if (status.state !== "installing" || status.step !== "installing")
         setStatus({
           state: "installing",
@@ -282,23 +291,34 @@ export function createUpdates(
     }
   };
 
-  const runCheck = async (background: boolean) => {
-    if (disposed) return;
+  /** Resolves true when the check got an answer from the feed. With
+   * `pastOlder`, a background check looks for a newer release past an older
+   * one a manual check offered, and keeps that offer if there is none. */
+  const runCheck = async (
+    background: boolean,
+    pastOlder = false,
+  ): Promise<boolean> => {
+    if (disposed) return false;
     if (!platform.desktop) {
       if (!background) setStatus({ state: "unavailable" });
-      return;
+      return false;
     }
     if (checkInFlight) {
       if (!background) {
         manualResultRequested = true;
         setStatus({ state: "checking" });
       }
-      return;
+      return false;
     }
-    if (CHECK_BLOCKED_STATES.has(status.state)) return;
+    const olderOffer =
+      background && pastOlder && status.state === "ready" && status.isOlder
+        ? status
+        : null;
+    if (CHECK_BLOCKED_STATES.has(status.state) && !olderOffer) return false;
 
     checkInFlight = true;
-    let settle = () => {};
+    let completed = false;
+    let settle = (_completed: boolean) => {};
     checkSettled = new Promise((resolve) => (settle = resolve));
     manualResultRequested = false;
     const started = revision;
@@ -307,12 +327,12 @@ export function createUpdates(
     const needsManualCheck = () =>
       manualResultRequested && (started !== revision || backgroundChannelCheck);
     try {
-      await closeUpdate();
-      if (disposed || started !== revision) return;
+      if (!olderOffer) await closeUpdate();
+      if (disposed || started !== revision) return false;
       if (!background) setStatus({ state: "checking" });
       if (!channelsLoaded) {
         const config = await platform.channels?.();
-        if (disposed) return;
+        if (disposed) return false;
         channelsLoaded = true;
         if (config) {
           channelState = {
@@ -337,7 +357,7 @@ export function createUpdates(
       }
       if (channelState.channels.length && !channelState.selected) {
         setStatus({ state: "idle" });
-        return;
+        return false;
       }
       const channel = channelState.selected;
       const allowOlder = !background || manualResultRequested;
@@ -347,7 +367,25 @@ export function createUpdates(
         : platform.check(undefined));
       if (disposed || started !== revision || needsManualCheck()) {
         if (found && !("blocked" in found)) await found.close();
-        return;
+        return false;
+      }
+      completed = true;
+      if (olderOffer) {
+        const offered = update;
+        if (
+          status !== olderOffer ||
+          !found ||
+          "blocked" in found ||
+          found.isOlder
+        ) {
+          if (found && !("blocked" in found)) await found.close();
+          return true;
+        }
+        update = found;
+        setStatus({ state: "available", version: found.version });
+        void download();
+        await offered?.close();
+        return true;
       }
       if (found && "blocked" in found) {
         setStatus({ state: "blocked", version: found.version });
@@ -359,7 +397,7 @@ export function createUpdates(
         setStatus({ state: "up-to-date" });
       }
     } catch (err) {
-      if (disposed || started !== revision || needsManualCheck()) return;
+      if (disposed || started !== revision || needsManualCheck()) return false;
       const message = toErrorMessage(err);
       if (!background || manualResultRequested || !channelsLoaded)
         setStatus(
@@ -372,9 +410,10 @@ export function createUpdates(
       manualResultRequested = false;
       checkInFlight = false;
       checkSettled = null;
-      settle();
+      settle(completed);
       if (recheck) void runCheck(false);
     }
+    return completed;
   };
 
   void runCheck(true);
@@ -439,8 +478,10 @@ export function createUpdates(
     /** Keep failed installs and their retry results reachable outside Settings. */
     noticeRecovery: () => noticeRecovery,
     checkForUpdate: () => runCheck(false),
-    /** A background check, or the one already in flight; settles with it. */
-    checkInBackground: () => checkSettled ?? runCheck(true),
+    /** A background check, or the one already in flight; resolves with
+     * whether it completed. It also looks past an older release that a manual
+     * check offered. */
+    checkInBackground: () => checkSettled ?? runCheck(true, true),
     installAndRelaunch,
     dispose() {
       disposed = true;

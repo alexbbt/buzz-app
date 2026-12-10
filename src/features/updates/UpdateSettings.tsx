@@ -183,55 +183,62 @@ export function UpdateSettings({
             />
           </SettingsGroup>
         )}
-        {isTauri() && schedule && scheduled && (
-          <SettingsGroup>
-            <SwitchPreferenceRow
-              label="Install updates automatically"
-              description="Every day at the time you choose, Buzz installs the latest update and restarts."
-              checked={scheduled.time !== null}
-              onCheckedChange={(on) =>
-                schedule.setTime(on ? DEFAULT_INSTALL_TIME : null)
-              }
-              feedback={
-                scheduled.error ? (
-                  <p role="alert" className="error text-body-sm">
-                    {scheduled.error}
-                  </p>
-                ) : scheduled.time !== null && !resumes ? (
-                  <p className="text-body-sm text-subtle">
-                    Interrupted agents will wait for you to resume them after
-                    the update.{" "}
-                    <SettingsSectionLink section="agents" open={onSection}>
-                      Resume them automatically
-                    </SettingsSectionLink>
-                  </p>
-                ) : undefined
-              }
-            />
-            {scheduled.time !== null && (
-              <PreferenceRow
-                title="Install time"
-                subtitle="If your computer is asleep then, Buzz installs when it wakes, up to 2 hours later."
-                controlId="update-install-time"
-                trailing={(labelProps) => (
-                  <Input
-                    {...labelProps}
-                    id="update-install-time"
-                    type="time"
-                    controlSize="sm"
-                    value={draftTime ?? scheduled.time ?? ""}
-                    onChange={(event) => setDraftTime(event.target.value)}
-                    onBlur={() => {
-                      if (draftTime && validInstallTime(draftTime))
-                        schedule.setTime(draftTime);
-                      setDraftTime(null);
-                    }}
-                  />
-                )}
+        {isTauri() &&
+          schedule &&
+          scheduled &&
+          status.state !== "unavailable" && (
+            <SettingsGroup>
+              <SwitchPreferenceRow
+                label="Install updates automatically"
+                description="Every day at the time you choose, Buzz installs the latest update and restarts."
+                checked={scheduled.time !== null}
+                onCheckedChange={(on) =>
+                  schedule.setTime(on ? DEFAULT_INSTALL_TIME : null)
+                }
+                feedback={
+                  scheduled.error ? (
+                    <p role="alert" className="error text-body-sm">
+                      {scheduled.error}
+                    </p>
+                  ) : scheduled.time !== null && !resumes ? (
+                    <p className="text-body-sm text-subtle">
+                      Interrupted agents will wait for you to resume them after
+                      the update. Turn on automatic resume in{" "}
+                      <SettingsSectionLink section="agents" open={onSection}>
+                        Agent setup
+                      </SettingsSectionLink>
+                      .
+                    </p>
+                  ) : undefined
+                }
               />
-            )}
-          </SettingsGroup>
-        )}
+              {scheduled.time !== null && (
+                <PreferenceRow
+                  title="Install time"
+                  subtitle="If your computer is asleep then, Buzz installs when it wakes, up to 2 hours later."
+                  controlId="update-install-time"
+                  trailing={(labelProps) => (
+                    <Input
+                      {...labelProps}
+                      id="update-install-time"
+                      type="time"
+                      controlSize="sm"
+                      value={draftTime ?? scheduled.time ?? ""}
+                      onChange={(event) => {
+                        const next = event.target.value;
+                        // Only a partly typed time waits as a draft.
+                        if (validInstallTime(next)) {
+                          schedule.setTime(next);
+                          setDraftTime(null);
+                        } else setDraftTime(next);
+                      }}
+                      onBlur={() => setDraftTime(null)}
+                    />
+                  )}
+                />
+              )}
+            </SettingsGroup>
+          )}
         <EmptyState
           icon={<ArrowsClockwiseIcon />}
           title={version ? `Version ${version}` : "Update status"}

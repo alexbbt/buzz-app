@@ -425,13 +425,11 @@ it("installs daily at a chosen time and warns while interrupted agents would wai
   const time = screen.getByLabelText("Install time");
   expect(time).toHaveValue("03:00");
   expect(screen.getByText(warning)).toBeVisible();
-  await user.click(
-    screen.getByRole("button", { name: "Resume them automatically" }),
-  );
+  await user.click(screen.getByRole("button", { name: "Agent setup" }));
   expect(onSection).toHaveBeenCalledWith("agents");
 
+  // Saved as soon as it is a whole time, without leaving the field.
   fireEvent.change(time, { target: { value: "05:30" } });
-  fireEvent.blur(time);
   expect(localStorage.getItem(INSTALL_SCHEDULE_KEY)).toBe("05:30");
 
   // Choosing auto-resume in Agent setup clears the warning on return.
@@ -443,4 +441,21 @@ it("installs daily at a chosen time and warns while interrupted agents would wai
   await user.click(toggle);
   expect(localStorage.getItem(INSTALL_SCHEDULE_KEY)).toBeNull();
   expect(screen.queryByLabelText("Install time")).toBeNull();
+});
+
+it("hides the install schedule where Buzz can't update itself", async () => {
+  native.isTauri.mockReturnValue(true);
+  updates = createUpdates({
+    desktop: false,
+    check: async () => null,
+    relaunch: async () => {},
+  });
+  schedule = createInstallSchedule(updates);
+  render(
+    <UpdateSettings updates={updates as Updates} schedule={schedule} active />,
+  );
+  await act(() => (updates as Updates).checkForUpdate());
+  expect(
+    screen.queryByRole("switch", { name: "Install updates automatically" }),
+  ).toBeNull();
 });

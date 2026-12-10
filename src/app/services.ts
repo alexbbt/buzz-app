@@ -214,10 +214,12 @@ export function createServices() {
     settings,
   );
   // A scheduled install waits for agents' turns within its window, and skips
-  // the day rather than drop a call.
+  // the day rather than drop a call: the owner's Huddle, or a phone call whose
+  // agent voice runs here.
   const installSchedule = createInstallSchedule(updates, {
     agentsWorking: agents.isWorking,
     inCall: () =>
+      agents.inVoiceCall() ||
       ["connecting", "connected"].includes(
         (
           ctx.reflect.get("huddleStatus") as HuddleStatus | undefined

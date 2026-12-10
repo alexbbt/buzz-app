@@ -132,7 +132,21 @@ export function createInstallSchedule(
     for (const listener of listeners) listener();
   };
 
-  const advance = () => {
+  /** Whether `current` may install now: it is still the schedule's run, its
+   * window is open, no call is connected and agents are idle, or the window is
+   * about to close. */
+  const mayInstall = (current: Run) =>
+    !disposed &&
+    run === current &&
+    state.time !== null &&
+    now() < current.at + INSTALL_WINDOW_MS &&
+    !inCall() &&
+    (!agentsWorking() ||
+      now() >= current.at + INSTALL_WINDOW_MS - INSTALL_ANYWAY_MS);
+
+  /** Moves the day's run on. A check starts only from the minute tick, so a
+   * failing one retries at most once a minute. */
+  const advance = (fromTick = false) => {
     const current = run;
     if (disposed || !current || current.working) return;
     const status = updates.snapshot();
@@ -141,18 +155,8 @@ export function createInstallSchedule(
       run = null;
       return;
     }
-    if (status.state === "ready") {
-      // Only a manual check offers an older release; never install it unasked.
-      if (status.isOlder) {
-        run = null;
-        return;
-      }
-      if (
-        inCall() ||
-        (agentsWorking() &&
-          now() < current.at + INSTALL_WINDOW_MS - INSTALL_ANYWAY_MS)
-      )
-        return;
+    if (status.state === "ready" && !status.isOlder) {
+      if (!mayInstall(current)) return;
       // A newer release found while installing comes back ready for its own
       // install, once.
       if (current.installs >= 2) {
@@ -161,23 +165,34 @@ export function createInstallSchedule(
       }
       current.installs++;
       current.working = true;
-      void updates.installAndRelaunch(status).finally(() => {
-        current.working = false;
-        advance();
-      });
+      let vetoed = false;
+      void updates
+        .installAndRelaunch(status, () => {
+          vetoed = !mayInstall(current);
+          return !vetoed;
+        })
+        .finally(() => {
+          current.working = false;
+          if (vetoed) current.installs--;
+          if (run === current) advance();
+        });
       return;
     }
     if (WAITING.has(status.state)) return;
-    // A manual install is under way, or the last step failed: leave it.
+    // A manual install is under way, the check found nothing newer, or the
+    // install failed: done for the day.
     if (status.state === "installing" || current.checked || current.installs) {
       run = null;
       return;
     }
-    current.checked = true;
+    if (!fromTick) return;
+    // An older release a manual check offered is never installed unasked; the
+    // check looks past it.
     current.working = true;
-    void updates.checkInBackground().finally(() => {
+    void updates.checkInBackground().then((completed) => {
       current.working = false;
-      advance();
+      if (completed) current.checked = true;
+      if (run === current) advance();
     });
   };
 
@@ -195,10 +210,10 @@ export function createInstallSchedule(
       attempted = slot.day;
       run = { ...slot, checked: false, installs: 0, working: false };
     }
-    advance();
+    advance(true);
   };
 
-  const unsubscribe = updates.subscribe(advance);
+  const unsubscribe = updates.subscribe(() => advance());
   const interval = setInterval(tick, SCHEDULE_TICK_MS);
 
   return {
@@ -228,7 +243,8 @@ export function createInstallSchedule(
       // A time already past today waits for tomorrow, as at launch.
       armedAt = now();
       attempted = null;
-      if (run && !run.working) run = null;
+      // A check or install in flight no longer belongs to the schedule.
+      run = null;
       state = { time, error: null };
       notify();
     },
