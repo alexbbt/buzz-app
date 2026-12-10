@@ -1228,6 +1228,18 @@ it.each([
   },
 );
 
+it("reads no private mentions for an agent another copy of the app holds", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const f = await gooseSetup();
+  f.native.claim.mockResolvedValue(false);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  await vi.advanceTimersByTimeAsync(100_000);
+  expect(warn).not.toHaveBeenCalledWith(
+    expect.stringContaining("could not catch up its private mentions"),
+    expect.any(Error),
+  );
+});
+
 it("keeps the owner's mention catch-up going while the agent's own reads fail", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const f = await gooseSetup();
