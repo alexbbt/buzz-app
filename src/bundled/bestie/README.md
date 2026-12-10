@@ -270,10 +270,12 @@ owner's existing claim. If its agent is available it is offered as Bestie
 (with the usual remote-agent confirmation) instead of creating a new one; if
 it isn't in the inventory yet, the chooser reads again a few times, then shows
 its inline error with **Try again** rather than the create form. If the
-provider keeps a claim for another agent after this device enqueued, that
-agent becomes Bestie and its DM opens, with no confirmation, once it is
-available; if it never appears, the DM stays and this device asks again on a
-later visit. This converges devices on one DM. First-agent registration is
+provider keeps a claim for another agent after this device enqueued, recovery
+only records that agent's greeting, once it is available here, and keeps the
+saved Bestie: nothing proves the owner chose no other Bestie meanwhile, so
+Buzz never replaces it. The owner chooses that agent explicitly, in the
+chooser or Agents, to open its greeted DM; if it never appears, this device
+asks again on a later visit. First-agent registration is
 reserved per owner and community when the provider supports it, so a second
 device adopts the first device's agent (shown as Bestie once available, else
 the inline error with **Try again**) instead of creating one; without provider
