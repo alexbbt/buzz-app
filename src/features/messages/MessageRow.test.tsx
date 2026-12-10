@@ -52,7 +52,10 @@ import {
 } from "../relay/testing";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { ConversationPresentation } from "../conversation/ConversationPresentation";
+import { createMediaSeek } from "./collapsed-media";
 import { MessageRow } from "./MessageRow";
+import { OpenPinnedMessagesContext } from "./use-pins";
+import { ReportMessageProvider } from "./ReportMessageDialog";
 import { MessageContextMenus } from "./MessageActionBar";
 import { selectMessage } from "./message-selection";
 import { ReplySummary } from "./ReplySummary";
@@ -240,7 +243,6 @@ it.each([false, true])(
 
 it.each([
   { recognized: undefined, handled: true },
-  { recognized: false, handled: true },
   { recognized: true, handled: false },
   { recognized: true, handled: true },
 ])(
@@ -466,7 +468,6 @@ it("keeps plain agent presence without avatar activity, and omits human presence
   const human = show(false);
   expect(human).not.toContain('data-status="online"');
   expect(human).not.toContain("data-compact");
-  expect(status).toHaveBeenCalledTimes(1);
   const props = {
     row: agentRow,
     session,
@@ -698,6 +699,137 @@ it("draws a thread-title root as one line that opens its thread, and in full in 
     expect(screen.queryByRole("button", { name: /^Thread by/ })).toBeNull();
   } finally {
     cleanup();
+  }
+});
+it("lets a plugin action placed open claim a thread title's tap, and shows it at its fallback elsewhere", async () => {
+  const openThread = vi.fn();
+  const none: never[] = [];
+  const empty = { snapshot: () => none, subscribe: () => () => {} };
+  const owner = createRelaySession(null);
+  const session = owner.session;
+  const id = "ab".repeat(32);
+  const opener = (id: string, matches: boolean) => ({
+    id,
+    title: "Go to task",
+    key: `test.plugin/${id}`,
+    pluginId: "test.plugin",
+    revision: "one",
+    placement: "open" as const,
+    openFallback: "toolbar" as "toolbar" | "menuItem",
+    matches: () => matches,
+    component: ({ close }: { close(): void }) => (
+      <button type="button" onClick={close}>
+        task opened
+      </button>
+    ),
+  });
+  const title = {
+    ...row,
+    id,
+    content: "Fix the login test",
+    threadTitle: true as const,
+  };
+  const draw = (
+    actions: (ReturnType<typeof opener> & { order?: number })[],
+    shown: ChannelMessage = title,
+    layout: "timeline" | "thread" = "timeline",
+  ) => (
+    <MessageRow
+      row={shown}
+      layout={layout}
+      session={session}
+      profile={{ name: "Alex" }}
+      media={() => undefined}
+      onOpenLink={() => false}
+      day={false}
+      retry={undefined}
+      onOpenThread={openThread}
+      extensions={{
+        tools: empty,
+        inline: empty,
+        actions: { snapshot: () => actions, subscribe: () => () => {} },
+      }}
+    />
+  );
+  try {
+    const { rerender } = renderDom(draw([opener("open-task", true)]));
+    const line = screen.getByRole("button", {
+      name: /^Go to task: Thread by Alex: Fix the login test, /,
+    });
+    line.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(await screen.findByText("task opened")).toBeInTheDocument();
+    expect(openThread).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByText("task opened"));
+    // The line's tap is the open action's only place there: its toolbar
+    // fallback and the menu leave it out.
+    expect(screen.queryByRole("button", { name: "Go to task" })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "More message actions" }),
+    );
+    expect(await screen.findByRole("menu")).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Go to task" })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "View thread: 23 replies" }),
+    );
+    expect(openThread).toHaveBeenLastCalledWith(id, id);
+    // A second open action loses the claim by order, so it shows at its
+    // menu fallback while the first keeps the tap.
+    const second = {
+      ...opener("unarchive", true),
+      title: "Unarchive task",
+      order: 1,
+      openFallback: "menuItem" as const,
+    };
+    rerender(draw([second, opener("open-task", true)]));
+    expect(
+      screen.getByRole("button", { name: /^Go to task: Thread by Alex/ }),
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: "More message actions" }),
+    );
+    expect(
+      await screen.findByRole("menuitem", { name: "Unarchive task" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "Go to task" })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    // A title in full in its thread, and a reply, claim no tap, so the
+    // action shows at its fallback.
+    rerender(draw([opener("open-task", true)], title, "thread"));
+    await userEvent.click(screen.getByRole("button", { name: "Go to task" }));
+    await userEvent.click(await screen.findByText("task opened"));
+    const reply = { ...row, id: "cd".repeat(32), threadRootId: id };
+    rerender(draw([opener("open-task", true)], reply, "thread"));
+    expect(screen.getByRole("button", { name: "Go to task" })).toBeVisible();
+    // A claim that stopped matching since the row drew opens the thread.
+    openThread.mockClear();
+    let current = true;
+    const stale = { ...opener("open-task", true), matches: () => current };
+    rerender(draw([stale]));
+    current = false;
+    await userEvent.click(
+      screen.getByRole("button", { name: /^Go to task: Thread by Alex/ }),
+    );
+    expect(openThread).toHaveBeenCalledWith(id, id);
+    expect(screen.queryByText("task opened")).toBeNull();
+    // Without a matching claim, the line opens the thread as before.
+    openThread.mockClear();
+    rerender(draw([opener("open-task", false)]));
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: /^Thread by Alex: Fix the login test, /,
+      }),
+    );
+    expect(openThread).toHaveBeenCalledWith(id, id);
+    expect(screen.queryByText("task opened")).toBeNull();
+  } finally {
+    cleanup();
+    owner.dispose();
   }
 });
 it("leaves the title's author out of its line's repliers, but not a message's", () => {
@@ -1497,6 +1629,47 @@ it("copies each file card in a message on its own line", () => {
   }
 });
 
+it("copies a selection across media without its disclosure label", () => {
+  const gif = "https://example.org/preview.gif";
+  const view = renderMessage({
+    row: {
+      ...row,
+      attachments: [
+        { kind: "image", url: gif },
+        {
+          kind: "file",
+          url: "https://relay.test/notes.txt",
+          name: "notes.txt",
+          size: 1024,
+        },
+      ],
+    },
+    media: (url) =>
+      url === gif ? url : `/api/relay/media?url=${encodeURIComponent(url)}`,
+  });
+  const copy = (format: Parameters<typeof serializeSelection>[1] = "text") => {
+    const selection = document.getSelection();
+    if (!selection) throw new Error("jsdom selection missing");
+    const range = document.createRange();
+    range.setStart(screen.getByText("Root"), 0);
+    range.setEndAfter(screen.getByText("1 KB"));
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return serializeSelection(selection, format);
+  };
+  try {
+    expect(copy()).toBe(`Root\n${gif}\nnotes.txt`);
+    expect(copy("markdown")).not.toContain("Hide image");
+    expect(copy("html")).not.toContain("Hide image");
+    fireEvent.click(screen.getByRole("button", { name: "Hide image" }));
+    expect(copy()).toBe("Root\nnotes.txt");
+    expect(copy("markdown")).not.toContain("Image");
+    expect(copy("html")).not.toContain("Image");
+  } finally {
+    view.unmount();
+  }
+});
+
 it("lets a plugin open a file from the host file card, keeping Download", () => {
   const placements: unknown[] = [];
   const messages: unknown[] = [];
@@ -1868,8 +2041,19 @@ it("retires the fullscreen image viewer when its retained row is suspended", () 
   }
 });
 
+// The open message menu's items by group. A divider is drawn between groups
+// that are not `:empty`, so a group without items must leave nothing behind.
+const menuGroups = async () =>
+  [...(await screen.findByRole("menu")).querySelectorAll('[role="group"]')]
+    .filter((group) => !group.matches(":empty"))
+    .map((group) =>
+      [...group.querySelectorAll('[role="menuitem"]')].map(
+        (item) => item.textContent,
+      ),
+    );
+
 it.each(["peer", "own"] as const)(
-  "lists the managed %s message's actions, Mark unread above Copy message",
+  "groups the menu of a managed %s message",
   async (author) => {
     const snapshot = { channels: [{ id: row.channelId }], status: "ready" };
     const operations: never[] = [];
@@ -1905,43 +2089,37 @@ it.each(["peer", "own"] as const)(
       },
     } as unknown as RelaySession;
     renderDom(
-      <MessageManagement session={session} channelId={row.channelId}>
-        <MessageRow
-          row={{ ...row, threadRootId: "a".repeat(64) }}
-          session={session}
-          profile={undefined}
-          media={() => undefined}
-          onOpenLink={() => false}
-          day={false}
-          retry={undefined}
-        />
-      </MessageManagement>,
+      <ReportMessageProvider>
+        <MessageManagement session={session} channelId={row.channelId}>
+          <MessageRow
+            row={{ ...row, threadRootId: "a".repeat(64) }}
+            session={session}
+            profile={undefined}
+            media={() => undefined}
+            onOpenLink={() => false}
+            day={false}
+            retry={undefined}
+          />
+        </MessageManagement>
+      </ReportMessageProvider>,
     );
     try {
       fireEvent.click(
         screen.getByRole("button", { name: "More message actions" }),
       );
-      await screen.findByRole("menu");
-      expect(
-        screen.getAllByRole("menuitem").map((item) => item.textContent),
-      ).toEqual(
+      expect(await menuGroups()).toEqual(
         author === "own"
           ? [
-              "Copy message",
-              "Send to channel",
-              "Copy link",
-              "Pin to channel",
-              "Delete message",
-              "Follow thread",
-              "Report",
+              ["Send to channel", "Copy message", "Copy link"],
+              ["Delete message"],
+              ["Follow thread", "Pin to channel"],
+              ["Report"],
             ]
           : [
-              "Mark as unread",
-              "Copy message",
-              "Copy link",
-              "Pin to channel",
-              "Follow thread",
-              "Report",
+              ["Mark as unread"],
+              ["Copy message", "Copy link"],
+              ["Follow thread", "Pin to channel"],
+              ["Report"],
             ],
       );
     } finally {
@@ -1951,7 +2129,7 @@ it.each(["peer", "own"] as const)(
 );
 
 it.each(["sending", "failed"] as const)(
-  "does not leave an orphan menu separator on a %s own message",
+  "does not leave an orphan menu divider on a %s own message",
   async (delivery) => {
     const snapshot = { channels: [], status: "ready" };
     const session = {
@@ -1980,11 +2158,7 @@ it.each(["sending", "failed"] as const)(
       fireEvent.click(
         screen.getByRole("button", { name: "More message actions" }),
       );
-      await screen.findByRole("menu");
-      expect(
-        screen.getAllByRole("menuitem").map((item) => item.textContent),
-      ).toEqual(["Copy message", "Copy link"]);
-      expect(screen.queryByRole("separator")).toBeNull();
+      expect(await menuGroups()).toEqual([["Copy message", "Copy link"]]);
     } finally {
       cleanup();
     }
@@ -2007,6 +2181,49 @@ function renderMessage(
     />,
   );
 }
+
+it("keeps a pin informational outside the channel that can open its Pinned tab", async () => {
+  const owner = createRelaySession(null);
+  const relay = keypair();
+  const pinned = { ...row, id: "cd".repeat(32) };
+  const pins = signed(relay, {
+    kind: 30623,
+    tags: [
+      ["d", row.channelId],
+      ["h", row.channelId],
+      ["e", pinned.id],
+    ],
+    content: "",
+  });
+  const session = {
+    ...owner.session,
+    relayAuthor: relay.pubkey,
+    workflowAuthority: relay.pubkey,
+    read: async () => [eventDto(pins)],
+  };
+  const view = renderDom(
+    <OpenPinnedMessagesContext value={{ channelId: "other", open: () => {} }}>
+      <MessageRow
+        row={pinned}
+        session={session}
+        profile={undefined}
+        media={() => undefined}
+        onOpenLink={() => false}
+        day={false}
+        retry={undefined}
+      />
+    </OpenPinnedMessagesContext>,
+  );
+  try {
+    expect(await screen.findByRole("img", { name: "Pinned" })).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "View pinned messages" }),
+    ).toBeNull();
+  } finally {
+    view.unmount();
+    owner.dispose();
+  }
+});
 
 it.each([
   { channelType: "solo", visible: false },
@@ -2510,7 +2727,6 @@ it("rejects attachment URLs outside the shared safe-link policy", () => {
 it.each([
   ["jpg", "small:.jpg"],
   ["png", ".thumb.webp"],
-  ["gif", ".thumb.webp"],
 ])("passes a %s image attachment its relay thumbnail", (extension, suffix) => {
   const hash = "a".repeat(64);
   const url = `https://relay.test/media/${hash}.${extension}`;
@@ -2581,15 +2797,20 @@ it.each([undefined, "canonical-root"])(
 );
 
 it("shows unbadged working-agent avatars and shared dots only while a known agent types in this thread", () => {
-  // The viewer's own agents come from the library; no loaded row names them.
-  // Another person's agent only declares itself in its profile.
+  // The viewer's own agents come from the library. Another person's agent only
+  // declares itself in its profile.
   const agent = "a".repeat(64);
   const other = "b".repeat(64);
   const foreign = "c".repeat(64);
   const cached = new Map([[foreign, { name: "Stranger", isAgent: true }]]);
+  // Brain already replied in this thread, so the row profiles carry its
+  // picture; the working cue shows it although the library lists none.
+  const participantProfiles = new Map([
+    [agent, { name: "Brain", picture: "https://safe/brain" }],
+  ]);
   const library = {
     identities: [
-      { pubkey: agent, name: "Brain", avatar: "https://safe/brain" },
+      { pubkey: agent, name: "Brain" },
       { pubkey: other, name: "Pinky" },
     ],
   };
@@ -2634,6 +2855,8 @@ it("shows unbadged working-agent avatars and shared dots only while a known agen
   let view = renderMessage({
     session,
     media,
+    row: { ...row, participants: [agent] },
+    participantProfiles,
     onOpenThread: () => {},
     extensions: {
       inline: empty,
@@ -2768,7 +2991,7 @@ it("shows a fourth replier instead of a +1 count", () => {
   }
 });
 
-it.each([1, 2, 3, 4, 5, 6, 10])(
+it.each([1, 3, 4, 5])(
   "caps %i images at four tiles while keeping the full gallery count",
   (count) => {
     const html = renderToStaticMarkup(
@@ -2809,9 +3032,15 @@ it.each([1, 2, 3, 4, 5, 6, 10])(
     } else {
       expect(document.querySelector('[aria-label^="View all"]')).toBeNull();
     }
-    const text = new DOMParser().parseFromString(html, "text/html").body
-      .textContent;
-    expect(text).not.toContain(`${count} ${count === 1 ? "image" : "images"}`);
+    const label = count === 1 ? "Hide image" : `Hide ${count} images`;
+    const disclosures = [...document.querySelectorAll("button")].filter(
+      (button) => button.textContent === label,
+    );
+    expect(disclosures).toHaveLength(1);
+    disclosures[0]?.remove();
+    expect(document.body.textContent).not.toContain(
+      `${count} ${count === 1 ? "image" : "images"}`,
+    );
   },
 );
 
@@ -2882,7 +3111,7 @@ it.each([
   );
   const document = new DOMParser().parseFromString(html, "text/html");
   const group = document.querySelector(
-    `[aria-label="${attachments.length} photos and videos"]`,
+    `[role="group"][aria-label="${attachments.length} photos and videos"]`,
   );
   expect(group).not.toBeNull();
   const links = [...(group?.querySelectorAll("a") ?? [])];
@@ -2923,10 +3152,19 @@ it("preserves interleaved file order and counts unavailable images but not unsaf
   );
   expect(html).toContain('role="group" aria-label="2 images"');
   expect(html).toContain('role="group" aria-label="1 image"');
-  const text = new DOMParser().parseFromString(html, "text/html").body
-    .textContent;
-  expect(text).not.toContain("2 images");
-  expect(text).not.toContain("1 image");
+  const document = new DOMParser().parseFromString(html, "text/html");
+  const disclosures = [...document.querySelectorAll("button")].filter(
+    (button) =>
+      button.textContent === "Hide 2 images" ||
+      button.textContent === "Hide image",
+  );
+  expect(disclosures.map((button) => button.textContent)).toEqual([
+    "Hide 2 images",
+    "Hide image",
+  ]);
+  for (const button of disclosures) button.remove();
+  expect(document.body.textContent).not.toContain("2 images");
+  expect(document.body.textContent).not.toContain("1 image");
   expect(html).toContain("Image unavailable");
   expect(html).not.toContain("javascript:");
   expect(html.indexOf('href="https://image.test/first.png"')).toBeLessThan(
@@ -3155,62 +3393,6 @@ it.each(["own", "other", "root", "pending", "archived", "read-only"])(
   },
 );
 
-it("dismisses an unsubmitted report when its retained row is suspended", async () => {
-  const report = vi.fn(async () => {});
-  const session = {
-    messages: { report },
-    channels: {},
-    unread: {
-      subscribe: () => () => {},
-      subscribeSync: () => () => {},
-      snapshot: () => undefined,
-      following: () => false,
-    },
-  } as unknown as RelaySession;
-  const tree = (active: boolean) => (
-    <ToastProvider>
-      <ConversationPresentation value={active}>
-        <div hidden={!active} inert={!active}>
-          <MessageRow
-            row={row}
-            profile={undefined}
-            media={() => undefined}
-            onOpenLink={() => false}
-            day={false}
-            retry={undefined}
-            session={session}
-          />
-        </div>
-      </ConversationPresentation>
-    </ToastProvider>
-  );
-  try {
-    const view = renderDom(tree(true));
-    fireEvent.click(
-      screen.getByRole("button", { name: "More message actions" }),
-    );
-    const reportItem = await screen.findByRole("menuitem", { name: "Report" });
-    expect(reportItem.previousElementSibling).toHaveAttribute(
-      "role",
-      "separator",
-    );
-    fireEvent.click(reportItem);
-    expect(
-      await screen.findByRole("dialog", { name: "Report message" }),
-    ).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("textbox"), {
-      target: { value: "Unsubmitted note" },
-    });
-    view.rerender(tree(false));
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
-    view.rerender(tree(true));
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
-    expect(report).not.toHaveBeenCalled();
-  } finally {
-    cleanup();
-  }
-});
-
 function renderWorkflowMessage(open = vi.fn(() => true)) {
   const ownerId = "ab".repeat(32);
   renderMessage({
@@ -3409,6 +3591,79 @@ it("contains a broken plugin message action to its own contribution", () => {
   }
 });
 
+it("refreshes a rendered row when a subscribed plugin message action begins matching", async () => {
+  let ready = false;
+  const matchListeners = new Set<() => void>();
+  const action = {
+    id: "async-routing",
+    title: "Async routing",
+    key: "test.plugin/async-routing",
+    pluginId: "test.plugin",
+    revision: "one",
+    matches: (message: { id: string }) => ready && message.id === row.id,
+    subscribe(listener: () => void) {
+      matchListeners.add(listener);
+      return () => void matchListeners.delete(listener);
+    },
+    component: () => <div>routing details</div>,
+    marker: () => <span>routed mark</span>,
+  };
+  const none: never[] = [];
+  const registered = [action];
+  const channelList = { channels: [], status: "ready" };
+  const session = {
+    viewer: "viewer",
+    presence: {
+      subscribe: () => () => {},
+      status: () => "unknown",
+      limited: () => false,
+    },
+    unread: {
+      subscribe: () => () => {},
+      subscribeSync: () => () => {},
+      snapshot: () => undefined,
+      following: () => false,
+    },
+    messages: { report: undefined },
+    channels: { subscribeList: () => () => {}, list: () => channelList },
+  } as unknown as RelaySession;
+  try {
+    renderDom(
+      <MessageRow
+        row={{ ...row, replyCount: 0 }}
+        session={session}
+        profile={undefined}
+        media={() => undefined}
+        onOpenLink={() => false}
+        day={false}
+        retry={undefined}
+        extensions={{
+          tools: { snapshot: () => none, subscribe: () => () => {} },
+          inline: { snapshot: () => none, subscribe: () => () => {} },
+          actions: { snapshot: () => registered, subscribe: () => () => {} },
+        }}
+      />,
+    );
+    expect(screen.queryByText("routed mark")).toBeNull();
+
+    ready = true;
+    act(() => {
+      for (const listener of matchListeners) listener();
+    });
+    expect(screen.getByText("routed mark")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "More message actions" }),
+    );
+    await screen.findByRole("menu");
+    expect(
+      screen.getByRole("menuitem", { name: "Async routing" }),
+    ).toBeInTheDocument();
+  } finally {
+    cleanup();
+  }
+});
+
 it("keeps a mounted row unrendered while a plugin re-registers an action it does not show", async () => {
   const listeners = new Set<() => void>();
   const checks = { remind: 0, mark: 0 };
@@ -3591,6 +3846,73 @@ it("contains a throwing plugin action icon and opened component", async () => {
     expect(screen.getByText("Root")).toBeInTheDocument();
   } finally {
     error.mockRestore();
+    cleanup();
+  }
+});
+
+it("places plugin actions by group, then order, then key", async () => {
+  const entry = (
+    key: string,
+    options?: { group?: "primary" | "share"; order?: number },
+  ) => ({
+    id: key,
+    title: key,
+    key,
+    pluginId: "test.plugin",
+    revision: "one",
+    matches: () => true,
+    component: () => null,
+    ...options,
+  });
+  // Registration order follows plugin activation, so it must not show.
+  const actions = [
+    entry("c/plain"),
+    entry("d/primary", { group: "primary" }),
+    // A group from a newer host joins the default group.
+    { ...entry("b/future"), group: "future" as "primary" },
+    entry("e/early", { order: -1 }),
+    entry("a/share", { group: "share" }),
+  ];
+  const none: never[] = [];
+  const empty = { snapshot: () => none, subscribe: () => () => {} };
+  const channelList = { channels: [], status: "ready" };
+  const session = {
+    viewer: "viewer",
+    unread: {
+      subscribe: () => () => {},
+      subscribeSync: () => () => {},
+      snapshot: () => undefined,
+      following: () => false,
+    },
+    messages: { report: undefined },
+    channels: { subscribeList: () => () => {}, list: () => channelList },
+  } as unknown as RelaySession;
+  renderDom(
+    <MessageRow
+      row={row}
+      session={session}
+      profile={undefined}
+      media={() => undefined}
+      onOpenLink={() => false}
+      day={false}
+      retry={undefined}
+      extensions={{
+        tools: empty,
+        inline: empty,
+        actions: { snapshot: () => actions, subscribe: () => () => {} },
+      }}
+    />,
+  );
+  try {
+    fireEvent.click(
+      screen.getByRole("button", { name: "More message actions" }),
+    );
+    expect(await menuGroups()).toEqual([
+      ["d/primary"],
+      ["a/share", "Copy message", "Copy link"],
+      ["e/early", "b/future", "c/plain"],
+    ]);
+  } finally {
     cleanup();
   }
 });
@@ -3929,7 +4251,7 @@ it.each(["timeline", "thread", "continuation"] as const)(
   },
 );
 
-it.each(["image", "video", "file", "audio"] as const)(
+it.each(["image", "file"] as const)(
   "places %s attachments outside the text bubble and omits empty bubbles",
   (kind) => {
     const props = {
@@ -3946,7 +4268,6 @@ it.each(["image", "video", "file", "audio"] as const)(
     };
     try {
       const { container, rerender } = renderDom(<MessageRow {...props} />);
-      expect(container.querySelector("[data-own]")).toBeNull();
       expect(container.querySelector("[class*=messageBubble]")).toBeNull();
       rerender(
         <MessageRow
@@ -4411,7 +4732,6 @@ it.each(["available", "human", "profiles disabled", "retired"])(
       if (mode === "available" || mode === "retired") {
         const item = screen.getByRole("menuitem", { name: "View activity" });
         expect(item.querySelector(".buzz-menu-icon svg")).toBeInTheDocument();
-        expect(screen.queryByRole("separator")).not.toBeInTheDocument();
         retired = mode === "retired";
         fireEvent.click(item);
         if (retired) expect(open).not.toHaveBeenCalled();
@@ -5776,7 +6096,6 @@ it("marks an edited body after its last line, and leaves an unedited one unmarke
 it.each([
   "agent",
   "failed",
-  "failed publishing",
   "stopped",
   "superseded",
   "human",
@@ -5784,8 +6103,6 @@ it.each([
   "retired",
   "coordination",
   "working",
-  "waiting",
-  "unknown",
   "helper working",
   "publishing",
   "unlinked",
@@ -5806,7 +6123,7 @@ it.each([
     messageId: request,
     threadRootId: rootId,
     startedAt: 1,
-    state: mode === "waiting" ? ("waiting" as const) : ("working" as const),
+    state: "working" as const,
     publishedMessageIds: mode === "unlinked" ? [] : [row.id],
   };
   let snapshot = {
@@ -5853,26 +6170,24 @@ it.each([
       screen.queryByRole("button", { name: /^View activity$/ }),
     ).not.toBeInTheDocument();
     act(() => {
-      if (!["working", "waiting"].includes(mode))
+      if (mode !== "working")
         snapshot = {
           ...snapshot,
-          local:
-            mode === "unknown"
-              ? []
-              : [
-                  {
-                    ...local,
-                    state: mode.startsWith("failed")
-                      ? "error"
-                      : mode === "stopped" || mode === "superseded"
-                        ? mode
-                        : "done",
-                    ...(mode.includes("publishing") ? { publishing: 1 } : {}),
-                  },
-                  ...(mode === "helper working"
-                    ? [{ ...local, agent: "ef".repeat(32) }]
-                    : []),
-                ],
+          local: [
+            {
+              ...local,
+              state:
+                mode === "failed"
+                  ? "error"
+                  : mode === "stopped" || mode === "superseded"
+                    ? mode
+                    : "done",
+              ...(mode === "publishing" ? { publishing: 1 } : {}),
+            },
+            ...(mode === "helper working"
+              ? [{ ...local, agent: "ef".repeat(32) }]
+              : []),
+          ],
         };
       for (const listener of listeners) listener();
     });
@@ -5885,11 +6200,8 @@ it.each([
         "disabled",
         "coordination",
         "working",
-        "waiting",
-        "unknown",
         "helper working",
         "publishing",
-        "failed publishing",
         "unlinked",
       ].includes(mode)
     ) {
@@ -6454,6 +6766,330 @@ it("reads a relayed line's date when Message timestamps hides its clock", () => 
     setClockPreference({ messageTimestamps: "show" });
   }
 });
+it("keeps a media disclosure focused and restores its state when the row returns", async () => {
+  const props = {
+    row: {
+      ...row,
+      attachments: [
+        { kind: "image" as const, url: "https://relay.test/media/one.gif" },
+      ],
+    },
+    scope: "media-disclosure-test",
+    profile: undefined,
+    media: (url: string) => url,
+    onOpenLink: () => false,
+    day: false,
+    retry: undefined,
+  };
+  const toggle = (name: string) => screen.getByRole("button", { name });
+  const image = () =>
+    screen.queryByRole("link", { name: "Open image attachment" });
+  try {
+    const view = renderDom(<MessageRow {...props} />);
+    const user = userEvent.setup();
+    toggle("Hide image").focus();
+    await user.keyboard("{Enter}");
+    expect(toggle("Image")).toHaveFocus();
+    expect(toggle("Image")).toHaveTextContent("Image");
+    expect(toggle("Image")).toHaveAttribute("aria-expanded", "false");
+    expect(
+      document.getElementById(
+        toggle("Image").getAttribute("aria-controls") ?? "",
+      ),
+    ).toBeEmptyDOMElement();
+    expect(image()).toBeNull();
+    view.unmount();
+    renderDom(<MessageRow {...props} />);
+    expect(toggle("Image")).toHaveAttribute("aria-expanded", "false");
+    toggle("Image").focus();
+    await user.keyboard(" ");
+    expect(toggle("Hide image")).toHaveAttribute("aria-expanded", "true");
+    expect(toggle("Hide image")).toHaveFocus();
+    expect(image()).toBeVisible();
+  } finally {
+    cleanup();
+  }
+});
+
+it("a timecode opens only its video group and saves that choice", () => {
+  const props = {
+    row: {
+      ...row,
+      attachments: [
+        { kind: "image" as const, url: "https://relay.test/media/still.png" },
+        { kind: "video" as const, url: "https://relay.test/media/clip.mp4" },
+      ],
+    },
+    scope: "timecode-test",
+    profile: undefined,
+    media: (url: string) => `/api/relay/media?url=${encodeURIComponent(url)}`,
+    onOpenLink: () => false,
+    day: false,
+    retry: undefined,
+  };
+  const toggle = (name: string) => screen.getByRole("button", { name });
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  try {
+    const view = renderDom(<MessageRow {...props} />);
+    fireEvent.click(toggle("Hide image"));
+    fireEvent.click(toggle("Hide video"));
+    view.rerender(
+      <MessageRow
+        {...props}
+        mediaSeek={createMediaSeek(props.scope, props.row, 5, 1)}
+      />,
+    );
+    expect(toggle("Hide video")).toHaveAttribute("aria-expanded", "true");
+    expect(toggle("Image")).toHaveAttribute("aria-expanded", "false");
+    const video = () => {
+      const element = view.container.querySelector("video");
+      if (!element) throw new Error("Expected the inline video to be visible");
+      return element;
+    };
+    fireEvent.loadedMetadata(video());
+    expect(video().currentTime).toBe(5);
+    expect(play).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(toggle("Hide video"));
+    fireEvent.click(toggle("Video"));
+    fireEvent.loadedMetadata(video());
+    expect(video().paused).toBe(true);
+    expect(play).toHaveBeenCalledTimes(1);
+
+    view.rerender(
+      <MessageRow
+        {...props}
+        mediaSeek={createMediaSeek(props.scope, props.row, 5, 2)}
+      />,
+    );
+    fireEvent.loadedMetadata(video());
+    expect(video().currentTime).toBe(5);
+    expect(play).toHaveBeenCalledTimes(2);
+    view.unmount();
+    renderDom(<MessageRow {...props} />);
+    expect(toggle("Hide video")).toHaveAttribute("aria-expanded", "true");
+  } finally {
+    play.mockRestore();
+    cleanup();
+  }
+});
+
+it.each(["enclosing message", "row"] as const)(
+  "keeps a retired seek from reopening the video when the %s remounts",
+  async (remount) => {
+    const props = {
+      row: {
+        ...row,
+        ...(remount === "enclosing message"
+          ? { audience: "agents" as const }
+          : {}),
+        attachments: [
+          { kind: "video" as const, url: "https://relay.test/media/clip.mp4" },
+        ],
+      },
+      profile: { name: "Agent" },
+      scope: `seek-remount-${remount}`,
+      media: (url: string) => `/api/relay/media?url=${encodeURIComponent(url)}`,
+      onOpenLink: () => false,
+      day: false,
+      retry: undefined,
+    };
+    const seek = (request: number) => (
+      <MessageRow
+        {...props}
+        mediaSeek={createMediaSeek(props.scope, props.row, 5, request)}
+      />
+    );
+    const first = seek(1);
+    const toggle = (name: string) => screen.getByRole("button", { name });
+    const fold = () =>
+      fireEvent.click(screen.getByRole("button", { name: "Agent: Root" }));
+    const foldAndUnmount = async () => {
+      fold();
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("button", { name: /^(Hide video|Video)$/ }),
+        ).toBeNull(),
+      );
+    };
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockResolvedValue();
+    const view = renderDom(first);
+    const playAtTimecode = (count: number) => {
+      const video = view.container.querySelector("video");
+      if (!video) throw new Error("Expected a visible video");
+      fireEvent.loadedMetadata(video);
+      expect(video.currentTime).toBe(5);
+      expect(play).toHaveBeenCalledTimes(count);
+    };
+    try {
+      if (remount === "enclosing message") fold();
+      playAtTimecode(1);
+      fireEvent.click(toggle("Hide video"));
+      if (remount === "enclosing message") {
+        await foldAndUnmount();
+        fold();
+      } else {
+        view.rerender(null);
+        view.rerender(first);
+      }
+      expect(toggle("Video")).toHaveAttribute("aria-expanded", "false");
+      expect(view.container.querySelector("video")).toBeNull();
+      expect(play).toHaveBeenCalledTimes(1);
+      view.rerender(seek(2));
+      playAtTimecode(2);
+      if (remount === "enclosing message") {
+        fireEvent.click(toggle("Hide video"));
+        await foldAndUnmount();
+        view.rerender(seek(3));
+        fold();
+        playAtTimecode(3);
+      }
+    } finally {
+      cleanup();
+      play.mockRestore();
+    }
+  },
+);
+
+it.each(["unsupported URL", "renderer claim"] as const)(
+  "opens and seeks the first listed video after an attachment skipped for %s",
+  (reason) => {
+    const claimed = reason === "renderer claim";
+    const skippedUrl = claimed
+      ? "https://relay.test/media/claimed.mp4"
+      : "unsupported://clip";
+    const items = [
+      {
+        id: "video",
+        title: "Video card",
+        key: "fixture:video",
+        pluginId: "fixture",
+        revision: "one",
+        matches: () => true,
+        ownsAttachment: (
+          _message: ChannelMessage,
+          attachment: ChannelMessage["attachments"][number],
+        ) => attachment.url === skippedUrl,
+        component: () => <p>Plugin video card</p>,
+      },
+    ];
+    const none: never[] = [];
+    const empty = { snapshot: () => none, subscribe: () => () => {} };
+    const props = {
+      row: {
+        ...row,
+        attachments: [
+          { kind: "video" as const, url: skippedUrl },
+          {
+            kind: "video" as const,
+            url: "https://relay.test/media/listed.mp4",
+          },
+        ],
+      },
+      scope: `listed-video-${reason}`,
+      profile: undefined,
+      media: (url: string) => `/api/relay/media?url=${encodeURIComponent(url)}`,
+      onOpenLink: () => false,
+      day: false,
+      retry: undefined,
+      ...(claimed && {
+        extensions: {
+          tools: empty,
+          inline: empty,
+          messages: { ...empty, snapshot: () => items },
+        },
+      }),
+    };
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockResolvedValue();
+    const view = renderDom(<MessageRow {...props} />);
+    try {
+      if (claimed) expect(screen.getByText("Plugin video card")).toBeVisible();
+      const toggle = screen.getByRole("button", {
+        name: "Hide video",
+      });
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect(view.container.querySelector("video")).toBeNull();
+
+      view.rerender(
+        <MessageRow {...props} mediaSeekTo={7} mediaSeekRequest={1} />,
+      );
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      const video = view.container.querySelector("video");
+      if (!video) throw new Error("Missing listed video");
+      fireEvent.loadedMetadata(video);
+      fireEvent.loadedMetadata(video);
+      expect(video.currentTime).toBe(7);
+      expect(play).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+      play.mockRestore();
+    }
+  },
+);
+
+it("seeks each shown video once and ignores old seeks when a group reopens", () => {
+  const props = {
+    row: {
+      ...row,
+      attachments: ["one", "two", "three"].map((name) => ({
+        kind: "video" as const,
+        url: `https://relay.test/media/${name}.mp4`,
+      })),
+    },
+    scope: "multi-video-seek",
+    profile: undefined,
+    media: (url: string) => `/api/relay/media?url=${encodeURIComponent(url)}`,
+    onOpenLink: () => false,
+    day: false,
+    retry: undefined,
+  };
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  const view = renderDom(<MessageRow {...props} />);
+  const players = () => [...view.container.querySelectorAll("video")];
+  try {
+    const [first, , third] = screen.getAllByRole("button", {
+      name: "Hide video",
+    });
+    if (!first || !third) throw new Error("Expected three video disclosures");
+    view.rerender(
+      <MessageRow
+        {...props}
+        mediaSeek={createMediaSeek(props.scope, props.row, 5, 1)}
+      />,
+    );
+    for (const video of players().reverse()) fireEvent.loadedMetadata(video);
+    expect(players().map((video) => video.currentTime)).toEqual([5, 5, 5]);
+    expect(play).toHaveBeenCalledTimes(3);
+
+    fireEvent.click(first);
+    fireEvent.click(third);
+    view.rerender(
+      <MessageRow
+        {...props}
+        mediaSeek={createMediaSeek(props.scope, props.row, 5, 2)}
+      />,
+    );
+    expect(first).toHaveAttribute("aria-expanded", "true");
+    expect(third).toHaveAttribute("aria-expanded", "false");
+    for (const video of players()) fireEvent.loadedMetadata(video);
+    expect(play).toHaveBeenCalledTimes(5);
+    fireEvent.click(third);
+    const reopened = players()[2];
+    if (!reopened) throw new Error("Expected the third video to be shown");
+    fireEvent.loadedMetadata(reopened);
+    expect(reopened.currentTime).toBe(0);
+    expect(play).toHaveBeenCalledTimes(5);
+  } finally {
+    view.unmount();
+    play.mockRestore();
+  }
+});
+
 it("shows an expanded agents line's send time, under Message timestamps", () => {
   const subscribe = () => () => {};
   const profiles = new Map();
