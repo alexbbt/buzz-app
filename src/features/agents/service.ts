@@ -1646,6 +1646,9 @@ export type RemoteAgentType = Readonly<{
   canDelete?(
     input: Readonly<{ pubkey: string; community: string; signal: AbortSignal }>,
   ): Promise<boolean | undefined>;
+  /** Calls `listener` when the answers of `canDelete` may have changed, as
+   * when the owner signs in or switches account. Returns how to stop. */
+  canDeleteChanges?(listener: () => void): () => void;
   /** Stops it and deletes its key. An agent already gone counts as removed. */
   remove(
     input: Readonly<{ pubkey: string; community: string; signal: AbortSignal }>,
@@ -1663,6 +1666,11 @@ export type HostedInstructions = Readonly<{
 export const HOSTED_INSTRUCTIONS_CHANGED =
   "Its instructions were changed elsewhere. Check the latest, then try again.";
 export type RegisteredAgentType = Contribution<HostedAgentType>;
+/** A hosted provider's say on whether its owner can delete an agent. */
+export type DeletionCheck = Readonly<{
+  ask(signal: AbortSignal): Promise<boolean>;
+  watch(listener: () => void): () => void;
+}>;
 export type RetypePreview = Readonly<{
   /** Destination settings after applying the target type's migration policy. */
   config: unknown;
@@ -2419,9 +2427,12 @@ export type Agents = {
    * community it is in this way, one at a time; one whose community cannot
    * be reached stays, and the rejection names it. */
   remove(agent: AgentKey): Promise<void>;
-  /** Whether Delete is offered for the agent: false only when its hosted
-   * provider says its owner can't delete it. Any doubt answers true. */
-  canDelete?(agent: AgentKey, signal: AbortSignal): Promise<boolean>;
+  /** How to ask whether Delete is offered for a hosted agent whose provider
+   * can say; undefined for any other. Until `ask` answers, Delete waits. It
+   * answers false only when the provider says its owner can't delete the
+   * agent, and true for any doubt. A change to the account the provider
+   * answers for rejects `ask` with an AbortError and calls `watch`ers. */
+  deletion?(agent: AgentKey): DeletionCheck | undefined;
   /** The communities the owner's agent `pubkey` is in on this device, as
    * Delete leaves them: each one's origin, whether it is connected, and
    * whether a Delete or Remove there started and hasn't finished. */
@@ -8152,23 +8163,35 @@ export class AgentsService extends Service implements Agents {
     if (!remote) throw new Error("No such agent on this device");
     return { agent, remote, origin, binding };
   }
+  deletion(key: AgentKey): DeletionCheck | undefined {
+    const agent = this.find(key);
+    if (agent?.place !== "hosted") return undefined;
+    const remote = this.types().find(
+      (entry) => entry.key === agent.type,
+    )?.remote;
+    const canDelete = remote?.canDelete;
+    if (!remote || !canDelete) return undefined;
+    return {
+      ask: async (signal) => {
+        try {
+          const answer = await canDelete.call(remote, {
+            pubkey: agent.pubkey,
+            community: agent.relay,
+            signal,
+          });
+          return answer !== false;
+        } catch (error) {
+          // A stale answer is dropped, not turned into "can delete".
+          if (error instanceof Error && error.name === "AbortError")
+            throw error;
+          return true;
+        }
+      },
+      watch: (listener) => remote.canDeleteChanges?.(listener) ?? (() => {}),
+    };
+  }
   /** A hosted agent shown now, finished or not, and its provider when its
    * type is installed: an unfinished setup's may not be. */
-  async canDelete(key: AgentKey, signal: AbortSignal) {
-    const agent = this.find(key);
-    if (agent?.place !== "hosted") return true;
-    try {
-      const { remote } = this.hostedListing(agent.pubkey);
-      const answer = await remote?.canDelete?.({
-        pubkey: agent.pubkey,
-        community: agent.relay,
-        signal,
-      });
-      return answer !== false;
-    } catch {
-      return true;
-    }
-  }
   private hostedListing(pubkey: string) {
     const agent = this.state.agents.find(
       (entry) => entry.pubkey === pubkey && entry.place === "hosted",
