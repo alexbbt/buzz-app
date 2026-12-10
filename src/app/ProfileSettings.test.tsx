@@ -332,6 +332,44 @@ it("keeps kind:0's names when admission drops during the save", async () => {
   );
 });
 
+it("saves kind:0's current name unprotected after a save cancelled by a downgrade", async () => {
+  const { publish, admission } = verifiedProfileSettings(
+    "Signed name",
+    "checked",
+  );
+  const user = userEvent.setup();
+
+  const about = await screen.findByLabelText("Profile description (optional)");
+  await waitFor(() => expect(about).toBeEnabled());
+  await user.type(about, "Bio");
+  // The federated socket drops during the first save's read and reconnects
+  // native; another client has written an unprotected kind:0 meanwhile.
+  vi.mocked(communityApi.inspectProfile)
+    .mockImplementationOnce(async () => {
+      admission.federated = false;
+      throw new Error("Relay read cancelled");
+    })
+    .mockResolvedValue({
+      exists: true,
+      existing: { name: "Lex External" },
+      profile: { name: "Lex External", picture: "", about: "" },
+    });
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(communityApi.inspectProfile).toHaveBeenCalled());
+  expect(publish).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(publish).toHaveBeenCalledWith(
+      "community-id",
+      expect.objectContaining({ name: "Lex External", about: "Bio" }),
+      expect.anything(),
+      "Lex External",
+      undefined,
+      false,
+    ),
+  );
+});
+
 it("keeps kind:0's current name beside a cached lock on a bio edit", async () => {
   const { publish } = verifiedProfileSettings("Signed name", "cached");
   const user = userEvent.setup();
