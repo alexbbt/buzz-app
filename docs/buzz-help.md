@@ -116,6 +116,11 @@ if that desktop app is up and running.
   empty. Once you’ve typed, they move to the start or end of the line. ⌘[ and ⌘]
   work either way. If a plugin uses ⌘← or ⌘→, change Go back or Go forward in
   Settings → Shortcuts to give it the key.
+- **Reload Buzz** (⌘R; Ctrl+R elsewhere) keeps running agents. Active plugins
+  can also refresh their data from any screen; you do not need to open their
+  pages. A visible plugin page may handle the reload in place. Change the key
+  in **Settings → Shortcuts → Reload Buzz**. **Reload Buzz and restart agents**
+  is a separate command.
 - **Settings** (⌘,, or **Buzz → Settings…** in the Mac app; Ctrl+, elsewhere)
   groups:
   - **Community**: **Profile**, **Local settings** (community address,
@@ -223,6 +228,13 @@ if that desktop app is up and running.
   isn't marked edited.
   Previews that support drafts appear above the message box once you pause
   typing; their × sends the link as `<…>`.
+- **Thread titles.** In a channel’s **…** menu, choose **Compact rows** (the
+  default) or **Gutter marks** for title-only thread roots. This choice is
+  local to your device and channel. Hover a mark to preview its title rows.
+  Click a preview row to open its thread, or press Escape to dismiss the card.
+  Click the mark to show its title rows inline. Click the mark again or press
+  Escape to close the rows.
+  Command- or Control-click a single mark to open its thread directly.
 - **Message links** open the message in Channels by default. An enabled plugin
   can open a message it recognizes in its own page after Buzz checks access.
 - **Web links.** Right-click a link in a message to open or copy it. When a
@@ -245,12 +257,12 @@ if that desktop app is up and running.
   emoji when you press Space or Enter. ⌘Z brings back what you typed.
   Emoticons in code and links stay as typed. Turn this off in
   **Settings → Appearance → Convert emoticons to emoji**.
-- **Schedule send.** Where the community supports it, the clock beside the
-  formatting button posts the message later, even if your devices are off then.
-  A count on the clock means that conversation has scheduled messages:
-  **Scheduled messages** in its menu lists them by day to edit, reschedule,
-  send now or cancel, and shows ones that didn't send. **Scheduled** in the
-  sidebar lists them from every conversation.
+- **Schedule send.** Where the community supports it, the schedule-send button
+  beside the formatting button posts the message later, even if your devices are
+  off then. When that conversation has scheduled messages, a line above the
+  message box shows the count and next send time with **View** to edit,
+  reschedule, send now or cancel them, and shows ones that didn't send.
+  **Scheduled** in the sidebar lists them from every conversation.
 - **Drafts.** Every message box open on a conversation shares its draft. A box
   you aren't working in follows a draft edited, sent or cleared elsewhere. If
   that could lose your work, **This draft changed elsewhere** offers **Keep my
@@ -345,6 +357,11 @@ if that desktop app is up and running.
 - **Claude Code** runs from Buzz's own copy, which Buzz downloads, checks and
   updates on macOS, Windows and Linux. Windows needs nothing installed beyond
   Buzz: no Git for Windows or bash.
+- **A refused Builderlab identity link** means this device’s identity is linked
+  to another Builderlab account or was previously unlinked. Creating an agent
+  or finishing its setup then offers **Open Builderlab settings**, which keeps
+  the explanation visible and offers **Sign out in Identity**. Sign in with the account
+  used to set up the identity; contact support if it still fails.
 - **An agent's page** has its identity and instructions, settings, **Memory**,
   **Activity** (its past sessions) and plugin tabs such as **Attention**.
   Local Claude and Codex transcripts can open on recent activity. Choose

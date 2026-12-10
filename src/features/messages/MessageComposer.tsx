@@ -123,7 +123,6 @@ import {
   uploadedItem,
   useAttachmentDraft,
   type AttachmentDraft,
-  type DraftAttachment,
 } from "./attachment-draft";
 import {
   sendInBackground,
@@ -244,7 +243,12 @@ import {
   StillHeld,
   useReplyHold,
 } from "./reply-hold";
-import { ScheduleSend, useScheduledEditRequest } from "./ScheduleSend";
+import {
+  ComposerScheduledBar,
+  requestScheduledEdit,
+  ScheduleSend,
+  useScheduledEditRequest,
+} from "./ScheduleSend";
 import { formatDue } from "../../bundled/reminders/model";
 import { foldMessages } from "../relay/fold";
 import {
@@ -1065,6 +1069,14 @@ function Composer({
   // subscribe only while they could seed. Nothing is loaded here: the host
   // owns the window.
   const presented = active && shown;
+  const presentedRef = useRef(presented);
+  presentedRef.current = presented;
+  useEffect(
+    () => () => {
+      presentedRef.current = false;
+    },
+    [],
+  );
   useShowingDraft(scope, draftKey, presented);
   const seeking =
     seedsFromWindow &&
@@ -1696,20 +1708,21 @@ function Composer({
   };
   const editing = useMessageEdit(session, restoreBeforeEdit);
   /** The scheduled message the composer is rewriting, its send time, the
-   * reply parent and media target it keeps, and the files it still carries
-   * when they show as chips rather than links in its text. */
+   * reply parent and media target it keeps, and whether its files show as
+   * chips (in `scheduledFiles`) rather than links in its text. */
   const [replacing, setReplacing] = useState<{
     id: string;
     at: number;
     parentId?: string;
     mediaTargetUrl?: string;
-    files?: readonly DraftAttachment[];
+    chips?: true;
   }>();
   const replacingRef = useRef(replacing);
   replacingRef.current = replacing;
   const closeScheduledEdit = () => {
     replacingRef.current = undefined;
     setReplacing(undefined);
+    scheduledFiles.store.clear();
     restoreBeforeEdit();
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: A changed draft or edit target retires feedback about the previous paste.
@@ -1992,8 +2005,16 @@ function Composer({
     !!submission?.attachments,
     host ? [scope, `${draftKey}:files`] : undefined,
   );
-  // A scheduled edit sends its own files; the draft's stay staged.
-  const sentFiles = replacing ? (replacing.files ?? []) : attachments.items;
+  // A scheduled edit's files, kept and added, apart from the draft's staged
+  // ones. Each composer has its own: another composer on this draft (media
+  // review beside a thread) never touches this one's edit.
+  const scheduledFiles = useAttachmentDraft(
+    session,
+    `${scope}:${draftKey}:scheduled:${inputId}`,
+    channelId,
+  );
+  const composerFiles = replacing ? scheduledFiles : attachments;
+  const sentFiles = composerFiles.items;
   // The relay refuses a type only at upload, after the file's chip is shown.
   // Its notice names the files refused while this composer held them, until
   // dismissed. A file that arrives already refused is left to its chip: its
@@ -2095,7 +2116,7 @@ function Composer({
     const pending = pickerFocus.current;
     if (!pending) return;
     const selected = pending.ids.map((id) =>
-      attachments.items.find((item) => item.id === id),
+      sentFiles.find((item) => item.id === id),
     );
     if (
       !presented ||
@@ -2118,7 +2139,7 @@ function Composer({
     };
     document.addEventListener("focusin", moved, true);
     return () => document.removeEventListener("focusin", moved, true);
-  }, [attachments.items, presented, editingDisabled, editing.target]);
+  }, [sentFiles, presented, editingDisabled, editing.target]);
   const dragging = useFileDrop(
     form,
     active &&
@@ -2126,7 +2147,6 @@ function Composer({
       !replyHeld &&
       !editingDisabled &&
       !editing.target &&
-      !replacing &&
       !voice.capturing,
     attachFiles,
   );
@@ -2138,7 +2158,7 @@ function Composer({
       !files.length
     )
       return;
-    if (editing.target || replacingRef.current) {
+    if (editing.target) {
       refuseAttachment("Finish editing before attaching new files.");
       return;
     }
@@ -2163,10 +2183,11 @@ function Composer({
       : folders.size === files.length
         ? "folder"
         : "item";
+    const store = (replacingRef.current ? scheduledFiles : attachments).store;
     try {
-      const before = attachments.store.snapshot().length;
-      const left = attachments.store.add(files, undefined, folders);
-      const added = attachments.store
+      const before = store.snapshot().length;
+      const left = store.add(files, undefined, folders);
+      const added = store
         .snapshot()
         .slice(before)
         .map((item) => item.id);
@@ -2616,8 +2637,11 @@ function Composer({
       at,
       ...(parentId ? { parentId } : {}),
       ...(media ? { mediaTargetUrl: media } : {}),
-      ...(caption === undefined ? {} : { files: uploads.map(uploadedItem) }),
+      ...(caption === undefined ? {} : { chips: true as const }),
     };
+    scheduledFiles.store.clear();
+    if (caption !== undefined)
+      scheduledFiles.store.adopt(uploads.map(uploadedItem));
     setReplacing(replacingRef.current);
     valueRef.current = next;
     updateDraft(next);
@@ -3599,7 +3623,7 @@ function Composer({
       admission.current ||
       submission?.disabled ||
       (!submission && (input.current?.readOnly || input.current?.disabled)) ||
-      (!replaced && attachments.blocked) ||
+      (replaced ? scheduledFiles : attachments).blocked ||
       sendPending ||
       sendAttempt.current ||
       !outbox
@@ -3817,10 +3841,10 @@ function Composer({
             .map((person) => person.pubkey)
         : undefined;
     const capturedRecipients = routing ? recipientsNow : captured.recipients;
-    // A scheduled edit keeps its own attachments; staged files stay in the draft.
-    const capturedAttachments = replaced ? [] : attachments.store.snapshot();
-    // A scheduled edit sends its kept files; the draft's stay staged.
-    const sendingFiles = () => (replaced ? [] : attachments.store.snapshot());
+    // A scheduled edit sends its own files; the draft's stay staged.
+    const sendingStore = (replaced ? scheduledFiles : attachments).store;
+    const capturedAttachments = sendingStore.snapshot();
+    const sendingFiles = () => sendingStore.snapshot();
     // Mention resolution can update recipients before their picker commits.
     // Capture only a snapshot validated for the saved choices being sent.
     const capturedPicks = picksNow.picks;
@@ -4150,7 +4174,7 @@ function Composer({
               .edit(
                 replaced.id,
                 template,
-                replaced.files && uploaded.map((file) => file.url),
+                replaced.chips && uploaded.map((file) => file.url),
               )
               .then(() => {
                 notify(
@@ -4163,8 +4187,37 @@ function Composer({
               });
           // No row appears until it is sent, so there is no id to report.
           return main.scheduledSends.schedule(template, at).then(
-            () => {
-              notify(`Message scheduled for ${formatDue(at)}`, "success");
+            (id) => {
+              notify(`Message scheduled for ${formatDue(at)}`, "success", {
+                label: "Edit",
+                onClick: () => {
+                  const scheduled = main.scheduledSends;
+                  const item = scheduled
+                    ?.snapshot()
+                    .schedules.find((entry) => entry.id === id);
+                  if (
+                    !scheduled?.limits.accepting ||
+                    !item ||
+                    item.state !== "pending" ||
+                    item.unconfirmed ||
+                    !item.message
+                  ) {
+                    notify(
+                      "This scheduled message can no longer be edited.",
+                      "info",
+                    );
+                    return;
+                  }
+                  requestScheduledEdit(item);
+                  if (!presentedRef.current)
+                    onOpenLink?.(
+                      conversationLink(
+                        item.channelId ?? channelId,
+                        item.rootId,
+                      ),
+                    );
+                },
+              });
               return "";
             },
             (error: unknown) => {
@@ -4348,7 +4401,7 @@ function Composer({
         );
       };
       let id: string | undefined;
-      if (capturedAttachments.length && !fullSession(session)) {
+      if (!replaced && capturedAttachments.length && !fullSession(session)) {
         setSending(true);
         const uploaded = await attachments.store.prepareForSend(attempt.signal);
         attempt.signal.throwIfAborted();
@@ -4360,7 +4413,7 @@ function Composer({
           return;
         }
         id = await publish(uploaded);
-      } else if (capturedAttachments.length) {
+      } else if (!replaced && capturedAttachments.length) {
         // The revision acceptance saves; remembered agents are not a draft.
         const followup = JSON.stringify(mentionDraft(""));
         // Name it as the sidebar does; a thread link opens the thread.
@@ -4471,12 +4524,15 @@ function Composer({
           attachments.store,
         );
       } else {
-        // prepareRecipients just refreshed membership; nothing awaited since.
-        // A scheduled edit sends the files it kept, never the draft's.
-        const result = publish(
-          replaced?.files?.flatMap((file) => file.uploaded ?? []) ?? [],
-          true,
-        );
+        // prepareRecipients just refreshed membership; nothing awaited since,
+        // unless a scheduled edit waited for its new files to upload.
+        const waits = capturedAttachments.some((item) => !item.uploaded);
+        if (waits) setSending(true);
+        const uploaded = capturedAttachments.length
+          ? await sendingStore.prepareForSend(attempt.signal)
+          : [];
+        attempt.signal.throwIfAborted();
+        const result = publish(uploaded, !waits);
         if (typeof result !== "string") setSending(true);
         id = typeof result === "string" ? result : await result;
         if (id)
@@ -4504,7 +4560,7 @@ function Composer({
         layerInView(details, channelId, composerView)
       )
         layerAddress?.dismiss(details);
-      if (!replaced) attachments.store.clear();
+      sendingStore.clear();
       completion.invalidate();
       clearMediaTime?.();
       const changed =
@@ -4685,8 +4741,7 @@ function Composer({
     named.map((person) => person.pubkey),
     (a, b) => a === b,
   );
-  const attachDisabled =
-    editingDisabled || !!editing.target || !!replacing || replyHeld;
+  const attachDisabled = editingDisabled || !!editing.target || replyHeld;
   const renderLeadingTools = useCallback(
     (tools: ReactNode) => (
       <>
@@ -4816,6 +4871,22 @@ function Composer({
           <OutsideReferenceNotice people={namedOnly} place={outsidePlace} />
         ) : null}
         {active && <ComposerRecoveryNotice recovery={session.recovery} />}
+        {active &&
+          !editing.target &&
+          !replacing &&
+          schedulingSession?.scheduledSends && (
+            <ComposerScheduledBar
+              scheduled={schedulingSession.scheduledSends}
+              session={schedulingSession}
+              scope={scope}
+              onOpenLink={(url) => onOpenLink?.(url) ?? false}
+              channelId={channelId}
+              {...(threadRootId
+                ? { rootId: sourceRootId ?? threadRootId }
+                : {})}
+              notify={(title) => notify(title, "success")}
+            />
+          )}
         <form
           ref={form}
           className={styles.composer}
@@ -5032,37 +5103,24 @@ function Composer({
                 disabled={editingDisabled}
                 onExitComplete={() => setAttachmentsExiting(false)}
                 remove={(id) => {
-                  if (replacing) {
-                    setReplacing(
-                      (current) =>
-                        current && {
-                          ...current,
-                          files: (current.files ?? []).filter(
-                            (file) => file.id !== id,
-                          ),
-                        },
-                    );
-                    input.current?.focus();
-                    return;
-                  }
-                  const item = attachments.items.find(
+                  const item = composerFiles.items.find(
                     (candidate) => candidate.id === id,
                   );
-                  attachments.store.remove(id);
+                  composerFiles.store.remove(id);
                   if (item?.status === "error" && item.error === error)
                     setError(undefined);
                   input.current?.focus();
                 }}
                 // An upload waits for the release, as a new file does.
                 retry={
-                  replyHeld || replacing
+                  replyHeld
                     ? undefined
                     : (id) => {
                         if (sendHeld.current) return;
-                        const item = attachments.items.find(
+                        const item = composerFiles.items.find(
                           (candidate) => candidate.id === id,
                         );
-                        attachments.store.retry(id);
+                        composerFiles.store.retry(id);
                         if (item?.status === "error" && item.error === error)
                           setError(undefined);
                       }
@@ -5391,17 +5449,13 @@ function Composer({
                   trailing={
                     !editing.target ? (
                       <>
-                        {schedulingSession?.scheduledSends && (
+                        {!replacing && schedulingSession?.scheduledSends && (
                           <ScheduleSend
                             scheduled={schedulingSession.scheduledSends}
-                            session={schedulingSession}
-                            scope={scope}
-                            onOpenLink={(url) => onOpenLink?.(url) ?? false}
                             channelId={channelId}
                             {...(threadRootId
                               ? { rootId: sourceRootId ?? threadRootId }
                               : {})}
-                            notify={(title) => notify(title, "success")}
                             disabled={
                               disabled ||
                               replyHeld ||
@@ -5544,7 +5598,7 @@ function Composer({
                   sending ||
                   submission?.disabled ||
                   (!editing.target && forwarded.blocked) ||
-                  (!editing.target && !replacing && attachments.blocked) ||
+                  (!editing.target && composerFiles.blocked) ||
                   (!draft.trim() &&
                     !value.forward &&
                     !chatCards?.length &&
