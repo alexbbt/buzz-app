@@ -211,7 +211,7 @@ export async function communityConfig(
     discovery: (metadata) => configs?.discovered(metadata),
     problem: () => input.changed(),
     history: (channel, d) => configs?.historyChanged(channel, d),
-    roster: (channel, members) => configs?.rosterChanged(channel, members),
+    roster: (channel) => configs?.rosterChanged(channel),
     retired: (channel) => configs?.retired(channel),
   });
   // Only a new connection attaches again, not each complete set.
@@ -278,9 +278,10 @@ export function agentConfigs(
   const sidesOf = new Map<string, ReadonlyMap<Side, WriteSide>>();
   /** Each agent's selected channel as its last attach found it. */
   const selected = new Map<string, ConfigChannel>();
-  /** Channels whose first roster since this connection may add a missing
-   * agent back; a roster change heard live does not. */
-  const unrepaired = new Set<string>();
+  /** Agents a retirement selected again since this connection: once each,
+   * so a channel that stays denied cannot select, bind and retire in a
+   * loop. */
+  const reselected = new Set<string>();
   /** Each agent's attach in flight; attaches chain, so two never race. */
   const running = new Map<string, Promise<void>>();
   /** Agents whose queued attach hasn't begun. */
@@ -432,7 +433,8 @@ export function agentConfigs(
       subject: agent.pubkey,
       channel: channel.id,
     });
-    if (disposed) return;
+    // A retirement while binding wins: the agent stays unsynced.
+    if (disposed || selected.get(agent.pubkey) !== channel) return;
     sidesOf.set(agent.pubkey, sides);
     const binding: AgentBinding = {};
     const moving: [Side, WriteSide][] = [];
@@ -614,8 +616,7 @@ export function agentConfigs(
      * channel is the sync's to confirm, and a channel selected while
      * disconnected reaches `discovered` through the sync's rediscovery. */
     async reconnected() {
-      unrepaired.clear();
-      for (const channel of selected.values()) unrepaired.add(channel.id);
+      reselected.clear();
       const idle = [...agents.keys()].filter(
         (pubkey) => !running.has(pubkey) && !settled(pubkey),
       );
@@ -630,33 +631,24 @@ export function agentConfigs(
         refreshTeams(),
       ]);
     },
-    /** A bound channel's roster, read on each connection or changed. A team
-     * channel's discovery runs again. An agent missing from its own channel
-     * in the first roster since a connection attaches again, which adds it
-     * back, as the attach on each connection did. */
-    rosterChanged(channel: string, members?: readonly string[]) {
+    /** A bound team channel's members changed. */
+    rosterChanged(channel: string) {
       if (input.teams.get(owner, community)?.some((t) => t.channel === channel))
         void refreshTeams();
-      if (!members || !unrepaired.delete(channel)) return;
-      for (const [pubkey, current] of selected)
-        if (
-          current.id === channel &&
-          !members.includes(pubkey) &&
-          agents.has(pubkey) &&
-          !running.has(pubkey)
-        )
-          void start(pubkey);
     },
     /** Sync retired a bound channel: a denial or the owner's removal. Its
-     * agents forget the selection, so the next connection or discovery
-     * selects again. Not at once: a channel that stays denied would select,
-     * bind and retire in a loop. */
+     * agents forget the selection, so they count as unsynced, and select
+     * again once: a younger channel discovery skipped meanwhile can win. */
     retired(channel: string) {
-      for (const [pubkey, current] of selected)
-        if (current.id === channel) {
-          selected.delete(pubkey);
-          bindings.delete(pubkey);
+      for (const [pubkey, current] of selected) {
+        if (current.id !== channel) continue;
+        selected.delete(pubkey);
+        bindings.delete(pubkey);
+        if (agents.has(pubkey) && !reselected.has(pubkey)) {
+          reselected.add(pubkey);
+          void start(pubkey);
         }
+      }
       input.changed();
     },
     /** Creates, edits or imports a team here, its home, online, then shows

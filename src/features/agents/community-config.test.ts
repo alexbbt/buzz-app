@@ -231,7 +231,7 @@ function setup(
     } as never,
     sync: options.realSync
       ? createConfigSync(store, feed, "o", "c", {
-          roster: (id, members) => configs.rosterChanged(id, members),
+          roster: (id) => configs.rosterChanged(id),
         })
       : { bind, unbind: () => {}, dispose: () => {} },
     writer: createConfigWriter({
@@ -587,25 +587,7 @@ describe("a newly selected channel", () => {
     expect(f.ensure).toHaveBeenCalledTimes(2);
   });
 
-  it("only a connection's first roster without the agent attaches it again", async () => {
-    const f = setup();
-    await f.configs.attach([agent]);
-    // A removal heard live stays in effect.
-    f.configs.rosterChanged(channel, ["o"]);
-    await tick();
-    expect(f.ensure).toHaveBeenCalledOnce();
-    await f.configs.reconnected();
-    f.configs.rosterChanged(channel, ["o", agent.pubkey]);
-    f.configs.rosterChanged(channel, ["o"]);
-    await tick();
-    expect(f.ensure).toHaveBeenCalledOnce();
-    await f.configs.reconnected();
-    f.configs.rosterChanged(channel, ["o"]);
-    await f.configs.exclusive(agent.pubkey, async () => {});
-    expect(f.ensure).toHaveBeenCalledTimes(2);
-  });
-
-  it("a retired channel lets a younger one discovery skipped win", async () => {
+  it("a retirement lets a younger channel that discovery skipped win", async () => {
     const f = setup();
     Object.assign(f.room, { createdAt: 100 });
     await f.configs.attach([agent]);
@@ -614,22 +596,56 @@ describe("a newly selected channel", () => {
     await tick();
     expect(f.ensure).toHaveBeenCalledOnce();
     f.configs.retired(channel);
-    expect(f.configs.binding(agent.pubkey)).toBeUndefined();
+    // The writer now selects the younger channel. The fixture's channel is
+    // one object, so it changes only after the retirement matched it.
     Object.assign(f.room, { id: younger, createdAt: 200 });
-    f.configs.discovered(configMetadata(younger, 200));
     await f.configs.exclusive(agent.pubkey, async () => {});
     expect(f.ensure).toHaveBeenCalledTimes(2);
     expect(f.bind.mock.lastCall?.[0]).toEqual(
       expect.arrayContaining([expect.objectContaining({ channel: younger })]),
     );
+    expect(f.configs.binding(agent.pubkey)?.instructions?.mode).toBe("synced");
   });
 
-  it("a connection selects again for a retired channel's agent", async () => {
+  it("a retirement selects again once per connection", async () => {
     const f = setup();
     await f.configs.attach([agent]);
     f.configs.retired(channel);
-    await f.configs.reconnected();
+    await f.configs.exclusive(agent.pubkey, async () => {});
     expect(f.ensure).toHaveBeenCalledTimes(2);
+    // The same channel is selected and retires again: no loop.
+    f.configs.retired(channel);
+    await tick();
+    expect(f.ensure).toHaveBeenCalledTimes(2);
+    expect(f.configs.binding(agent.pubkey)).toBeUndefined();
+    await f.configs.reconnected();
+    expect(f.ensure).toHaveBeenCalledTimes(3);
+    expect(f.configs.binding(agent.pubkey)?.instructions?.mode).toBe("synced");
+  });
+
+  it("a retirement while binding leaves the agent to retry", async () => {
+    const f = setup();
+    let release!: () => void;
+    f.bind.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const attached = f.configs.attach([agent]);
+    await vi.waitFor(() => expect(f.bind).toHaveBeenCalledOnce());
+    // The retirement's own retry fails, so only the guard decides.
+    f.ensure.mockRejectedValueOnce(new Error("offline"));
+    f.configs.retired(channel);
+    release();
+    await attached;
+    await f.configs.exclusive(agent.pubkey, async () => {});
+    warn.mockRestore();
+    expect(f.ensure).toHaveBeenCalledTimes(2);
+    expect(f.configs.binding(agent.pubkey)).toBeUndefined();
+    await tick();
+    await f.configs.reconnected();
     expect(f.configs.binding(agent.pubkey)?.instructions?.mode).toBe("synced");
   });
 
