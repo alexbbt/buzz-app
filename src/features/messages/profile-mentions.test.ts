@@ -307,6 +307,41 @@ it("binds a verified handle to its holder over a tagged namesake, in any case", 
     { text: "@Asmith Jones", target: profileTarget(other) },
   ]);
   expect(captured("@asmith jones please")).toEqual([]);
+  // A namesake in another case shares the lowercased verified name, but only
+  // the verified name's own holders bind, in its own case.
+  const kai = new Map<string, Profile>([
+    [
+      alice,
+      {
+        name: "Kai",
+        verified: { displayName: "Kai", username: "kai", status: "checked" },
+      } as Profile,
+    ],
+    [
+      other,
+      {
+        name: "Kai Rivers",
+        verified: {
+          displayName: "Kai Rivers",
+          username: "krivers",
+          status: "checked",
+        },
+      } as Profile,
+    ],
+    [mic, { name: "kai rivers" }],
+  ]);
+  const kaiBound = (content: string, captor = "kai rivers") =>
+    profileMentionParts(
+      { ...row, content, mentions: [alice, other, mic] },
+      new Map(kai).set(mic, { name: captor } as Profile),
+    ).filter((part) => part.target);
+  expect(kaiBound("@Kai Rivers please")).toEqual([
+    { text: "@Kai Rivers", target: profileTarget(other) },
+  ]);
+  expect(kaiBound("@kai rivers please")).toEqual([]);
+  expect(kaiBound("@Kai Rivers please", "Kai Rivers please")).toEqual([
+    { text: "@Kai Rivers", target: profileTarget(other) },
+  ]);
   // A hyphen continues a username, so a longer handle-like word binds no one,
   // even when the handle's holder is the only person tagged.
   expect(bound("@asmith-jones")).toEqual([]);

@@ -65,6 +65,14 @@ export function profileMentionParts(
   // Names the relay verified on a completed check: only these can outrank a
   // verified handle they extend.
   const verifiedNames = new Set<string>();
+  // Each verified name in its own case, with the people it was verified for.
+  const verifiedHolders = new Map<string, Set<string>>();
+  const verify = (name: string, target: string) => {
+    verifiedNames.add(name.toLowerCase());
+    const holders = verifiedHolders.get(name) ?? new Set<string>();
+    holders.add(target);
+    verifiedHolders.set(name, holders);
+  };
   for (const id of new Set(identities)) {
     const target = profileTarget(id);
     if (!target) continue;
@@ -79,9 +87,9 @@ export function profileMentionParts(
         checked.fullName,
         checked.username,
       ])
-        if (name) verifiedNames.add(name.toLowerCase());
+        if (name) verify(name, target);
     if (handle) {
-      verifiedNames.add(handle.toLowerCase());
+      verify(handle, target);
       const holders = handles.get(handle.toLowerCase()) ?? new Set<string>();
       holders.add(target);
       handles.set(handle.toLowerCase(), holders);
@@ -170,15 +178,17 @@ export function profileMentionParts(
           verifiedNames.has(name.toLowerCase()) &&
           reads(name),
       );
-    // Past the handle, only a verified name written in its own case binds.
+    // Past the handle, only a verified name written in its own case binds,
+    // and only to the people it was verified for.
     const binding = longer
-      ? candidates.find(
-          ([name]) =>
-            name.length > (handle as string).length &&
-            verifiedNames.has(name.toLowerCase()) &&
-            text.startsWith(name, i + 1) &&
-            fits(name),
-        )
+      ? [...verifiedHolders]
+          .filter(
+            ([name]) =>
+              name.length > (handle as string).length &&
+              text.startsWith(name, i + 1) &&
+              fits(name),
+          )
+          .sort(([a], [b]) => b.length - a.length)[0]
       : undefined;
     const candidate: readonly [string, ReadonlySet<string>] | undefined = longer
       ? (binding ?? [
