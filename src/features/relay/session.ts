@@ -2770,7 +2770,7 @@ export function createRelaySession(
     checkDetails(rest);
     const named = (value: unknown) =>
       value === undefined || (typeof value === "string" && !!value.trim());
-    const { system, migration } = rest;
+    const { system, group, migration } = rest;
     const labels = Array.isArray(rest.labels)
       ? Array.from(rest.labels)
       : rest.labels;
@@ -2781,6 +2781,7 @@ export function createRelaySession(
         (!Array.isArray(labels) ||
           labels.some((label) => typeof label !== "string"))) ||
       (system !== undefined && system !== true) ||
+      (group !== undefined && group !== true) ||
       (migration !== undefined && typeof migration !== "string") ||
       (rest.description !== undefined && typeof rest.description !== "string")
     )
@@ -2793,6 +2794,7 @@ export function createRelaySession(
       input.ttlSeconds,
       copied.labels,
       system,
+      group,
       migration,
       section,
       template,
