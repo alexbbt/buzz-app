@@ -102,3 +102,65 @@ it("binds collection ownership to the calling plugin and fences scope changes", 
   expect(() => handle.getMany?.(["task"])).toThrow("scope changed");
   await root.fiber.dispose();
 });
+
+vi.mock("./worker-runtime-url", () => ({
+  workerRuntimeUrl: "https://app.test/assets/worker-runtime.js",
+}));
+
+it("grants a plugin Worker its own collections and revokes the grant with its scope", async () => {
+  const root = new Context();
+  let scope = { viewer: "viewer", selected: "https://relay.test" };
+  const subscribers = new Set<() => void>();
+  root.provide("communityReader", {
+    snapshot: () => scope,
+    subscribe: (listener: () => void) => {
+      subscribers.add(listener);
+      return () => {
+        subscribers.delete(listener);
+      };
+    },
+  });
+  new ArtifactStorageService(root);
+  const plugin = root.extend({
+    pluginOwner: { id: "test.plugin", revision: "one" },
+  });
+  await expect(root.artifactStorage.connectWorker?.()).rejects.toThrow(
+    "needs a plugin",
+  );
+  const effects = root.fiber.getEffects().length;
+  const connect = async () => {
+    const access = await plugin.artifactStorage.connectWorker?.();
+    if (!access) throw new Error("No worker access");
+    return access;
+  };
+  const access = await connect();
+  expect(access).toMatchObject({
+    module: "https://app.test/assets/worker-runtime.js",
+    grant: {
+      version: 1,
+      viewer: "viewer",
+      relay: "https://relay.test",
+      owner: "test.plugin",
+    },
+  });
+  const port = access.grant.port;
+  expect(root.fiber.getEffects()).toHaveLength(effects + 1);
+  const revoked = new Promise((resolve) => {
+    port.onmessage = (event) => resolve(event.data);
+  });
+  scope = { viewer: "other", selected: "https://relay.test" };
+  for (const listener of subscribers) listener();
+  expect(await revoked).toEqual({ type: "revoke" });
+  expect(root.fiber.getEffects()).toHaveLength(effects);
+  port.close();
+
+  // A Worker that closes its storage ends the page side of the grant.
+  scope = { viewer: "viewer", selected: "https://relay.test" };
+  const closing = (await connect()).grant.port;
+  expect(subscribers.size).toBe(1);
+  closing.postMessage({ type: "closed" });
+  await vi.waitFor(() => expect(subscribers.size).toBe(0));
+  expect(root.fiber.getEffects()).toHaveLength(effects);
+  closing.close();
+  await root.fiber.dispose();
+});

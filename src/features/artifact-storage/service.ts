@@ -1,7 +1,12 @@
 import { Service, type Context } from "@deepseek-ai/cordis";
 import type {} from "../communities/service";
 import { communityDestination } from "../communities/destination";
+import { guardedCollection } from "./guarded";
 import { createArtifactStore, type ArtifactStore } from "./store";
+import type {
+  ArtifactWorkerGrant,
+  ArtifactWorkerMessage,
+} from "./worker-runtime";
 import type {
   ArtifactCollection,
   ArtifactCollectionDefinition,
@@ -11,7 +16,14 @@ import type {
 export type ArtifactStorage = {
   /** Captures the current identity and relay. Close the handle on scope changes. */
   open(definition: ArtifactCollectionDefinition): ArtifactCollection;
+  /** Worker access to the same collections. Optional on older hosts. */
+  connectWorker?(): Promise<ArtifactWorkerAccess>;
 };
+export type ArtifactWorkerAccess = Readonly<{
+  /** The Worker module that exports `connectArtifactStorage`. */
+  module: string;
+  grant: ArtifactWorkerGrant;
+}>;
 export type OpenArtifactCollection = Readonly<{
   viewer: string;
   relay: string;
@@ -44,25 +56,29 @@ export class ArtifactStorageService extends Service implements ArtifactStorage {
       this.opened.delete(listener);
     };
   }
-  open(definition: ArtifactCollectionDefinition): ArtifactCollection {
-    const owner = this.ctx.pluginOwner?.id;
-    const capture = () => {
-      const { viewer, selected } = this.ctx.communityReader.snapshot();
-      return {
-        viewer,
-        origin: selected ? communityDestination(selected).url : undefined,
-      };
+  /** The identity and relay in use now. */
+  private scopeNow() {
+    const { viewer, selected } = this.ctx.communityReader.snapshot();
+    return {
+      viewer,
+      origin: selected ? communityDestination(selected).url : undefined,
     };
-    const { viewer, origin } = capture();
-    if (!owner || !viewer || !origin)
-      throw new Error("Artifact storage needs a plugin, identity and relay");
-    const scope = JSON.stringify([viewer, origin]);
-    let store = this.stores.get(scope);
-    if (!store) {
-      store = createArtifactStore(viewer, origin);
-      this.stores.set(scope, store);
-    }
-    const collection = store.collection(owner, definition);
+  }
+  /** The plugin, identity and relay a handle is bound to, captured now. */
+  private bind() {
+    const owner = this.ctx.pluginOwner?.id;
+    const { viewer, origin } = this.scopeNow();
+    const missing = "Artifact storage needs a plugin, identity and relay";
+    if (!owner) throw new Error(missing);
+    if (!viewer || !origin) throw new Error(missing);
+    const current = () => {
+      const now = this.scopeNow();
+      return now.viewer === viewer && now.origin === origin;
+    };
+    return { owner, viewer, origin, current };
+  }
+  /** Calls `end` once, when the scope changes or the calling plugin stops. */
+  private lifetime(current: () => boolean, end: () => void) {
     const controller = new AbortController();
     let unsubscribe: (() => void) | undefined;
     let removeEffect: (() => void) | undefined;
@@ -70,78 +86,30 @@ export class ArtifactStorageService extends Service implements ArtifactStorage {
       if (controller.signal.aborted) return;
       controller.abort();
       unsubscribe?.();
-      collection.close();
+      end();
       removeEffect?.();
     };
+    unsubscribe = this.ctx.communityReader.subscribe(() => {
+      if (!current()) close();
+    });
+    removeEffect = this.ctx.effect(() => close);
+    return { signal: controller.signal, close };
+  }
+  open(definition: ArtifactCollectionDefinition): ArtifactCollection {
+    const { owner, viewer, origin, current } = this.bind();
+    const scope = JSON.stringify([viewer, origin]);
+    let store = this.stores.get(scope);
+    if (!store) {
+      store = createArtifactStore(viewer, origin);
+      this.stores.set(scope, store);
+    }
+    const collection = store.collection(owner, definition);
+    const { signal, close } = this.lifetime(current, () => collection.close());
     const valid = () => {
-      const now = capture();
-      if (
-        controller.signal.aborted ||
-        now.viewer !== viewer ||
-        now.origin !== origin
-      )
+      if (signal.aborted || !current())
         throw new Error("Artifact storage scope changed");
     };
-    unsubscribe = this.ctx.communityReader.subscribe(() => {
-      const now = capture();
-      if (now.viewer !== viewer || now.origin !== origin) close();
-    });
-    const checked = async <T>(operation: Promise<T>) => {
-      const result = await operation;
-      valid();
-      return result;
-    };
-    const facade: ArtifactCollection = {
-      scope: collection.scope,
-      refreshError() {
-        valid();
-        return checked(collection.refreshError());
-      },
-      get(id) {
-        valid();
-        return checked(collection.get(id));
-      },
-      getMany(ids) {
-        valid();
-        return checked(collection.getMany(ids));
-      },
-      page(query) {
-        valid();
-        return checked(collection.page(query));
-      },
-      pageMatching(query) {
-        valid();
-        return checked(collection.pageMatching(query));
-      },
-      subscribe(listener) {
-        valid();
-        return collection.subscribe(listener);
-      },
-      subscribeChanges(listener) {
-        valid();
-        return collection.subscribeChanges(listener);
-      },
-      preferences: {
-        get(id) {
-          valid();
-          return checked(collection.preferences.get(id));
-        },
-        update(id, change) {
-          valid();
-          return collection.preferences.update(id, change);
-        },
-      },
-      importBatch(batch) {
-        valid();
-        return collection.importBatch(batch);
-      },
-      imported(marker) {
-        valid();
-        return checked(collection.imported(marker));
-      },
-      close,
-    };
-    removeEffect = this.ctx.effect(() => close);
+    const facade = guardedCollection(collection, valid, close);
     for (const listener of this.opened)
       listener({
         viewer,
@@ -149,8 +117,30 @@ export class ArtifactStorageService extends Service implements ArtifactStorage {
         owner,
         definition,
         collection,
-        signal: controller.signal,
+        signal,
       });
     return facade;
+  }
+  /**
+   * Access to this plugin's collections from the plugin's own Worker, so its
+   * storage work leaves the page thread. Transfer `grant.port` with the grant;
+   * in the Worker, import `module` and call `connectArtifactStorage(grant)`.
+   * Relay sync still needs a page handle from `open` for each collection.
+   */
+  async connectWorker(): Promise<ArtifactWorkerAccess> {
+    const { owner, viewer, origin, current } = this.bind();
+    const { port1, port2 } = new MessageChannel();
+    const { close } = this.lifetime(current, () => {
+      port1.postMessage({ type: "revoke" } satisfies ArtifactWorkerMessage);
+      port1.close();
+    });
+    port1.onmessage = (event: MessageEvent<ArtifactWorkerMessage>) => {
+      if (event.data?.type === "closed") close();
+    };
+    const { workerRuntimeUrl } = await import("./worker-runtime-url");
+    return {
+      module: workerRuntimeUrl,
+      grant: { version: 1, viewer, relay: origin, owner, port: port2 },
+    };
   }
 }
