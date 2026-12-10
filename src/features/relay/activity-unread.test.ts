@@ -338,9 +338,11 @@ test("a channel's top-level fields follow its relay row too", async () => {
   ).toMatchObject({ observedCount: 0, attentionCount: 0, manual: "none" });
   // Unread on the relay with no local evidence: Mark as read shows, Escape
   // stops there, and an archived DM appears.
+  // Coverage stays local: the timeline's reading gate and the community
+  // `known` check still wait for evidence of their own.
   expect(h.unread.snapshot({ kind: "channel", channelId: DM })).toMatchObject({
     observedCount: 1,
-    coverage: "observed",
+    coverage: "unknown",
   });
 });
 

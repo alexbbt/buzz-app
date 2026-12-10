@@ -178,12 +178,22 @@ function readyMutes(source: CarryoverSource, store: ActivityStore) {
  * asked again on every read. */
 const CARRY_BACKOFF_MS = 2000;
 const CARRY_BACKOFF_MAX_MS = 5 * 60_000;
+/** How long the move waits for evidence to become ready before carrying
+ * what it shows. Until it settles every mark is held, so evidence that
+ * cannot recover (a repair past its capacity stays stale until a manual
+ * refresh) must not hold them for good. */
+const CARRY_EVIDENCE_WAIT_MS = 10 * 60_000;
 
 /** True when every mute and carry outcome is known and both are settled,
  * or when the move waits for a trigger (the roster, NIP-RS or the mutes).
  * False backs off: an outcome stayed unknown, or the repair ended without
- * sampling what the carryover needs. */
-async function move(source: CarryoverSource, store: ActivityStore) {
+ * sampling what the carryover needs. Once `waited` says evidence has been
+ * unready for `CARRY_EVIDENCE_WAIT_MS`, it carries what evidence shows. */
+async function move(
+  source: CarryoverSource,
+  store: ActivityStore,
+  waited: () => boolean,
+) {
   await source.base.ensure().catch(() => {});
   const muted = readyMutes(source, store);
   if (!muted) return true;
@@ -192,7 +202,7 @@ async function move(source: CarryoverSource, store: ActivityStore) {
     store.settleMutes();
   }
   if (!source.confirmed()) return true;
-  if (!evidenceReady(source, store)) return false;
+  if (!evidenceReady(source, store) && !waited()) return false;
   if (!(await settle(store, carryIntents(source, store)))) return false;
   store.settleCarryover();
   return true;
@@ -220,10 +230,16 @@ export function createCarryover(
   let failures = 0;
   let waiting: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
+  let unreadySince: number | undefined;
   const backoff = () => carryBackoff(failures++, random);
+  /** True once evidence has stayed unready for the whole wait. */
+  const waited = () => {
+    unreadySince ??= Date.now();
+    return Date.now() - unreadySince >= CARRY_EVIDENCE_WAIT_MS;
+  };
   async function attempt() {
     if (store.snapshot().carried || !readyMutes(source, store)) return;
-    if ((await move(source, store)) || closed) return;
+    if ((await move(source, store, waited)) || closed) return;
     waiting = setTimeout(() => {
       waiting = undefined;
       void carryover.run();
@@ -318,8 +334,12 @@ class MuteFollower {
 
   private async send(previous: ReadonlySet<string>, next: ReadonlySet<string>) {
     const changes = muteChanges(previous, next);
-    if (!changes.length) return;
+    if (!changes.length) {
+      this.failures = 0;
+      return;
+    }
     const outcomes = await this.store.carry(changes).catch(() => []);
+    if (this.closed) return;
     this.last = knownMutes(previous, changes, outcomes);
     if (sameSet(this.last, next)) {
       this.failures = 0;

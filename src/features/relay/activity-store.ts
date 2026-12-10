@@ -221,15 +221,19 @@ class ActivityList {
   }
 
   /** Your own post moves your read position to it; anyone else's makes an
-   * unmuted row unread. True when a listed row changed. */
-  observe(message: LiveActivityMessage, at: number) {
+   * unmuted row unread. True when a listed row changed. `replay` re-applies
+   * one seen while a read was in flight, leaving a row whose returned
+   * preview is already at or past it: the relay's answer includes it, and
+   * any read of it since. */
+  observe(message: LiveActivityMessage, at: number, replay = false) {
     const thread =
-      !!message.rootId && this.touch(`thread:${message.rootId}`, message, at);
+      !!message.rootId &&
+      this.touch(`thread:${message.rootId}`, message, at, replay);
     const timeline = !message.rootId || message.broadcast;
     const conversation =
       timeline &&
       !message.agents &&
-      this.touch(this.conversationKey(message.channelId), message, at);
+      this.touch(this.conversationKey(message.channelId), message, at, replay);
     return thread || conversation;
   }
 
@@ -237,9 +241,12 @@ class ActivityList {
     key: string | undefined,
     message: LiveActivityMessage,
     at: number,
+    replay: boolean,
   ) {
     const row = key ? this.rows.get(key) : undefined;
     if (!row) return false;
+    if (replay && (row.preview?.createdAt ?? -1) >= message.createdAt)
+      return false;
     const { id, pubkey, createdAt } = message;
     const unread = !message.own && (row.unread || !row.muted);
     this.put({ ...row, at, preview: { id, pubkey, createdAt }, unread }, true);
@@ -274,21 +281,38 @@ function retryDelay(error: unknown, failures: number, random: () => number) {
 const scopeKey = (intent: ReadIntent) =>
   `${intent.target.channelId}/${intent.target.rootId ?? ""}`;
 
-/** Unknown outcomes that a later intent for the same scope, sent in the same
- * drain, has replaced by being applied: resent, they would land after it. */
+/** `later` makes `earlier` moot: same scope, and either it moves the
+ * scope's read position (a catch-up, which is at the live bottom and so at
+ * or past anything shown before it, or a Mark as unread), or it reads the
+ * same mention again. A read of one mention never stands in for another's, and a
+ * read never stands in for a Mark as unread. */
+function covers(later: ReadIntent, earlier: ReadIntent) {
+  if (scopeKey(later) !== scopeKey(earlier)) return false;
+  if (later.type === "mark_through" || later.type === "mark_unread")
+    return true;
+  return (
+    later.type === "mark_read" &&
+    earlier.type === "mark_read" &&
+    later.messageId === earlier.messageId
+  );
+}
+
+/** Unknown outcomes that a later intent, sent in the same drain and
+ * applied, covers: resent, they would land after it. */
 function replaced(
   intents: readonly ReadIntent[],
   outcomes: readonly IntentOutcome[],
 ) {
-  const later = new Set<string>();
-  const gone = new Set<ReadIntent>();
-  for (let index = intents.length - 1; index >= 0; index--) {
-    const intent = intents[index] as ReadIntent;
-    const scope = scopeKey(intent);
-    if (outcomes[index] === "unknown" && later.has(scope)) gone.add(intent);
-    if (outcomes[index] === "applied") later.add(scope);
-  }
-  return gone;
+  const applied = intents.filter((_, index) => outcomes[index] === "applied");
+  return new Set(
+    intents.filter(
+      (intent, index) =>
+        outcomes[index] === "unknown" &&
+        applied.some(
+          (later) => intents.indexOf(later) > index && covers(later, intent),
+        ),
+    ),
+  );
 }
 
 /** Marks from `send` the relay has not answered yet: held until the
@@ -492,7 +516,7 @@ export class ActivityStore {
       if (this.closed) return;
       // Cleared meanwhile: this read was for what came before.
       if (epoch !== this.epoch) return;
-      for (const { message, at } of live) next.observe(message, at);
+      for (const { message, at } of live) next.observe(message, at, true);
       this.list = next;
       this.failures = 0;
       this.retryAt = 0;
@@ -660,11 +684,14 @@ export class ActivityStore {
   };
 
   /** A retry still unknown after its one resend gives way to a newer mark
-   * for its scope rather than landing after it. */
+   * that covers it rather than landing after it. */
   private supersede(intents: readonly ReadIntent[]) {
-    const scopes = new Set(intents.map(scopeKey));
     this.giveWay(
-      new Set(this.owed.filter((intent) => scopes.has(scopeKey(intent)))),
+      new Set(
+        this.owed.filter((owed) =>
+          intents.some((later) => covers(later, owed)),
+        ),
+      ),
     );
   }
 

@@ -4984,6 +4984,25 @@ it.each([
   },
 );
 
+it("a DM reading lease reports nothing read for a message it never retained", async () => {
+  const h = setup();
+  h.grant("dm");
+  h.emit([metadata(h.relay, "dm", "DM", 11, [["t", "dm"]])]);
+  const unread = h.session.unread;
+  const shown = message(h.alice, "dm", "Retained", 20);
+  h.emit([shown]);
+  // Never emitted, so no evidence verifies it.
+  const missing = message(h.alice, "dm", "Not retained", 21);
+  const lease = unread.reading("dm");
+  expect(await lease.catchUp(missing.id)).toBe(false);
+  expect(await lease.observe([missing.id])).toEqual([]);
+  expect(h.journal()?.state.frontiers.dm).toBeUndefined();
+  // A retained one still reads.
+  expect(await lease.catchUp(shown.id)).toBe(true);
+  expect(h.journal()?.state.frontiers.dm).toBe(20);
+  lease.dispose();
+});
+
 it("a DM thread's explicit read stops where its reader would", async () => {
   const h = setup();
   h.grant("dm");

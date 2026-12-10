@@ -3358,7 +3358,8 @@ export function createUnread({
               : Promise.resolve();
           return dmRead;
         }
-        return Promise.resolve();
+        // No witness verified: nothing here can be read.
+        return null;
       };
       return Object.freeze({
         dispose,
@@ -3387,6 +3388,7 @@ export function createUnread({
             ? { kind: "thread" as const, channelId, rootId }
             : { kind: "channel" as const, channelId };
           const dm = readDm([{ target, id }]);
+          if (dm === null) return false;
           if (dm) {
             await dm;
             return true;
@@ -3479,6 +3481,7 @@ export function createUnread({
               id,
             })),
           );
+          if (dm === null) return [];
           if (dm) {
             await dm;
             return ids;

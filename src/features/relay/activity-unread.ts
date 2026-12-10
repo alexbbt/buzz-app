@@ -110,7 +110,6 @@ function channelSnapshot(
     ...base,
     observedCount: observed,
     attentionCount: attention,
-    coverage: "observed",
     manual: "none",
     row: Object.freeze({
       observedCount: observed,

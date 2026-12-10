@@ -7,7 +7,8 @@ import {
   nipRsSettled,
   type CarryoverSource,
 } from "./activity-carryover";
-import { createActivityStore } from "./activity-store";
+import type { IntentOutcome } from "./activity-api";
+import { type ActivityStore, createActivityStore } from "./activity-store";
 import {
   applied,
   CHANNEL,
@@ -349,6 +350,34 @@ test("the carryover waits for a confirmed roster and sampled, fresh evidence", a
   expect(store.snapshot().carried).toBe(true);
 });
 
+test("evidence that stays stale holds the carryover only for the wait", async () => {
+  vi.useFakeTimers();
+  const { relay, store } = await loadedStore(rows);
+  // Past its capacity the repair stays stale until a manual refresh.
+  const base = nipRs(
+    { [CHANNEL]: true },
+    {},
+    { evidence: { [DM]: { freshness: "stale" } } },
+  );
+  for (let read = 0; read < 20; read++)
+    relay.read({ rows: [], totals: null, marker: "1.0" });
+  const carryover = createCarryover(
+    source(base, stored, new Set()),
+    store,
+    () => 1,
+  );
+  await carryover.run();
+  await vi.advanceTimersByTimeAsync(9 * 60_000);
+  expect(relay.writes()).toEqual([]);
+  expect(store.snapshot().carried).toBe(false);
+  // After it, what evidence shows is carried, so marks are no longer held.
+  relay.write(applied(1));
+  await vi.advanceTimersByTimeAsync(6 * 60_000);
+  expect(relay.writes()).toHaveLength(1);
+  expect(store.snapshot().carried).toBe(true);
+  carryover.dispose();
+});
+
 test("an account with no NIP-RS state moves without waiting for evidence", async () => {
   const { relay, store } = await loadedStore(rows);
   const base = nipRs(
@@ -404,4 +433,24 @@ test("a mute whose outcome is unknown is sent again after a backoff", async () =
   await vi.advanceTimersByTimeAsync(5000);
   expect(relay.writes()).toHaveLength(2);
   changed.dispose();
+});
+
+test("a mute follower disposed while a mute is in flight schedules no retry", async () => {
+  vi.useFakeTimers();
+  let answer: ((outcomes: IntentOutcome[]) => void) | undefined;
+  const store = {
+    snapshot: () => ({ mutesMoved: true }),
+    carry: () =>
+      new Promise<IntentOutcome[]>((resolve) => {
+        answer = resolve;
+      }),
+  } as unknown as ActivityStore;
+  let muted = new Set<string>();
+  const changed = followMutes(store, () => muted);
+  muted = new Set([CHANNEL]);
+  changed();
+  changed.dispose();
+  answer?.(["unknown"]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(0);
 });
