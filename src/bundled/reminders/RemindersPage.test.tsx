@@ -86,7 +86,7 @@ it.each([
   expect(row).not.toHaveTextContent("Rosebud");
 });
 
-it("lists finished reminders newest first in a collapsed Done group", () => {
+it("lists done and dismissed items newest first under Completed", () => {
   const state = {
     status: "ready" as const,
     reminders: [
@@ -119,7 +119,7 @@ it("lists finished reminders newest first in a collapsed Done group", () => {
       clock={{ subscribe: () => () => {}, read: () => now }}
     />,
   );
-  const overdue = screen.getByRole("region", { name: "Overdue" });
+  const overdue = screen.getByRole("region", { name: "Due now" });
   expect(within(overdue).queryByText("Ada")).toBeNull();
   expect(within(overdue).queryByText("#general")).toBeNull();
   expect(
@@ -139,35 +139,30 @@ it("lists finished reminders newest first in a collapsed Done group", () => {
   expect(
     within(overdue).getByRole("button", { name: "Open message from Ada" }),
   ).toHaveAccessibleDescription("overdue item Overdue · 1 minute ago");
-  const done = screen.getByRole("region", { name: "Done" });
-  // Done sits below the active sections, collapsed.
-  expect(
-    overdue.compareDocumentPosition(done) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
-  const toggle = within(done).getByRole("button", { name: "Done 2" });
-  expect(toggle).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByText("newer done")).toBeNull();
-  fireEvent.click(toggle);
-  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(screen.getByRole("tab", { name: "Completed 3" }));
+  expect(screen.queryByText("overdue item")).toBeNull();
+  const done = screen.getByRole("region", { name: "Completed" });
   const rows = within(done).getAllByRole("listitem");
   expect(rows.map((row) => row.textContent)).toEqual([
+    expect.stringContaining("Dismissed"),
     expect.stringContaining("newer done"),
     expect.stringContaining("older done"),
   ]);
-  // Finished reminders can be opened or brought back, never completed again.
+  // Finished items can be opened, relabeled or brought back, never completed again.
   expect(
-    within(rows[0] as HTMLElement)
+    within(rows[1] as HTMLElement)
       .getAllByRole("button")
       .map((button) => button.getAttribute("aria-label")),
   ).toEqual([
     "Open message from Ada",
+    "No label, change label: Ada",
     "Remind me again: Ada",
     "Open conversation: #general",
     "More actions: Ada",
   ]);
-  expect(screen.queryByText("cancelled item")).toBeNull();
   fireEvent.click(
-    within(rows[0] as HTMLElement).getByRole("button", {
+    within(rows[1] as HTMLElement).getByRole("button", {
       name: "Open message from Ada",
     }),
   );
@@ -175,7 +170,7 @@ it("lists finished reminders newest first in a collapsed Done group", () => {
     expect.objectContaining({ messageId: "newer done-message" }),
   );
   fireEvent.click(
-    within(rows[0] as HTMLElement).getByRole("button", {
+    within(rows[1] as HTMLElement).getByRole("button", {
       name: "Open conversation: #general",
     }),
   );
@@ -187,7 +182,7 @@ it("lists finished reminders newest first in a collapsed Done group", () => {
   });
 });
 
-it("marks done, snoozes and cancels a pending reminder from its row", async () => {
+it("marks done, snoozes, relabels and dismisses a pending item from its row", async () => {
   const user = userEvent.setup();
   const state = {
     status: "ready" as const,
@@ -198,11 +193,17 @@ it("marks done, snoozes and cancels a pending reminder from its row", async () =
     subscribe: () => () => {},
     complete: vi.fn(() => Promise.resolve()),
     snooze: vi.fn(() => Promise.resolve()),
+    relabel: vi.fn(() => Promise.resolve()),
     cancel: vi.fn(() => Promise.resolve()),
   } as unknown as Reminders;
   page(reminders);
   const row = screen.getByRole("listitem");
   expect(within(row).getByText("due soon")).toBeVisible();
+  await user.click(
+    within(row).getByRole("button", { name: "No label, change label: Ada" }),
+  );
+  await user.click(await screen.findByRole("menuitem", { name: "Bookmark" }));
+  expect(reminders.relabel).toHaveBeenCalledWith("due soon", "bookmark");
   await user.click(
     within(row).getByRole("checkbox", { name: "Mark done: Ada" }),
   );
@@ -210,13 +211,16 @@ it("marks done, snoozes and cancels a pending reminder from its row", async () =
   await user.click(within(row).getByRole("button", { name: "Snooze: Ada" }));
   await user.click(await screen.findByRole("menuitem", { name: /^In 1 hour/ }));
   expect(reminders.snooze).toHaveBeenCalledWith("due soon", expect.any(Number));
+  await user.click(within(row).getByRole("button", { name: "Snooze: Ada" }));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Remove due time" }),
+  );
+  expect(reminders.snooze).toHaveBeenLastCalledWith("due soon", undefined);
   await user.click(
     within(row).getByRole("button", { name: "More actions: Ada" }),
   );
   expect(await screen.findByText("Ada · #general")).toBeVisible();
-  await user.click(
-    await screen.findByRole("menuitem", { name: "Cancel reminder" }),
-  );
+  await user.click(await screen.findByRole("menuitem", { name: "Dismiss" }));
   expect(reminders.cancel).toHaveBeenCalledWith("due soon");
 });
 
@@ -246,16 +250,20 @@ it("shows a note-only reminder without an open action", () => {
   expect(
     within(row).queryByRole("button", { name: /^Open message/ }),
   ).toBeNull();
-  // A finished note has nothing to open or cancel, so no empty overflow menu.
-  fireEvent.click(screen.getByRole("button", { name: "Done 1" }));
-  const done = within(screen.getByRole("region", { name: "Done" })).getByRole(
-    "listitem",
-  );
+  // A finished note has nothing to open, but can still be restored.
+  fireEvent.click(screen.getByRole("tab", { name: "Completed 1" }));
+  const done = within(
+    screen.getByRole("region", { name: "Completed" }),
+  ).getByRole("listitem");
   expect(
     within(done)
       .getAllByRole("button")
       .map((button) => button.getAttribute("aria-label")),
-  ).toEqual(["Remind me again: Reminder"]);
+  ).toEqual([
+    "No label, change label: Reminder",
+    "Remind me again: Reminder",
+    "More actions: Reminder",
+  ]);
 });
 
 it("recovers a failed first history read through Retry, then notifies", async () => {
@@ -320,13 +328,13 @@ it("recovers a failed first history read through Retry, then notifies", async ()
     } as unknown as Parameters<typeof apply>[0]);
     render(<Page />);
     await act(() => vi.advanceTimersByTimeAsync(0));
-    const retry = screen.getByRole("button", { name: "Retry reminders" });
+    const retry = screen.getByRole("button", { name: "Retry" });
     act(() => model.receive([live]));
     await act(() => vi.advanceTimersByTimeAsync(0));
     // The live arrival fills the list, but history is still incomplete.
     expect(screen.getByText("stand-up")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Some reminders could not be loaded.",
+      "Some saved items could not be loaded.",
     );
     fireEvent.click(retry);
     await act(() => vi.advanceTimersByTimeAsync(0));
@@ -444,23 +452,65 @@ it("renders a reminder due past JavaScript's Date range without its due label", 
 });
 
 const hint =
-  "Choose Remind me from any message's menu to bring it back here when it matters.";
+  "Save a message with the bookmark that appears when you hover it, or from its menu.";
 
-it("says the list is caught up when only Done reminders exist", () => {
+it("says the list is caught up when only completed items exist", () => {
   page([reminder("finished", "done", 1)]);
   expect(screen.getByText("You're all caught up")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Done 1" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Completed 1" })).toBeVisible();
 });
 
-it("explains how to add a reminder on an empty page", () => {
-  page([reminder("cancelled", "cancelled", 1)]);
-  expect(screen.getByText("No reminders yet")).toBeVisible();
+it("filters by label, leaving unlabeled items under All", async () => {
+  const user = userEvent.setup();
+  page([
+    { ...reminder("reply item", "pending", 3), label: "reply" },
+    { ...reminder("bookmark item", "pending", 2), label: "bookmark" },
+    reminder("unlabeled item", "pending", 1),
+  ]);
+  expect(screen.getByRole("tab", { name: "All 3" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(
+    screen.getByRole("button", { name: "Reply later, change label: Ada" }),
+  ).toBeVisible();
+  await user.click(screen.getByRole("tab", { name: "Reply later 1" }));
+  expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual(
+    [expect.stringContaining("reply item")],
+  );
+  // The filter already names the label, so rows don't repeat it.
+  expect(screen.queryByRole("button", { name: /change label/ })).toBeNull();
+  await user.click(screen.getByRole("tab", { name: "Bookmark 1" }));
+  expect(screen.getByText("bookmark item")).toBeVisible();
+  expect(screen.queryByText("unlabeled item")).toBeNull();
+});
+
+it("restores a dismissed item from Completed", async () => {
+  const user = userEvent.setup();
+  const restore = vi.fn(() => Promise.resolve());
+  const state = {
+    status: "ready" as const,
+    reminders: [reminder("dismissed", "cancelled", 1)],
+  };
+  page({
+    snapshot: () => state,
+    subscribe: () => () => {},
+    restore,
+  } as unknown as Reminders);
+  await user.click(screen.getByRole("tab", { name: "Completed 1" }));
+  await user.click(screen.getByRole("button", { name: "More actions: Ada" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Restore" }));
+  expect(restore).toHaveBeenCalledWith("dismissed");
+});
+
+it("explains how to save a message on an empty page", () => {
+  page([]);
+  expect(screen.getByText("Nothing saved yet")).toBeVisible();
   expect(screen.getByText(hint)).toBeVisible();
-  expect(screen.queryByRole("region", { name: "Done" })).toBeNull();
 });
 
 it.each([
-  ["an empty", [] as RelayEvent[], "No reminders yet"],
+  ["an empty", [] as RelayEvent[], "Nothing saved yet"],
   [
     "a populated",
     [
@@ -550,10 +600,10 @@ it.each([
       await failing;
     });
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Some reminders could not be loaded.",
+      "Some saved items could not be loaded.",
     );
     expect(screen.getByText(visible)).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Retry reminders" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await act(async () => {
       answer?.(history);
       await Promise.resolve();
@@ -599,7 +649,7 @@ it("keeps keyboard focus on Retry through a pending and failed read, then hands 
     />,
   );
   await act(async () => reads.shift()?.reject(new Error("offline")));
-  const retry = screen.getByRole("button", { name: "Retry reminders" });
+  const retry = screen.getByRole("button", { name: "Retry" });
   const user = userEvent.setup();
   retry.focus();
   await user.keyboard("{Enter}");
@@ -611,9 +661,9 @@ it("keeps keyboard focus on Retry through a pending and failed read, then hands 
   expect(retry).toHaveFocus();
   await user.keyboard("{Enter}");
   await act(async () => reads.shift()?.resolve([]));
-  expect(screen.queryByRole("button", { name: "Retry reminders" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   expect(
-    screen.getByRole("region", { name: "Reminders" }).firstElementChild,
+    screen.getByRole("region", { name: "Saved" }).firstElementChild,
   ).toHaveFocus();
 });
 
@@ -664,11 +714,12 @@ async function pendingRetry() {
   );
   await act(async () => first.reads.shift()?.reject(new Error("offline")));
   const user = userEvent.setup();
-  screen.getByRole("button", { name: "Retry reminders" }).focus();
+  screen.getByRole("button", { name: "Retry" }).focus();
   await user.keyboard("{Enter}");
-  expect(
-    screen.getByRole("button", { name: "Retry reminders" }),
-  ).toHaveAttribute("aria-busy", "true");
+  expect(screen.getByRole("button", { name: "Retry" })).toHaveAttribute(
+    "aria-busy",
+    "true",
+  );
   return {
     user,
     /** Settle the first store's pending Retry read. */
@@ -707,9 +758,7 @@ it("leaves focus where the user moved it when a pending Retry succeeds", async (
   try {
     other.focus();
     await app.settle("success");
-    expect(
-      screen.queryByRole("button", { name: "Retry reminders" }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(other).toHaveFocus();
   } finally {
     other.remove();
@@ -720,13 +769,13 @@ it("shows no stale failure after a swap to a healthy replacement session", async
   const app = await pendingRetry();
   await app.swap("success");
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Retry reminders" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
 it("lets a failed replacement session retry while the retired Retry is pending", async () => {
   const app = await pendingRetry();
   const next = await app.swap("failure");
-  const retry = screen.getByRole("button", { name: "Retry reminders" });
+  const retry = screen.getByRole("button", { name: "Retry" });
   expect(retry).not.toHaveAttribute("aria-busy", "true");
   expect(retry).toBeEnabled();
   retry.focus();
@@ -739,7 +788,7 @@ it("lets a failed replacement session retry while the retired Retry is pending",
 it("does not let the retired session's Retry completion move focus or end a newer Retry", async () => {
   const app = await pendingRetry();
   await app.swap("failure");
-  const retry = screen.getByRole("button", { name: "Retry reminders" });
+  const retry = screen.getByRole("button", { name: "Retry" });
   retry.focus();
   await app.user.keyboard("{Enter}");
   await app.settle("success");
@@ -812,11 +861,11 @@ it("keeps focus on a control that claims it in the commit that removes Retry", (
   };
   const claim = withClaim(() => staticPage(() => connection));
   const app = render(claim.tree());
-  screen.getByRole("button", { name: "Retry reminders" }).focus();
+  screen.getByRole("button", { name: "Retry" }).focus();
   state = { status: "ready", hydrated: true, reminders: [] };
   claim.open();
   app.rerender(claim.tree());
-  expect(screen.queryByRole("button", { name: "Retry reminders" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   expect(
     screen.getByRole("button", { name: "Newly opened control" }),
   ).toHaveFocus();
@@ -835,7 +884,7 @@ it("keeps focus on a control that claims it as a healthy session replaces a keyb
   };
   const claim = withClaim(() => staticPage(() => connection));
   const app = render(claim.tree());
-  screen.getByRole("button", { name: "Retry reminders" }).focus();
+  screen.getByRole("button", { name: "Retry" }).focus();
   const user = userEvent.setup();
   await user.keyboard("{Enter}");
   connection = {
@@ -846,7 +895,7 @@ it("keeps focus on a control that claims it as a healthy session replaces a keyb
   await act(async () => {
     app.rerender(claim.tree());
   });
-  expect(screen.queryByRole("button", { name: "Retry reminders" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   expect(
     screen.getByRole("button", { name: "Newly opened control" }),
   ).toHaveFocus();

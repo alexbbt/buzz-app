@@ -56,6 +56,7 @@ const initialState: RemindersState = Object.freeze({
       notBefore: now - (demo ? 60 : 400 * 86400),
       status: "pending" as const,
       target: target("b"),
+      label: "reply",
     },
     {
       id: "unbroken",
@@ -85,6 +86,18 @@ const initialState: RemindersState = Object.freeze({
             notBefore: now + 10800,
             status: "pending" as const,
             target: { ...target("e"), preview: "Share the final designs" },
+            label: "reply",
+          },
+          {
+            id: "runbook",
+            eventId: "e5",
+            createdAt: now - 60,
+            status: "pending" as const,
+            target: {
+              ...target("f"),
+              preview: "Rollback runbook for the relay deploy window",
+            },
+            label: "bookmark",
           },
         ]
       : []),
@@ -131,7 +144,7 @@ const reminders: Reminders = {
     };
   },
   refresh: async () => {},
-  create: async (target, notBefore, note) => {
+  create: async (target, { notBefore, note, label } = {}) => {
     const id = crypto.randomUUID();
     publish([
       ...state.reminders,
@@ -142,10 +155,13 @@ const reminders: Reminders = {
         target,
         notBefore,
         note,
+        label,
         status: "pending",
       },
     ]);
   },
+  relabel: async (id, label) => update(id, { label }),
+  restore: async (id) => update(id, { status: "pending" }),
   complete: async (id) => update(id, { status: "done", notBefore: undefined }),
   snooze: async (id, notBefore) => update(id, { status: "pending", notBefore }),
   cancel: async (id) =>

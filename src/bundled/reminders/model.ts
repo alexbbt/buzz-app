@@ -149,42 +149,6 @@ export function savedGroups(
   ].filter((group) => group.reminders.length);
 }
 
-/** Overdue, Today and Upcoming pending reminders, then Done newest first; cancelled is hidden. */
-export function groupReminders(
-  reminders: readonly Reminder[],
-  now: number,
-  endOfToday: number,
-): ReminderGroup[] {
-  const groups = { Overdue: [], Today: [], Upcoming: [], Done: [] } as Record<
-    string,
-    Reminder[]
-  >;
-  for (const reminder of reminders) {
-    const at = reminder.notBefore;
-    if (reminder.status === "done") groups.Done?.push(reminder);
-    if (reminder.status !== "pending" || at === undefined) continue;
-    const label =
-      at <= now ? "Overdue" : at <= endOfToday ? "Today" : "Upcoming";
-    groups[label]?.push(reminder);
-  }
-  return Object.entries(groups)
-    .filter(([, list]) => list.length)
-    .map(([label, list]) => ({
-      label,
-      reminders: list.sort((a, b) =>
-        label === "Done"
-          ? b.createdAt - a.createdAt
-          : (a.notBefore ?? 0) - (b.notBefore ?? 0),
-      ),
-    }));
-}
-
-export function endOfToday() {
-  const end = new Date();
-  end.setHours(23, 59, 59, 999);
-  return Math.floor(end.getTime() / 1000);
-}
-
 /** The given day offset at 9am local, rolled forward a day if already past. */
 function nextDayAt9am(dayOffset: number) {
   const now = new Date();

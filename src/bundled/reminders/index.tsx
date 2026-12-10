@@ -239,7 +239,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
 
   ctx.pages.register({
     id: "reminders",
-    title: "Reminders",
+    title: "Saved",
     layout: "workspace",
     primary: true,
     badge: Badge,

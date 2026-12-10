@@ -41,31 +41,32 @@ test.afterAll(async () => {
   if (directory) await rm(directory, { recursive: true, force: true });
 });
 
-test("Space completes a Today reminder, moves focus to the next row, and updates Done under reduced motion", async ({
+test("Space completes a due item, moves focus to the next row, and updates Completed under reduced motion", async ({
   page,
 }) => {
   const { errors } = watchPageErrors(page);
   await page.clock.setFixedTime(new Date("2026-10-14T12:00:00Z"));
   await page.goto(`${url}?width=900&demo`);
-  const today = page.getByRole("region", { name: "Today", exact: true });
+  const later = page.getByRole("region", { name: "Later", exact: true });
   await page
-    .getByRole("region", { name: "Overdue" })
+    .getByRole("region", { name: "Due now" })
     .getByRole("checkbox")
     .click();
-  await expect(page.getByRole("region", { name: "Overdue" })).toHaveCount(0);
-  await today.getByRole("checkbox").first().click();
-  const done = page.getByRole("region", { name: "Done", exact: true });
-  await expect(done.getByRole("button", { name: "Done 2" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Due now" })).toHaveCount(0);
+  await later.getByRole("checkbox").first().click();
+  const completed = page.getByRole("tab", { name: /^Completed/ });
+  await expect(completed).toHaveAccessibleName("Completed 2");
   // Keyboard completion is immediate and focus stays on another actionable row.
-  await today.getByRole("checkbox").first().focus();
+  await later.getByRole("checkbox").first().focus();
   await page.keyboard.press("Space");
-  await expect(today.getByRole("checkbox")).toHaveCount(1);
-  await expect(today.getByRole("checkbox")).toBeFocused();
+  await expect(later.getByRole("checkbox")).toHaveCount(2);
+  await expect(later.getByRole("checkbox").first()).toBeFocused();
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await today.getByRole("checkbox").click();
+  await later.getByRole("checkbox").first().click();
+  await later.getByRole("checkbox").click();
   await expect(
-    page.getByRole("region", { name: "Today", exact: true }),
+    page.getByRole("region", { name: "Later", exact: true }),
   ).toHaveCount(0);
-  await expect(done.getByRole("button", { name: "Done 4" })).toBeVisible();
+  await expect(completed).toHaveAccessibleName("Completed 5");
   expect(errors).toEqual([]);
 });
