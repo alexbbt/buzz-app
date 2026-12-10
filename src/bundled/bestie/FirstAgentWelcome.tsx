@@ -22,6 +22,7 @@ const key = (agent: string) => `bestie-first-agent.v1:${agent}`;
 // agent of any harness, so only this marks one its provider may greet.
 const greetingKey = (agent: string) => `bestie-provider-welcome.v1:${agent}`;
 const keptKey = (agent: string) => `bestie-welcome-kept.v1:${agent}`;
+const probeKey = (agent: string) => `bestie-welcome-probe.v1:${agent}`;
 
 /** Capture creation provenance before the saved choice can unmount its chooser.
  * Optional local decoration: storage failure must not block agent creation. */
@@ -51,19 +52,23 @@ export function keepBestie(scope: string, agent: string, channel: string) {
   return writeView(scope, keptKey(agent), channel);
 }
 
+/** Whether a protection is held for `agent`. One that can't be read counts as
+ * held, so no choice is ever taken for absent only because storage failed. */
 export function bestieKept(scope: string, agent: string) {
   return (
     kept.has(keptId(scope, agent)) ||
+    viewRevision(scope, keptKey(agent)) === undefined ||
     readView<unknown>(scope, keptKey(agent), null) !== null
   );
 }
 
 /** Whether a protection for `agent` could be saved now. Only what is saved
  * outlives a restart, so no choice can be ruled out while it can't be, and
- * nothing may replace the Bestie automatically then. */
+ * nothing may replace the Bestie automatically then. It tries a key of its
+ * own, so it can never touch a protection that is saved. */
 export function canKeepBestie(scope: string, agent: string) {
-  const saved = writeView(scope, keptKey(agent), null);
-  clearView(scope, keptKey(agent));
+  const saved = writeView(scope, probeKey(agent), true);
+  clearView(scope, probeKey(agent));
   return saved;
 }
 

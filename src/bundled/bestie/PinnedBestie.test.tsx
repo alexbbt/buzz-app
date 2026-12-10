@@ -1290,7 +1290,7 @@ describe("a first hosted agent", () => {
       const blocked = vi
         .spyOn(Storage.prototype, "setItem")
         .mockImplementation(function (this: Storage, key, value) {
-          if (key.includes("bestie-welcome-kept")) throw new Error("full");
+          if (key.includes("bestie-welcome-")) throw new Error("full");
           return set.call(this, key, value);
         });
       const answer = await reselect(f);

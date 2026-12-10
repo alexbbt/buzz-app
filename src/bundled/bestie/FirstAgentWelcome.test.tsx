@@ -8,7 +8,10 @@ import {
   rememberFirstAgent,
 } from "./FirstAgentWelcome";
 
-afterEach(() => localStorage.clear());
+afterEach(() => {
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
 
 const scope = "community:viewer";
 const agent = "b".repeat(64);
@@ -44,4 +47,48 @@ it("ends with the agent's first-agent provenance, and with nothing else", () => 
   forgetFirstAgent(scope, agent);
   expect(bestieKept(scope, agent)).toBe(false);
   expect(bestieKept(scope, "c".repeat(64))).toBe(true);
+});
+
+const freshProcess = () => {
+  vi.resetModules();
+  return import("./FirstAgentWelcome");
+};
+
+const unreadableAndUnwritable = () => {
+  const get = Storage.prototype.getItem;
+  const set = Storage.prototype.setItem;
+  const reads = vi
+    .spyOn(Storage.prototype, "getItem")
+    .mockImplementation(function (this: Storage, key) {
+      if (key.includes("bestie-welcome-kept")) throw new Error("unreadable");
+      return get.call(this, key);
+    });
+  const writes = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(function (this: Storage, key, value) {
+      if (key.includes("bestie-welcome-")) throw new Error("full");
+      return set.call(this, key, value);
+    });
+  return () => {
+    reads.mockRestore();
+    writes.mockRestore();
+  };
+};
+
+it("keeps a saved protection when it can't be read now and a check that it could be saved fails", async () => {
+  expect(keepBestie(scope, agent, dm)).toBe(true);
+  const restore = unreadableAndUnwritable();
+  const process = await freshProcess();
+  expect(process.canKeepBestie(scope, agent)).toBe(false);
+  restore();
+  const restarted = await freshProcess();
+  expect(restarted.bestieKept(scope, agent)).toBe(true);
+});
+
+it("takes a protection it can't read for kept", async () => {
+  expect(keepBestie(scope, agent, dm)).toBe(true);
+  const restore = unreadableAndUnwritable();
+  const process = await freshProcess();
+  expect(process.bestieKept(scope, agent)).toBe(true);
+  restore();
 });
