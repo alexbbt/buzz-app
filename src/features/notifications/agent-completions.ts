@@ -37,7 +37,7 @@ export function completionTarget(
     ...(messageId ? { messageId } : {}),
     // A page may claim the thread, as it may a link to it.
     ...(work.thread && messageId
-      ? { threadRootId: work.threadRootId, messageLink: true as const }
+      ? { threadRootId: work.threadRootId, messageLink: "thread" as const }
       : {}),
   };
 }

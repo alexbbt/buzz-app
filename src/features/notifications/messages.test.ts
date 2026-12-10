@@ -615,7 +615,7 @@ it.each([
     h.click();
     expect(h.navigation.navigation.snapshot().entry.target).toMatchObject(
       category === "thread"
-        ? { messageId: row.id, threadRootId: root.id, messageLink: true }
+        ? { messageId: row.id, threadRootId: root.id, messageLink: "thread" }
         : { messageId: row.id },
     );
   },

@@ -1071,7 +1071,7 @@ export function ChannelInventory({
         ...(messageId ? { messageId } : {}),
         // A page may claim the thread, as it may a link to it.
         ...(messageId && threadRootId
-          ? { threadRootId, messageLink: true }
+          ? { threadRootId, messageLink: "thread" as const }
           : {}),
         scope: {
           viewer,

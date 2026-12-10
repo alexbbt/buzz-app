@@ -630,7 +630,9 @@ function CommunitySearch({
       channelId,
       ...(messageId ? { messageId } : {}),
       // A page may claim the thread, as it may a link to it.
-      ...(messageId && threadRootId ? { threadRootId, messageLink: true } : {}),
+      ...(messageId && threadRootId
+        ? { threadRootId, messageLink: "thread" as const }
+        : {}),
     });
   };
   const views =

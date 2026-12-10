@@ -8,9 +8,18 @@ import type { PagesReader } from "./service";
 
 type ConversationTarget = Extract<OpenTarget, { kind: "conversation" }>;
 
+type Route = NonNullable<ReturnType<PagesReader["snapshot"]>[number]["route"]>;
+const claimsThreadOpen = (route: Route | undefined) =>
+  !!route?.resolveMessageLink && route.offerThreadOpens === true;
+
 /** Whether a page may claim a message link when it is offered one. */
 export const claimsMessageLinks = (pages: PagesReader) =>
   pages.snapshot().some((page) => page.route?.resolveMessageLink);
+
+/** Whether a page may claim a thread the viewer opens, which only pages that
+ * opt in with `offerThreadOpens` are offered. */
+export const claimsThreadOpens = (pages: PagesReader) =>
+  pages.snapshot().some((page) => claimsThreadOpen(page.route));
 
 export async function offerMessageLink(
   pages: PagesReader,
@@ -22,6 +31,8 @@ export async function offerMessageLink(
   resolve: (target: OpenTarget) => boolean,
 ) {
   const { channelId, messageId, scope } = target;
+  // A thread the viewer opened goes only to pages that asked for one.
+  const threadOpen = target.messageLink === "thread";
   if (!messageId) return;
   const link = Object.freeze({ channelId, messageId, scope, threadRootId });
   // A provider that does not answer must leave time for ordinary presentation.
@@ -36,7 +47,11 @@ export async function offerMessageLink(
   );
   for (const page of candidates) {
     const route = page.route;
-    if (!route?.resolveMessageLink || !pages.snapshot().includes(page))
+    if (
+      !route?.resolveMessageLink ||
+      (threadOpen && !claimsThreadOpen(route)) ||
+      !pages.snapshot().includes(page)
+    )
       continue;
     if (budget.aborted || performance.now() >= deadline || !live()) return;
     const removed = new AbortController();
@@ -112,12 +127,12 @@ export function threadClaims(
   navigation: Pick<Navigation, "open">,
 ): ThreadClaims {
   return {
-    available: () => claimsMessageLinks(pages),
+    available: () => claimsThreadOpens(pages),
     async offer({ threadRootId, ...link }, live, signal) {
       let claimed = false;
       await offerMessageLink(
         pages,
-        { version: 1, kind: "conversation", ...link },
+        { version: 1, kind: "conversation", ...link, messageLink: "thread" },
         threadRootId,
         live,
         signal,

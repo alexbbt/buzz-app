@@ -266,9 +266,12 @@ Buzz offers an activated message link after it confirms live channel access and
 verifies the message and its thread root. `link` contains `scope`, `channelId`,
 `messageId`, and `threadRootId`. Both message IDs match for a top-level message.
 
-Buzz offers a thread the person chooses to open in the same way: a message's
-replies or reply count in Channels (not its Reply action), the channel
-activity card, Activity and its preview, a notification, and a search result.
+A route that also sets `offerThreadOpens: true` is offered the threads the
+person chooses to open, in the same way: a message's replies or reply count in
+Channels (not its Reply action), the channel activity card, Activity and its
+preview, a notification, and a search result. `offerThreadOpens` must be a
+boolean and requires `resolveMessageLink`. Without it, a page gets only
+activated links, and those threads open in Buzz at once.
 A thread is offered before Buzz draws its sheet or tab, and Activity offers
 its row before opening the row's tab, from the message and root it already
 holds, so a claimed thread opens straight to your page. A reply whose root

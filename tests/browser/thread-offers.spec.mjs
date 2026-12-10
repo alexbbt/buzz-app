@@ -176,6 +176,56 @@ test("a page claims an Activity row's thread before its tab opens", async ({
   await expect(destination(page)).toHaveCount(0);
 });
 
+test.describe("with a page that claims only links", () => {
+  test.use({ enabledPlugins: ["fixture.message-link-only"] });
+
+  test("a page that didn't opt in to thread opens isn't offered them, and still claims a link", async ({
+    page,
+    app,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await open(page, app);
+    const [first, second] = roots(app);
+    // A reply count opens the thread inline at once.
+    await activate(viewThread(page, first));
+    await expect(sheet(page)).toBeVisible();
+    await expect(destination(page)).toHaveCount(0);
+    expect(await offers(page)).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(sheet(page)).toHaveCount(0);
+
+    // An Activity row opens its thread's tab at once.
+    await openPage(page, "Activity");
+    const inbox = page.getByRole("region", { name: "Activity", exact: true });
+    await expect(inbox.getByText("Checking recent activity…")).toHaveCount(0);
+    await inbox
+      .getByRole("list", { name: "Activity", exact: true })
+      .getByRole("listitem")
+      .filter({ hasText: "Unread reply 1" })
+      .getByRole("button", { name: /^Open / })
+      .click();
+    await expect(
+      inbox.getByRole("tablist", { name: "Panel tabs" }).getByRole("tab"),
+    ).toHaveText(["Thread root 1"]);
+    await expect(destination(page)).toHaveCount(0);
+    expect(await offers(page)).toEqual([]);
+
+    // A link to a thread is still offered, and claimed.
+    const url = `buzz://message?channel=alpha&id=${second.id}`;
+    app.append("primary", "beta", `Task thread: <${url}>`);
+    const activity = (await state(page)).entry.id;
+    await page.goBack();
+    await expect
+      .poll(async () => (await state(page)).entry.id)
+      .not.toBe(activity);
+    await expect(inbox).toHaveCount(0);
+    await channel(page, "beta");
+    await activate(page.locator(`[data-channel-timeline] a[href="${url}"]`));
+    await expect(destination(page)).toBeVisible();
+    await expect.poll(() => offers(page)).toEqual([offered(app, second)]);
+  });
+});
+
 test.describe("Side-pane thread placement", () => {
   test.use({ threadPlacement: "side" });
 

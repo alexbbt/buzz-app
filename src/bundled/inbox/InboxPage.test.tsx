@@ -615,7 +615,10 @@ it("previews recent conversations and opens a row directly", async () => {
     scope: h.scope,
     channelId: "room",
     messageId: newest.messageId,
-    ...(newest.rootId && { threadRootId: newest.rootId, messageLink: true }),
+    ...(newest.rootId && {
+      threadRootId: newest.rootId,
+      messageLink: "thread",
+    }),
   });
   fireEvent.click(screen.getByRole("button", { name: "Open Activity" }));
   expect(close).toHaveBeenCalledTimes(2);
@@ -4438,6 +4441,7 @@ it("lets a page claim a thread row before its tab opens, and opens the tab when 
       route: {
         version: 1,
         validate: (params) => params === "board",
+        offerThreadOpens: true,
         resolveMessageLink(link) {
           seen.push(link);
           return claim ? "board" : undefined;
@@ -4496,6 +4500,7 @@ const pendingThreadOffer = async () => {
       route: {
         version: 1,
         validate: (params) => params === "board",
+        offerThreadOpens: true,
         resolveMessageLink(_link, aborted) {
           offer.signal = aborted;
           return new Promise<string>((resolve) => {
@@ -4576,6 +4581,7 @@ it("opens a reply whose thread root is gone in its tab, offering it to no page",
       route: {
         version: 1,
         validate: (params) => params === "board",
+        offerThreadOpens: true,
         resolveMessageLink,
       },
     },
@@ -5682,7 +5688,7 @@ it("mixes hover reactions by time, preserves unread filtering, and opens the exa
     channelId: "room",
     messageId: target.id,
     threadRootId: h.root?.id,
-    messageLink: true,
+    messageLink: "thread",
   });
 });
 

@@ -2823,7 +2823,7 @@ describe("a plugin's wake", () => {
           channelId: channel,
           ...(channelType
             ? {}
-            : { threadRootId: root, messageId: root, messageLink: true }),
+            : { threadRootId: root, messageId: root, messageLink: "thread" }),
         });
         expect(parseOpenTarget(target)).toEqual(target);
         expect(

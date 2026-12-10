@@ -367,7 +367,10 @@ function InboxPreviewCard({
       channelId: item.channelId,
       messageId: item.messageId,
       // A page may claim the thread, as it may a link to it.
-      ...(item.rootId && { threadRootId: item.rootId, messageLink: true }),
+      ...(item.rootId && {
+        threadRootId: item.rootId,
+        messageLink: "thread" as const,
+      }),
     });
   };
   return (

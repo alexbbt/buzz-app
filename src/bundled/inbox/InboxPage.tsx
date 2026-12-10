@@ -1328,7 +1328,7 @@ function InboxList({
                                 ...(item.message.threadRootId
                                   ? {
                                       threadRootId: item.message.threadRootId,
-                                      messageLink: true,
+                                      messageLink: "thread",
                                     }
                                   : {}),
                               });
@@ -1431,7 +1431,7 @@ function InboxList({
                                     messageId: item.messageId,
                                     ...(item.rootId && {
                                       threadRootId: item.rootId,
-                                      messageLink: true,
+                                      messageLink: "thread",
                                     }),
                                   });
                                 // The selected row is the same visit, even when its

@@ -238,6 +238,7 @@ export function ChannelsPage({
   seen,
   focus,
   claimsMessageLinks,
+  claimsThreadOpens,
 }: {
   extensions?: ConversationExtensions | undefined;
   chatMenus?: Conversation["chatMenus"] | undefined;
@@ -262,6 +263,8 @@ export function ChannelsPage({
   /** Whether a page may claim a message link, which it is offered in the
    * link's conversation. */
   claimsMessageLinks?: (() => boolean) | undefined;
+  /** Whether a page may claim a thread the viewer opens here. */
+  claimsThreadOpens?: (() => boolean) | undefined;
 }) {
   const session = useRelayConnection(relay);
   const openSwitcher = useContext(OpenCommunitySwitcher);
@@ -418,6 +421,7 @@ export function ChannelsPage({
           membership={membership}
           seen={seen}
           claimsMessageLinks={claimsMessageLinks}
+          claimsThreadOpens={claimsThreadOpens}
         />
       )}
     </section>
@@ -452,6 +456,7 @@ function ChannelWorkspace({
   membership,
   seen,
   claimsMessageLinks,
+  claimsThreadOpens,
 }: {
   extensions?: ConversationExtensions | undefined;
   chatMenus?: Conversation["chatMenus"] | undefined;
@@ -472,6 +477,7 @@ function ChannelWorkspace({
   focus?: FocusPublisher | undefined;
   seen?: Seen | undefined;
   claimsMessageLinks?: (() => boolean) | undefined;
+  claimsThreadOpens?: (() => boolean) | undefined;
 }) {
   const messageDraft =
     navigation?.target.kind === "page"
@@ -2367,7 +2373,7 @@ function ChannelWorkspace({
         intent !== "reply" &&
         live?.id === channelId &&
         confirmedChannel("thread", live, viewer) &&
-        linkClaims.current?.()
+        threadOpenClaims.current?.()
       ) {
         chosenThread.current = { channelId, messageId, rootId: threadRootId };
         void navigator.open({
@@ -2376,7 +2382,7 @@ function ChannelWorkspace({
           channelId,
           messageId,
           threadRootId,
-          messageLink: true,
+          messageLink: "thread",
           scope: {
             viewer,
             communityOrigin: scope.slice(0, -(viewer.length + 1)),
@@ -2796,12 +2802,14 @@ function ChannelWorkspace({
   const linkTabs = useRef(tabState.tabs);
   const linkThreads = useRef(secondary.inlineThread);
   const linkClaims = useRef(claimsMessageLinks);
+  const threadOpenClaims = useRef(claimsThreadOpens);
   const linkNavigation = useRef(navigation);
   const linkChannel = useRef(cached ? undefined : current);
   useLayoutEffect(() => {
     linkTabs.current = tabState.tabs;
     linkThreads.current = secondary.inlineThread;
     linkClaims.current = claimsMessageLinks;
+    threadOpenClaims.current = claimsThreadOpens;
     linkNavigation.current = navigation;
     linkChannel.current = cached ? undefined : current;
   });

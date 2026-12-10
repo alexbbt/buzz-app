@@ -216,7 +216,10 @@ export function bindMessageNotifications(
               messageId: message.messageId,
               // A page may claim the thread, as it may a link to it.
               ...(attention.rootId
-                ? { threadRootId: attention.rootId, messageLink: true }
+                ? {
+                    threadRootId: attention.rootId,
+                    messageLink: "thread" as const,
+                  }
                 : {}),
             },
           },
