@@ -404,20 +404,16 @@ it("signs in to a community's own server and follows only that server", async ()
 });
 
 it("sends a plugin's community call with that community's server session", async () => {
-  const { root, service } = setup();
+  const { root } = setup();
   const a = await plugin(root);
   publish({ payload: signedIn });
-  vi.mocked(invoke).mockResolvedValue({
-    ...signedIn,
-    authority: peer,
-    revision: "peer-in",
-  });
-  const relay = "wss://team.communities.example";
-  service.forCommunity?.(relay).subscribe(() => {});
-  await vi.waitFor(() =>
-    expect(service.forCommunity?.(relay).snapshot().revision).toBe("peer-in"),
+  // Nothing has watched this community's session: the call reads it first.
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "federated_identity_snapshot"
+      ? { ...signedIn, authority: peer, revision: "peer-in" }
+      : { status: 200, headers: {}, body: "{}" },
   );
-  vi.mocked(invoke).mockResolvedValue({ status: 200, headers: {}, body: "{}" });
+  const relay = "wss://team.communities.example";
   await a.service.request({ path: "/api/list", relay });
   await a.service.request({ path: "/api/list" });
   const requests = vi

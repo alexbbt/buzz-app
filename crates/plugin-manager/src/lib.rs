@@ -142,11 +142,41 @@ pub struct HostGrants {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub device_setting_writes: bool,
 }
+/// The most sign-in servers one grant names: as many as a build trusts.
+const MAX_GRANT_AUTHORITIES: usize = 16;
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct FederatedIdentityGrant {
-    pub authority: String,
+    /// The sign-in servers the plugin may call, by id: `authority` in the
+    /// manifest, one id or a list. A call that names a community goes to the
+    /// listed server for that community; any other goes to the build's first
+    /// server, which must be listed.
+    #[serde(rename = "authority", with = "one_or_many")]
+    pub authorities: Vec<String>,
     pub operations: Vec<AuthenticatedOperation>,
+}
+/// A string or a list of them. One is written back as a string, so a manifest
+/// that names one server reads the same as before lists were accepted.
+mod one_or_many {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Input {
+        One(String),
+        Many(Vec<String>),
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<String>, D::Error> {
+        Ok(match Input::deserialize(input)? {
+            Input::One(value) => vec![value],
+            Input::Many(values) => values,
+        })
+    }
+    pub fn serialize<S: Serializer>(values: &[String], output: S) -> Result<S::Ok, S::Error> {
+        match values {
+            [value] => output.serialize_str(value),
+            values => values.serialize(output),
+        }
+    }
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -468,12 +498,17 @@ impl Manifest {
                 }
             }
             if let Some(grant) = &host.federated_identity {
-                if grant.authority.is_empty()
-                    || grant.authority.len() > 64
-                    || !grant
-                        .authority
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                let mut authorities = std::collections::HashSet::new();
+                if grant.authorities.is_empty()
+                    || grant.authorities.len() > MAX_GRANT_AUTHORITIES
+                    || grant.authorities.iter().any(|authority| {
+                        authority.is_empty()
+                            || authority.len() > 64
+                            || !authority
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                            || !authorities.insert(authority)
+                    })
                 {
                     return Err("Invalid authenticated authority".into());
                 }
@@ -754,7 +789,7 @@ fn bundled_manifests_for(gateway: Option<&gateway::Native>) -> Vec<Manifest> {
         let base = config["apiBasePath"].as_str().expect("API base");
         HostGrants {
             federated_identity: Some(FederatedIdentityGrant {
-                authority: config["id"].as_str().expect("authority").into(),
+                authorities: vec![config["id"].as_str().expect("authority").into()],
                 operations: BUILDERLAB_FI_ROUTES
                     .iter()
                     .map(|route| {

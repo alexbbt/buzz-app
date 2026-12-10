@@ -86,8 +86,9 @@ export type AuthenticatedRequest = Readonly<{
     contentType: string;
   }>;
   /** With the session of this community's sign-in server (`forCommunity`)
-   * instead of the build's Builderlab; native allows only the bundled
-   * Builderlab plugin, and never with `apps`. */
+   * instead of the build's Builderlab, never with `apps`. Native allows the
+   * bundled Builderlab plugin, and any plugin whose grant names that server;
+   * it refuses a community that none of the grant's servers covers. */
   relay?: string;
 }>;
 export interface FederatedIdentity {
@@ -280,9 +281,13 @@ export class FederatedIdentityService
         "Authenticated requests require an active desktop plugin",
       );
     // The account this call started under; native refuses another's token.
+    const target = request.relay ? this.forCommunity(request.relay) : this;
+    // A community's session that nothing has watched yet is still unread.
     const session = (
-      request.relay ? this.forCommunity(request.relay) : this
-    ).snapshot().revision;
+      (request.relay && target.snapshot().status === "restoring"
+        ? await target.recheck?.()
+        : undefined) ?? target.snapshot()
+    ).revision;
     for (let attempt = 0; ; attempt++) {
       const registration = this.registration(owner);
       try {
