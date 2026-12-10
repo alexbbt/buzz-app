@@ -171,6 +171,74 @@ it("reserves a first agent for its community, and adopts the winner without conf
   ).toEqual(["register-agent", "attest-agent"]);
 });
 
+it("keeps the winner an activation names pending, so the same name adopts it instead of registering again", async () => {
+  const h = await fixture();
+  const winner = "cd".repeat(32);
+  h.request.mockResolvedValueOnce(response(registration));
+  await h.remote.provision({ ...provision, firstAgent: true });
+  h.request.mockResolvedValueOnce(
+    response({ status: 12, agent_id: "other", agent_pubkey: winner }),
+  );
+  const adopted = await h.remote
+    .activate({ ...provision, pubkey, auth: proof })
+    .catch((error) => error);
+  expect(adopted).toMatchObject({ pubkey: winner });
+  const sent = h.request.mock.calls.length;
+  await expect(
+    h.client.register(
+      provision.name,
+      provision.signal,
+      vi.fn(),
+      undefined,
+      undefined,
+      undefined,
+      provision.community,
+    ),
+  ).rejects.toMatchObject({ pubkey: winner, request: adopted.request });
+  expect(h.request).toHaveBeenCalledTimes(sent);
+});
+
+it("lets the same name be created in another community once a claim adopted in this one retires the lost request", async () => {
+  const h = await fixture();
+  const elsewhere = "wss://elsewhere.example";
+  h.request.mockRejectedValueOnce(new Error("offline"));
+  await expect(
+    h.remote.provision({ ...provision, firstAgent: true }),
+  ).rejects.toThrow("Retry the same name");
+  h.request.mockResolvedValue(response(registration));
+  await h.remote.retire?.({
+    name: provision.name,
+    community: provision.community,
+  });
+  await expect(
+    h.remote.provision({
+      ...provision,
+      community: elsewhere,
+      firstAgent: true,
+    }),
+  ).resolves.toMatchObject({ pubkey });
+  expect(h.bodies().at(-1)).toMatchObject({ community_url: elsewhere });
+});
+
+it("keeps a retired request's neighbours: another community's lost request is left pending", async () => {
+  const h = await fixture();
+  const elsewhere = "wss://elsewhere.example";
+  h.request.mockRejectedValueOnce(new Error("offline"));
+  await expect(
+    h.remote.provision({
+      ...provision,
+      community: elsewhere,
+      firstAgent: true,
+    }),
+  ).rejects.toThrow("Retry the same name");
+  const kept = pendingFirstAgents();
+  await h.remote.retire?.({
+    name: provision.name,
+    community: provision.community,
+  });
+  expect(pendingFirstAgents()).toEqual(kept);
+});
+
 it("recovers an ordinary creation whose response was lost with its original key, and asks nothing when none is pending", async () => {
   const h = await fixture();
   const recover = { name: "Helper", ...removal };

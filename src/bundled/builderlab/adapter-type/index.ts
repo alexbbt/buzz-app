@@ -10,13 +10,17 @@ import {
   type CreationConfig,
 } from "./Create";
 import type { AgentType } from "../../../features/agents/service";
-import { AdoptExistingAgent } from "../../../features/agents/adopt-existing-agent";
+import {
+  AdoptExistingAgent,
+  rememberAdoption,
+} from "../../../features/agents/adopt-existing-agent";
 import type { RelayData } from "../../../features/relay/service";
 import type { AgentClient } from "../agents/client";
 import {
   clearRegistration,
   pendingOrdinary,
   registrationExpired,
+  retireFirstAgent,
   legacyReadable,
   type RegistrationIntent,
 } from "../agents/registration";
@@ -229,12 +233,16 @@ export function builderlabType(
             ...(agent.picture ? { picture: agent.picture } : {}),
           };
         }),
+      retire: ({ name, community }) => {
+        const { target, subject } = scope();
+        retireFirstAgent(target, subject, name.trim(), community);
+      },
       release: ({ pubkey }) => {
         const saved = identity(pubkey);
         if (saved?.registration && !saved.first)
           clearRegistration(saved.registration);
       },
-      activate: ({ pubkey, auth, community, config, signal }) =>
+      activate: ({ pubkey, name, auth, community, config, signal }) =>
         pinned(signal, async (signal) => {
           await session.ensureSignedIn(signal);
           const saved = identity(pubkey);
@@ -251,8 +259,28 @@ export function builderlabType(
           try {
             await client.activate(pubkey, auth, community, signal);
           } catch (error) {
-            if (saved?.registration && error instanceof AdoptExistingAgent)
+            if (saved?.registration && error instanceof AdoptExistingAgent) {
+              // Kept until the winner is adopted, so the same name adopts it
+              // instead of registering another agent, once the dialog that
+              // saw the winner is gone. While it can't be saved, the request
+              // stays to be replayed.
+              const { target, subject } = scope();
+              if (
+                !rememberAdoption(
+                  [target, subject, name.trim(), community],
+                  error.pubkey,
+                  saved.registration.key,
+                )
+              )
+                throw new Error(
+                  "Could not save the existing agent to adopt. Retry setup in Agents.",
+                );
               clearRegistration(saved.registration);
+              throw new AdoptExistingAgent(
+                error.pubkey,
+                saved.registration.key,
+              );
+            }
             throw error;
           }
           if (saved?.first) {

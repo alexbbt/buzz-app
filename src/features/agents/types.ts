@@ -1363,6 +1363,11 @@ export type RemoteAgentType = Readonly<{
    * needs, goes while it still holds that request's key. A record that holds
    * another key stays, and a first agent's request then waits for it. */
   release?(input: Readonly<{ pubkey: string }>): void;
+  /** Retires the first agent's request saved for `name` in `community`, which
+   * may have registered without its response arriving, once that community's
+   * first agent was adopted from another device's claim instead. It names no
+   * agent to wait for, so nothing is left to keep it pending. */
+  retire?(input: Readonly<{ name: string; community: string }>): void;
   /** Hands over the owner's attestation (NIP-OA), which the agent attaches to
    * what it signs. The provider publishes its profile with the name and
    * picture it was made with, and starts it. For a first agent that lost the

@@ -462,6 +462,32 @@ it("opens the agent another device claimed, even if it appears only on a later r
   expect(welcomedChat(scope, pollen)).toBe(claim.channel);
 });
 
+it("retires the lost first-agent request once the claim of another device is chosen", async () => {
+  const type = welcomeType(async () => claim);
+  const retire = vi.fn();
+  Object.assign(type.remote, { retire });
+  const f = fixture(async () => {}, [], "hosted", [type]);
+  appearsOnRead(f, 1);
+  f.mount();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Create an agent" }));
+  await screen.findByRole(
+    "alertdialog",
+    { name: "Use Pollen as your bestie?" },
+    slow,
+  );
+  expect(retire).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Use as bestie" }));
+  await waitFor(() =>
+    expect(retire).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: FIRST_AGENT_NAME,
+        community: "wss://community.example",
+      }),
+    ),
+  );
+});
+
 it("doesn't report an adopted claim as remembered when its greeted DM can't be saved, and a retry reuses the claim without creating anything", async () => {
   const type = welcomeType(async () => claim);
   const f = fixture(async () => {}, [], "hosted", [type]);

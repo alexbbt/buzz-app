@@ -111,6 +111,7 @@ export function BestieChooser({
       await chooseDefaultAgent(session, scope, pubkey);
       if (adopting.current?.pubkey === pubkey)
         completeAdoption(adopting.current);
+      if (reservation.current.agent === pubkey) retireLostRequest();
       setCreated("");
       setRemote(undefined);
     } catch (reason) {
@@ -149,6 +150,16 @@ export function BestieChooser({
     } finally {
       setRefreshing(false);
     }
+  };
+  /** Its agent adopted, the first agent's request this device may have lost
+   * for the same community no longer waits on anything. */
+  const retireLostRequest = () => {
+    if (!community) return;
+    for (const { remote } of types)
+      remote?.retire?.({
+        name: FIRST_AGENT_NAME,
+        community: wssOrigin(community),
+      });
   };
   /** The agent another device already started onboarding, and whether it is
    * available here yet. */

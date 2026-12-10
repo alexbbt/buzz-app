@@ -188,6 +188,22 @@ export function pendingFirstAgent(
   return pending && { community: pending.community };
 }
 
+/** Retires the first agent's request saved for `name` in `community`, with
+ * the ordinary copy the Stable build reads while it holds that request's key:
+ * its agent was adopted from another device's claim. Another community's
+ * request, and a different request for the name, are left alone. */
+export function retireFirstAgent(
+  target: string,
+  subject: string,
+  name: string,
+  community: string,
+) {
+  const pending = firstAgentIntents(target, subject, name).find(
+    (item) => item.community === community,
+  );
+  if (pending) clearRegistration(pending.intent);
+}
+
 /** The community whose first agent's request holds the ordinary slot of this
  * name, as its copy for the Stable build. An ordinary creation of the name
  * elsewhere would replay that request's key, which names another community's
