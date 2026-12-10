@@ -60,17 +60,26 @@ export type Reminders = Readonly<{
   subscribe(listener: () => void): () => void;
   refresh(): Promise<void>;
   /** Saves `target`, due at `notBefore` (unix seconds) or undated when it is
-   * undefined. Keeps the arguments existing callers pass, so `label` comes last. */
+   * undefined, and resolves with the new item's id. Keeps the arguments
+   * existing callers pass, so `label` comes last. */
   create(
     target: ReminderTarget,
     notBefore?: number,
     note?: string,
     label?: string,
-  ): Promise<void>;
+  ): Promise<string>;
   /** Makes a reminder pending at this due time, or undated when undefined. */
   snooze(id: string, notBefore: number | undefined): Promise<void>;
   /** Moves a reminder to another label, or to none when undefined. */
   relabel(id: string, label: string | undefined): Promise<void>;
+  /** Files a pending, unlabeled item under a suggested label, and gives it a
+   * suggested due time while it has none, in one write. Writes nothing once
+   * the item is closed or has a label, so a suggestion that arrives late
+   * never overrides the user. */
+  suggest(
+    id: string,
+    suggestion: Readonly<{ label: string; notBefore?: number }>,
+  ): Promise<void>;
   complete(id: string): Promise<void>;
   cancel(id: string): Promise<void>;
   /** Makes a done or cancelled reminder pending again, without a due time. */
@@ -247,15 +256,19 @@ export function createReminders(options: {
   const queues = new Map<string, Promise<void>>();
   function replace(
     id: string,
-    next: (current: Reminder) => Omit<ReminderIntent, "d" | "createdAt">,
+    next: (
+      current: Reminder,
+    ) => Omit<ReminderIntent, "d" | "createdAt"> | undefined,
   ) {
     const run = (queues.get(id) ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
         const current = heads.get(id);
         if (!current) throw new Error("Reminder not found");
+        const intent = next(current);
+        if (!intent) return;
         await write({
-          ...next(current),
+          ...intent,
           d: id,
           createdAt: Math.max(now(), current.createdAt + 1),
         });
@@ -366,9 +379,10 @@ export function createReminders(options: {
       loading = read;
       return loading;
     },
-    create: (target, notBefore, note, label) =>
-      write({
-        d: randomD(),
+    async create(target, notBefore, note, label) {
+      const d = randomD();
+      await write({
+        d,
         createdAt: now(),
         ...(notBefore !== undefined ? { notBefore } : {}),
         content: {
@@ -377,7 +391,9 @@ export function createReminders(options: {
           status: "pending",
           ...(label !== undefined ? { label } : {}),
         },
-      }),
+      });
+      return d;
+    },
     snooze: (id, notBefore) =>
       replace(id, (current) => ({
         ...(notBefore !== undefined ? { notBefore } : {}),
@@ -397,6 +413,16 @@ export function createReminders(options: {
               content: content(current, current.status, label),
             },
       ),
+    suggest: (id, { label, notBefore }) =>
+      replace(id, (current) => {
+        if (current.status !== "pending" || current.label !== undefined)
+          return undefined;
+        const due = current.notBefore ?? notBefore;
+        return {
+          ...(due !== undefined ? { notBefore: due } : {}),
+          content: content(current, "pending", label),
+        };
+      }),
     restore: (id) =>
       replace(id, (current) => ({
         content: content(current, "pending", current.label),

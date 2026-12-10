@@ -25,10 +25,13 @@ export function RemindDialog({
   message,
   session,
   close,
+  onSaved,
 }: {
   message: ChannelMessage;
   session: RelaySession;
   close(): void;
+  /** Runs after a new save lands, with its id. */
+  onSaved?: (id: string) => void;
 }) {
   const fields = useRef<HTMLDivElement>(null);
   const [when, setWhen] = useState(TIME_PRESETS[0]?.label ?? "custom");
@@ -57,7 +60,14 @@ export function RemindDialog({
         await Promise.all(
           saved.map(({ id }) => reminders.snooze(id, notBefore)),
         );
-      else await reminders.create(messageTarget(message), notBefore, note);
+      else {
+        const id = await reminders.create(
+          messageTarget(message),
+          notBefore,
+          note,
+        );
+        onSaved?.(id);
+      }
       close();
     } catch {
       setError("The reminder could not be saved. Try again.");

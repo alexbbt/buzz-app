@@ -228,6 +228,28 @@ describe("reminder writes and reconciliation", () => {
     ]);
   });
 
+  it("applies a suggestion once, in one write, and never over the user's label", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 100_000 });
+    const h = harness();
+    await h.model.capability.refresh();
+    const id = await h.model.capability.create(target);
+    expect(h.signed[0]?.d).toBe(id);
+    await h.model.capability.suggest(id, { label: "reply", notBefore: 700 });
+    expect(h.signed[1]).toMatchObject({
+      d: id,
+      notBefore: 700,
+      content: { status: "pending", label: "reply" },
+    });
+    await h.model.capability.suggest(id, { label: "bookmark" });
+    expect(h.signed).toHaveLength(2);
+    const dated = await h.model.capability.create(target, 900);
+    await h.model.capability.suggest(dated, {
+      label: "bookmark",
+      notBefore: 1,
+    });
+    expect(h.signed[3]).toMatchObject({ notBefore: 900 });
+  });
+
   it("restores a dismissed item as undated and pending", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: 100_000 });
     const h = harness([wire("e0", 90, "cancelled", "r1", "reply")]);

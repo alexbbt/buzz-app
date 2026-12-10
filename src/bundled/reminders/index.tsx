@@ -21,6 +21,9 @@ import {
 import { RemindDialog } from "./RemindDialog";
 import { RemindersPage } from "./RemindersPage";
 import { SaveToggle } from "./SaveToggle";
+import { suggestFor } from "./suggest";
+import type { Decisions } from "../../features/decisions/service";
+import type { ChannelMessage } from "../../features/relay/contracts";
 import styles from "./Reminders.module.css";
 import { noState, noSubscribe, scopeOf, useReminders } from "./react";
 
@@ -257,6 +260,49 @@ export const apply: PluginModule["apply"] = (ctx) => {
     ),
   });
 
+  // Saves are filed by the decisions provider while one can answer; without
+  // one, or when it fails, they stay unlabeled under All. Not in `inject`,
+  // where a device without a provider would fail its startup.
+  let decisions: Decisions | undefined;
+  ctx.inject(["decisions", "decisionsAnswerable"], (scope) => {
+    scope.effect(() => {
+      decisions = scope.decisions;
+      return () => {
+        decisions = undefined;
+      };
+    });
+  });
+  /** Files a new save under the suggested label, written after the save so
+   * saving never waits on the model. */
+  const file =
+    (session: RelaySession, message: ChannelMessage) => (id: string) => {
+      const reminders = session.reminders;
+      const item = reminders?.snapshot().reminders.find((r) => r.id === id);
+      if (!decisions || !reminders || !item) return;
+      const connection = relay.snapshot();
+      void suggestFor(decisions, {
+        content: message.content,
+        own: message.authorId === session.viewer,
+        dated: item.notBefore !== undefined,
+        community:
+          connection.session === session ? connection.origin : undefined,
+      })
+        .then((suggestion) => suggestion && reminders.suggest(id, suggestion))
+        .catch(() => {
+          // The save stands unlabeled; the user can still file it by hand.
+        });
+    };
+  function SaveAction(props: Parameters<typeof SaveToggle>[0]) {
+    return (
+      <SaveToggle {...props} onSaved={file(props.session, props.message)} />
+    );
+  }
+  function RemindAction(props: Parameters<typeof RemindDialog>[0]) {
+    return (
+      <RemindDialog {...props} onSaved={file(props.session, props.message)} />
+    );
+  }
+
   /** A saved message's mark: an alarm while it has a due time. */
   function Marker({
     message,
@@ -330,7 +376,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
     matches: (_message, session) => !!session.reminders,
     pressed: isSaved,
     subscribe: subscribeSaved,
-    component: SaveToggle,
+    component: SaveAction,
     marker: Marker,
   });
 
@@ -340,6 +386,6 @@ export const apply: PluginModule["apply"] = (ctx) => {
     group: "primary",
     icon: () => <AlarmIcon size={16} aria-hidden="true" />,
     matches: (_message, session) => !!session.reminders,
-    component: RemindDialog,
+    component: RemindAction,
   });
 };

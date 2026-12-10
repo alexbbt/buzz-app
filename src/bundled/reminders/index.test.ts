@@ -94,6 +94,7 @@ function mount(notifications?: unknown) {
     pages: { register: vi.fn() },
     navigation: {},
     conversation: { registerMessageAction: vi.fn() },
+    inject: vi.fn(),
     effect: (body: () => () => void) => void stop.push(body()),
   };
   apply(ctx as unknown as Parameters<typeof apply>[0]);

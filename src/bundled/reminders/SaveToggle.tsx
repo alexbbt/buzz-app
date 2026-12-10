@@ -11,10 +11,13 @@ export function SaveToggle({
   message,
   session,
   close,
+  onSaved,
 }: {
   message: ChannelMessage;
   session: RelaySession;
   close(): void;
+  /** Runs after a new save lands, with its id. */
+  onSaved?: (id: string) => void;
 }) {
   const [failed, setFailed] = useState<"save" | "remove">();
   const [pending, setPending] = useState(false);
@@ -26,7 +29,11 @@ export function SaveToggle({
     try {
       if (saved?.length)
         await Promise.all(saved.map(({ id }) => reminders.cancel(id)));
-      else await reminders.create(messageTarget(message));
+      else {
+        // Awaited first: an optional call skips its arguments when unset.
+        const id = await reminders.create(messageTarget(message));
+        onSaved?.(id);
+      }
       close();
     } catch {
       setFailed(saved?.length ? "remove" : "save");
