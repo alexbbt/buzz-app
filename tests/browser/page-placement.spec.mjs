@@ -164,59 +164,14 @@ test("pinned pages reorder by dragging and offer Unpin with the move actions", a
     name: "More actions for Agents",
   });
   await agentsMenuTrigger.press("Enter");
-  await page
-    .getByRole("menuitem", { name: "Unpin", exact: true })
-    .press("Enter");
-  await expect(agents).toHaveAttribute("aria-current", "page");
-  await expect(agentsMenuTrigger).toBeFocused();
-  await agentsMenuTrigger.press("Enter");
   const agentsMenu = page.getByRole("menu", { name: "Actions for Agents" });
-  await expect(agentsMenu).toBeVisible();
+  await expect(
+    agentsMenu.getByRole("menuitem", { name: "Unpin", exact: true }),
+  ).toHaveAttribute("aria-disabled", "true");
+  await expect(agents).toHaveAttribute("aria-current", "page");
   await page.keyboard.press("Escape");
   await expect(agentsMenu).toBeHidden();
   await expect(agentsMenuTrigger).toBeFocused();
-});
-
-test("the divider appears when a pinned plugin is dragged in the full list", async ({
-  page,
-  app,
-}) => {
-  await page.goto(app.origin);
-  await openPage(page, "Messages");
-  const pages = page.getByRole("navigation", { name: "Pages", exact: true });
-  const agents = pages.getByRole("button", { name: "Agents", exact: true });
-  const seeAll = page.getByRole("button", { name: /^See all in Plugins/ });
-  await expect(agents).toBeVisible();
-  await expect(seeAll).toBeHidden();
-  const grip = page.getByRole("separator", { name: /^Resize Plugins/ });
-  await grip.press("ArrowUp");
-  await expect(pages.locator("[data-card-clipped]")).toHaveCount(1);
-  await expect(
-    page.getByRole("button", { name: "Back from Plugins" }),
-  ).toHaveCount(0);
-  await seeAll.click();
-  const back = page.getByRole("button", { name: "Back from Plugins" });
-  await expect(back).toBeFocused();
-  await pages.getByRole("button", { name: /^Pin / }).press("Enter");
-  const divider = pages.getByRole("separator", {
-    name: "Pinned and unpinned plugins",
-  });
-  await expect(divider).toHaveCount(0);
-  await agents.click({ trial: true });
-  const pinned = await agents.boundingBox();
-  if (!pinned) throw new Error("Expected a pinned Agents row");
-  const rowX = pinned.x + pinned.width / 2;
-  const rowY = pinned.y + pinned.height / 2;
-  await page.mouse.move(rowX, rowY);
-  await page.mouse.down();
-  await page.mouse.move(rowX, rowY + 10);
-  await expect(divider).toBeVisible();
-  await divider.hover();
-  await expect(pages.locator('[data-edge="after"]')).toBeVisible();
-  await page.mouse.up();
-  await expect(
-    pages.getByRole("button", { name: "Pin Agents", exact: true }),
-  ).toBeAttached();
 });
 
 test("See all fills the sidebar with pinned and unpinned plugin pages", async ({
@@ -247,6 +202,42 @@ test("See all fills the sidebar with pinned and unpinned plugin pages", async ({
   const seeAll = page.getByRole("button", { name: /^See all in Plugins/ });
   const grip = page.getByRole("separator", { name: /^Resize Plugins/ });
 
+  await expect(grip).toHaveAttribute("aria-valuemin", "1");
+  await expect(grip).toHaveAttribute("aria-valuenow", "2");
+  const pluginActions = page.getByRole("button", {
+    name: "More actions for Plugins",
+  });
+  await pluginActions.press("Enter");
+  const actionsMenu = page.getByRole("menu", {
+    name: "More actions for Plugins",
+  });
+  const filterAction = actionsMenu.getByRole("menuitem", {
+    name: "Filter",
+    exact: true,
+  });
+  await filterAction.press("ArrowRight");
+  const filter = page.getByRole("menu", { name: "Filter Plugins" });
+  await expect(
+    filter.getByRole("menuitemradio", { name: /days?$/ }),
+  ).toHaveCount(0);
+  await filter
+    .getByRole("menuitemradio", { name: "1 item", exact: true })
+    .press("Enter");
+  await expect(row("Reminders")).toHaveCount(0);
+  await expect(grip).toHaveAttribute("aria-valuenow", "1");
+  await filterAction.press("ArrowRight");
+  await filter.getByRole("menuitemradio", { name: "Custom…" }).press("Enter");
+  const custom = page.getByRole("dialog", { name: "Custom filter" });
+  await expect(custom.getByRole("combobox")).toHaveCount(0);
+  const items = custom.getByRole("spinbutton", { name: "Items" });
+  await items.fill("0");
+  await custom.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(custom.getByRole("alert")).toBeVisible();
+  await items.fill("2");
+  await custom.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(custom).toHaveCount(0);
+  await expect(grip).toHaveAttribute("aria-valuenow", "2");
+
   await expect(row("Reminders")).toBeVisible();
   await expect(row("Agents")).toHaveCount(0);
   await grip.hover();
@@ -276,6 +267,8 @@ test("See all fills the sidebar with pinned and unpinned plugin pages", async ({
   await grip.press("ArrowUp");
   await expect(row("Drafts & sent")).toBeVisible();
   await expect(row("Reminders")).toHaveCount(0);
+  await grip.press("ArrowUp");
+  await expect(grip).toHaveAttribute("aria-valuenow", "1");
   await grip.press("ArrowDown");
   await expect(row("Reminders")).toBeVisible();
 
@@ -440,35 +433,24 @@ test("See all saves the order of unpinned pages without pinning them", async ({
   await expect(
     pages.getByRole("button", { name: "Pin Reminders", exact: true }),
   ).toBeAttached();
-  const separator = pages.getByRole("separator", {
-    name: "Pinned and unpinned plugins",
-  });
-  await expect(separator).toBeVisible();
+  await expect(
+    pages.getByRole("separator", { name: "Pinned and unpinned plugins" }),
+  ).toHaveCount(0);
   const drafts = pages.getByRole("button", {
     name: "Drafts & sent",
     exact: true,
   });
-  await agents.click({ trial: true });
-  const expectInsertion = () =>
-    expect(pages.locator('[data-edge="before"]')).toBeVisible();
-  await dragBetween(page, agents, drafts, expectInsertion);
-  await expect(order).toHaveText(["Agents", "Drafts & sent", "Reminders"]);
+  await dragBetween(page, agents, drafts);
+  await page.clock.runFor(100);
+  await dragBetween(page, drafts, agents);
+  await page.clock.runFor(100);
+  await expect(order).toHaveText(["Drafts & sent", "Agents", "Reminders"]);
   await expect(
-    pages.getByRole("button", { name: "Unpin Agents", exact: true }),
+    pages.getByRole("button", { name: "Unpin Drafts & sent", exact: true }),
   ).toBeAttached();
-  await dragBetween(page, reminders, separator, expectInsertion);
-  await expect(
-    pages.getByRole("button", { name: "Unpin Reminders", exact: true }),
-  ).toBeAttached();
-  const activity = pages.getByRole("button", { name: /^Activity/ });
-  await dragBetween(page, agents, activity, expectInsertion);
   await expect(
     pages.getByRole("button", { name: "Pin Agents", exact: true }),
   ).toBeAttached();
-  await expect(order).toHaveText(["Drafts & sent", "Reminders", "Agents"]);
-  await page.clock.runFor(100);
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(order).toHaveText(["Agents", "Drafts & sent", "Reminders"]);
 });
 
 test("the narrow full Plugins view returns focus to See all", async ({
@@ -484,6 +466,9 @@ test("the narrow full Plugins view returns focus to See all", async ({
   await page
     .getByRole("button", { name: "Show navigation", exact: true })
     .click();
+  await expect(
+    page.getByRole("separator", { name: "Resize Plugins" }),
+  ).toHaveAttribute("aria-valuenow", "1");
   const trigger = page.getByRole("button", { name: /^See all in Plugins/ });
   await trigger.press("Enter");
   const back = page.getByRole("button", { name: "Back from Plugins" });

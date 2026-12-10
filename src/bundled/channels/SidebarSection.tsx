@@ -211,8 +211,18 @@ function SidebarSectionView({
   const displayChoice =
     iconView && heightScope ? { value: display, set: setDisplay } : undefined;
   // View choices stay reachable when the card's own actions are hidden.
-  const viewChoices = !!(sort || unreadsFirstChoice || filter || displayChoice);
+  const subnav = useSidebarSubnav();
+  const inSubnav = subnav?.card === sectionKey;
   const plugins = useContext(PluginsSidebarContext);
+  const pinRange = isPluginsSection ? plugins.pinRange : undefined;
+  const pluginFilter = !!pinRange?.total && !inSubnav;
+  const viewChoices = !!(
+    sort ||
+    unreadsFirstChoice ||
+    filter ||
+    displayChoice ||
+    pluginFilter
+  );
   const managePlugins = isPluginsSection ? plugins.manage : undefined;
   const showMenu = !hideMoreActions || viewChoices || !!managePlugins;
   if (!showMenu && menuOpen) setMenuOpen(false);
@@ -235,34 +245,38 @@ function SidebarSectionView({
       setRemoving(false);
     }
   };
-  const subnav = useSidebarSubnav();
-  const inSubnav = subnav?.card === sectionKey;
   const rows = typeof children === "function" ? children(inSubnav) : children;
   const workspace = sectionKey.startsWith("group:");
   const filteredCount = workspace ? (hiddenChannels?.rows.length ?? 0) : 0;
   const filterActive =
     workspace && (!!filter?.unreads || filter?.days !== undefined);
   const rowLimit =
-    workspace && filter && sizing
-      ? (() => {
-          const [size, resize] = sizing;
-          const total = channelCount ?? 0;
-          const savedLimit = size !== FULL_CARD_SIZE ? size : undefined;
-          const active =
-            size !== FULL_CARD_SIZE &&
-            (size !== undefined || total > DEFAULT_CARD_SIZE);
-          return {
-            count: savedLimit ?? (active ? DEFAULT_CARD_SIZE : undefined),
-            active,
-            change: async (next?: number) => {
-              // A row count is a device setting. Clear the shared content filter
-              // with its existing All value before applying the local limit.
-              if (filterActive) await filter.change(undefined);
-              resize(next ?? FULL_CARD_SIZE);
-            },
-          };
-        })()
-      : undefined;
+    pluginFilter && pinRange
+      ? {
+          count: pinRange.count,
+          active: pinRange.count < pinRange.total,
+          change: async (count?: number) => pinRange.resizeCount(count),
+        }
+      : workspace && filter && sizing
+        ? (() => {
+            const [size, resize] = sizing;
+            const total = channelCount ?? 0;
+            const savedLimit = size !== FULL_CARD_SIZE ? size : undefined;
+            const active =
+              size !== FULL_CARD_SIZE &&
+              (size !== undefined || total > DEFAULT_CARD_SIZE);
+            return {
+              count: savedLimit ?? (active ? DEFAULT_CARD_SIZE : undefined),
+              active,
+              change: async (next?: number) => {
+                // A row count is a device setting. Clear the shared content filter
+                // with its existing All value before applying the local limit.
+                if (filterActive) await filter.change(undefined);
+                resize(next ?? FULL_CARD_SIZE);
+              },
+            };
+          })()
+        : undefined;
   const moveCard = isPluginsSection && inSubnav ? undefined : move;
   const titleLabel = (
     <span className={styles.sectionLabel}>
@@ -415,35 +429,38 @@ function SidebarSectionView({
           icon={<PlusIcon strokeWidth={2.5} size={15} />}
         />
       )}
-      {customFilterOpen && filter && (
+      {customFilterOpen && (filter || rowLimit) && (
         <SidebarActiveDialog
-          seconds={filter.days === undefined ? undefined : filter.days * 86400}
+          seconds={filter?.days === undefined ? undefined : filter.days * 86400}
           itemLimit={
             rowLimit && {
               count: rowLimit.count,
-              startWithDays: filter.days !== undefined,
+              startWithDays: filter?.days !== undefined,
               apply: async (count) => {
                 try {
                   await rowLimit.change(count);
                 } catch (cause) {
-                  filter.dismissError?.();
+                  filter?.dismissError?.();
                   throw cause;
                 }
               },
             }
           }
-          apply={async (seconds) => {
-            try {
-              await filter.change(seconds / 86400);
-            } catch (cause) {
-              // The dialog shows the failure; drop the card notice
-              // behind it so the error isn't shown twice.
-              filter.dismissError?.();
-              throw cause;
-            }
-          }}
+          apply={
+            filter &&
+            (async (seconds) => {
+              try {
+                await filter.change(seconds / 86400);
+              } catch (cause) {
+                // The dialog shows the failure; drop the card notice
+                // behind it so the error isn't shown twice.
+                filter?.dismissError?.();
+                throw cause;
+              }
+            })
+          }
           close={() => {
-            filter.dismissError?.();
+            filter?.dismissError?.();
             setCustomFilterOpen(false);
           }}
           finalFocus={actionsTrigger}
@@ -672,7 +689,7 @@ function ResizableRows({
         pinRange
           ? () =>
               pinRange.resize(
-                pinRange.size > 0 && !hasOverflow ? 0 : FULL_CARD_SIZE,
+                pinRange.size > 0 && !hasOverflow ? 1 : FULL_CARD_SIZE,
               )
           : toggle
       }

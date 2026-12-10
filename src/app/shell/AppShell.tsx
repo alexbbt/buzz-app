@@ -106,7 +106,6 @@ function AppShellContent({
   reorderPluginPins,
   changePluginPin,
   resizePluginPins,
-  unpinPluginWithUndo,
   managePlugins,
   children,
 }: {
@@ -128,9 +127,6 @@ function AppShellContent({
   changePluginPin?: ((id: string, pinned: boolean) => void) | undefined;
   resizePluginPins?:
     | ((order: readonly string[], shown: readonly string[]) => void)
-    | undefined;
-  unpinPluginWithUndo?:
-    | ((ids: readonly string[]) => (() => void) | undefined)
     | undefined;
   managePlugins?: (() => void) | undefined;
   sidebarAvailable?: boolean;
@@ -304,6 +300,7 @@ function AppShellContent({
       .filter(({ key }) => !pinnedKeys.has(key))
       .sort((a, b) => rank(a.pluginId) - rank(b.pluginId));
     const allPages = [...pins, ...overflow];
+    const pluginOrder = [...new Set(allPages.map(({ pluginId }) => pluginId))];
     const canResizePins = !!resizePluginPins && !!pluginPins;
     const pinControls =
       pluginPins && changePluginPin && reorderPluginPins
@@ -323,7 +320,6 @@ function AppShellContent({
           showPinButtons={full}
           reorderOverflow={full ? savePluginOverflowOrder : undefined}
           pinControls={pinControls}
-          unpinWithUndo={unpinPluginWithUndo}
         />
       </nav>
     );
@@ -345,14 +341,15 @@ function AppShellContent({
             ? {
                 size: pins.length,
                 resize: (size) =>
-                  resizePluginPins(
-                    [...new Set(allPages.map(({ pluginId }) => pluginId))],
-                    [
-                      ...new Set(
-                        allPages.slice(0, size).map(({ pluginId }) => pluginId),
-                      ),
-                    ],
-                  ),
+                  resizePluginPins(pluginOrder, [
+                    ...new Set(
+                      allPages.slice(0, size).map(({ pluginId }) => pluginId),
+                    ),
+                  ]),
+                count: new Set(pins.map(({ pluginId }) => pluginId)).size,
+                total: pluginOrder.length,
+                resizeCount: (count) =>
+                  resizePluginPins(pluginOrder, pluginOrder.slice(0, count)),
               }
             : undefined,
         }}
@@ -371,7 +368,6 @@ function AppShellContent({
     changePluginPin,
     resizePluginPins,
     overflowOrder,
-    unpinPluginWithUndo,
     managePlugins,
   ]);
   return (

@@ -5,5 +5,13 @@ export const PluginsSidebarContext = createContext<{
   manage?: (() => void) | undefined;
   fullList?: ReactNode;
   hasOverflow?: boolean | undefined;
-  pinRange?: { size: number; resize: (size: number) => void } | undefined;
+  pinRange?:
+    | {
+        size: number;
+        resize: (size: number) => void;
+        count: number;
+        total: number;
+        resizeCount: (count?: number) => void;
+      }
+    | undefined;
 }>({});

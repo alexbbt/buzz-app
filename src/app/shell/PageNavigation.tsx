@@ -16,7 +16,6 @@ import {
   PinIcon,
 } from "../../shared/design-system/icons";
 import { DropLine } from "../../shared/design-system/ui/DropLine";
-import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import {
   ContextMenuRoot,
@@ -69,7 +68,6 @@ export function PageNavigation({
   showPinButtons = false,
   reorderOverflow,
   pinControls,
-  unpinWithUndo,
 }: {
   pages: readonly RegisteredPage[];
   selected: string;
@@ -78,9 +76,6 @@ export function PageNavigation({
   previews?: boolean;
   showPinButtons?: boolean;
   reorderOverflow?: ((ids: readonly string[]) => void) | undefined;
-  unpinWithUndo?:
-    | ((ids: readonly string[]) => (() => void) | undefined)
-    | undefined;
   pinControls?:
     | {
         order: readonly string[];
@@ -90,7 +85,6 @@ export function PageNavigation({
     | undefined;
 }) {
   const presentation = usePagePresentation();
-  const notify = useToastNotification();
   const hover = useHoverPointer();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -205,8 +199,6 @@ export function PageNavigation({
     const group = groupFor(page.pluginId);
     const index = group.indexOf(page.pluginId);
     const from = draggedPlugin ? group.indexOf(draggedPlugin) : -1;
-    const crossesBoundary =
-      reorderOverflow && draggedPlugin && groupFor(draggedPlugin) !== group;
     return (
       <PluginPageRow
         key={page.key}
@@ -217,8 +209,7 @@ export function PageNavigation({
         showPinButton={showPinButtons}
         label={label}
         edge={
-          over === page.key &&
-          (crossesBoundary || (from >= 0 && from !== index && index >= 0))
+          over === page.key && from >= 0 && from !== index && index >= 0
             ? from >= 0 && from < index
               ? "after"
               : "before"
@@ -232,6 +223,7 @@ export function PageNavigation({
             ? () => move(page.pluginId, group[index + 1])
             : undefined
         }
+        pinDisabled={pinnedIds.has(page.pluginId) && visiblePins.length === 1}
         togglePin={() =>
           pinControls.change(page.pluginId, !pinnedIds.has(page.pluginId))
         }
@@ -241,25 +233,6 @@ export function PageNavigation({
     );
   });
   if (!pinControls) return rows;
-  if (reorderOverflow && (overflowIds.length > 0 || draggedPlugin)) {
-    const boundary = pages.findIndex(
-      ({ pluginId }) => !pinnedIds.has(pluginId),
-    );
-    rows.splice(
-      boundary < 0 ? rows.length : boundary,
-      0,
-      <PluginPinBoundary
-        key={pinBoundaryId}
-        edge={
-          over === pinBoundaryId
-            ? draggedPlugin && pinnedIds.has(draggedPlugin)
-              ? "after"
-              : "before"
-            : undefined
-        }
-      />,
-    );
-  }
   return (
     <DndContext
       sensors={sensors}
@@ -286,11 +259,8 @@ export function PageNavigation({
             ({ id, node }) => {
               if (node.current?.inert) return false;
               if (!insideViewport) return false;
-              const canCross =
-                !!reorderOverflow && (group === overflowIds || !!unpinWithUndo);
-              if (id === pinBoundaryId) return canCross;
               const target = pluginFor(id);
-              return !!target && (groupFor(target) === group || canCross);
+              return !!target && groupFor(target) === group;
             },
           ),
         });
@@ -304,55 +274,13 @@ export function PageNavigation({
       }}
       onDragCancel={finishDrag}
       onDragEnd={({ active, over }) => {
-        const from = pages.find(({ key }) => key === active.id);
+        const from = pluginFor(active.id);
         finishDrag();
-        if (!from) return;
-        const target = pluginFor(over?.id);
-        const atBoundary = over?.id === pinBoundaryId;
-        const intoOverflow =
-          reorderOverflow &&
-          pinnedIds.has(from.pluginId) &&
-          (atBoundary || (target && !pinnedIds.has(target)));
-        if (intoOverflow) {
-          const undo = unpinWithUndo?.([from.pluginId]);
-          if (!undo) return;
-          const next = [...overflowIds];
-          next.splice(target ? next.indexOf(target) : 0, 0, from.pluginId);
-          reorderOverflow(next);
-          notify(`Unpinned ${presentation(from).label}`, "success", {
-            label: "Undo",
-            onClick: undo,
-          });
-          return;
-        }
-        if (
-          reorderOverflow &&
-          overflowIds.includes(from.pluginId) &&
-          (atBoundary || (target && pinnedIds.has(target)))
-        ) {
-          const next = [...pinControls.order];
-          const index = target ? next.indexOf(target) : -1;
-          next.splice(index < 0 ? next.length : index, 0, from.pluginId);
-          pinControls.reorder(next);
-          return;
-        }
-        move(from.pluginId, target);
+        if (from) move(from, pluginFor(over?.id));
       }}
     >
       {rows}
     </DndContext>
-  );
-}
-
-const pinBoundaryId = "plugin-pin-boundary";
-
-function PluginPinBoundary({ edge }: { edge: "before" | "after" | undefined }) {
-  const { setNodeRef } = useDroppable({ id: pinBoundaryId });
-  return (
-    <div ref={setNodeRef} className="shell-plugin-pin-boundary">
-      <hr aria-label="Pinned and unpinned plugins" />
-      {edge && <DropLine edge={edge} />}
-    </div>
   );
 }
 
@@ -366,6 +294,7 @@ function PluginPageRow({
   edge,
   moveUp,
   moveDown,
+  pinDisabled,
   togglePin,
   children,
 }: {
@@ -378,6 +307,7 @@ function PluginPageRow({
   edge: "before" | "after" | undefined;
   moveUp: (() => void) | undefined;
   moveDown: (() => void) | undefined;
+  pinDisabled: boolean;
   togglePin(): void;
   children(
     listeners: ReturnType<typeof useDraggable>["listeners"],
@@ -410,6 +340,7 @@ function PluginPageRow({
   const actions = (
     <>
       <MenuItem
+        disabled={pinDisabled}
         onClick={() => {
           const trigger = menuTrigger.current;
           const heading = trigger
@@ -486,6 +417,7 @@ function PluginPageRow({
             ref={pinButton}
             data-pin-actions=""
             data-pin-toggle=""
+            disabled={pinDisabled}
             variant="bare"
             size="compact"
             aria-label={`${pinned ? "Unpin" : "Pin"} ${label}`}

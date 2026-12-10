@@ -115,7 +115,7 @@ test.describe("workspace card", () => {
     await expect(showAll).toBeVisible();
 
     let filter = await filterMenu();
-    const first = filter.getByRole("menuitemradio", { name: "First 1 item" });
+    const first = filter.getByRole("menuitemradio", { name: "1 item" });
     await expect(first).toHaveAttribute("aria-checked", "true");
     const day = filter.getByRole("menuitemradio", {
       name: "1 day",
@@ -129,7 +129,7 @@ test.describe("workspace card", () => {
       filter.getByRole("menuitemradio", { name: "All", exact: true }),
     ).toBeFocused();
     await filter
-      .getByRole("menuitemradio", { name: "First 20 items" })
+      .getByRole("menuitemradio", { name: "20 items" })
       .press("ArrowDown");
     await expect(day).toBeFocused();
     await page.keyboard.press("Enter");
@@ -155,9 +155,7 @@ test.describe("workspace card", () => {
     const custom = page.getByRole("dialog", { name: "Custom filter" });
     const unit = custom.getByRole("combobox", { name: "Filter by" });
     await unit.click();
-    await page
-      .getByRole("option", { name: "First items", exact: true })
-      .click();
+    await page.getByRole("option", { name: "Item count", exact: true }).click();
     await custom.getByRole("spinbutton", { name: "Items" }).fill("2");
     await custom.getByRole("button", { name: "Apply", exact: true }).click();
     await expect(custom).toHaveCount(0);
@@ -183,20 +181,20 @@ test.describe("workspace card", () => {
     await expect(
       filter.getByRole("menuitemradio", { name: "Custom (14 days)" }),
     ).toHaveAttribute("aria-checked", "true");
-    await filter.getByRole("menuitemradio", { name: "First 5 items" }).click();
+    await filter.getByRole("menuitemradio", { name: "5 items" }).click();
     await closeFilter();
     await expect(row("willow")).toBeInViewport();
     filter = await filterMenu();
     await expect(
-      filter.getByRole("menuitemradio", { name: "First 5 items" }),
+      filter.getByRole("menuitemradio", { name: "5 items" }),
     ).toHaveAttribute("aria-checked", "true");
-    await filter.getByRole("menuitemradio", { name: "First 1 item" }).click();
+    await filter.getByRole("menuitemradio", { name: "1 item" }).click();
     await closeFilter();
     await expect(resize).toBeVisible();
     await expect(showAll).toBeVisible();
     filter = await filterMenu();
     await expect(
-      filter.getByRole("menuitemradio", { name: "First 1 item" }),
+      filter.getByRole("menuitemradio", { name: "1 item" }),
     ).toHaveAttribute("aria-checked", "true");
     await filter
       .getByRole("menuitemradio", { name: "All", exact: true })

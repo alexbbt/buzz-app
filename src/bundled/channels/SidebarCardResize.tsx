@@ -208,7 +208,7 @@ export function SidebarCardResize({
   filteredCount?: number;
   workspace?: boolean;
   hideGrip?: boolean;
-  /** The grip can reach zero, and stops at whole plugins. */
+  /** The grip stops at whole plugins. */
   resizePins?: boolean;
   /** The full view also includes rows that don't appear in this card. */
   hasOverflow?: boolean | undefined;
@@ -516,7 +516,7 @@ export function SidebarCardResize({
             className={styles.cardResize}
             aria-label={`Resize ${label}`}
             aria-orientation="horizontal"
-            aria-valuemin={count > 0 && !resizePins ? 1 : 0}
+            aria-valuemin={count > 0 ? 1 : 0}
             aria-valuemax={count}
             aria-valuenow={shown}
             aria-valuetext={`${shown} of ${count} ${itemLabel}`}
@@ -582,7 +582,7 @@ export function SidebarCardResize({
               const start = pinned
                 ? (ends[shown - 1] ?? rows.offsetHeight)
                 : rows.offsetHeight;
-              const min = resizePins ? 0 : (ends[0] ?? 0);
+              const min = (resizePins ? pinStops(rows, ends)[0] : ends[0]) ?? 0;
               const max = ends.at(-1) ?? start;
               // Rows sliding under the pointer must not take hover mid-drag. The
               // grip stays hit-testable, so a double-click still lands on it.
@@ -1102,13 +1102,10 @@ function through(ends: readonly number[], end: number) {
 /** A plugin may contribute several adjacent pages, all sharing one pin. */
 function pinStops(list: HTMLElement, ends: readonly number[]) {
   const rows = [...list.querySelectorAll<HTMLElement>("[data-card-row]")];
-  return [
-    0,
-    ...ends.filter((_, index) => {
-      const next = rows[index + 1];
-      return !next || rows[index]?.dataset.pluginId !== next.dataset.pluginId;
-    }),
-  ];
+  return ends.filter((_, index) => {
+    const next = rows[index + 1];
+    return !next || rows[index]?.dataset.pluginId !== next.dataset.pluginId;
+  });
 }
 
 /** The whole-row end closest to a dragged height. */

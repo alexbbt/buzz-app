@@ -24,7 +24,7 @@ export function SidebarActiveDialog({
   finalFocus,
 }: {
   seconds?: number | undefined;
-  apply: (seconds: number) => unknown;
+  apply?: ((seconds: number) => unknown) | undefined;
   itemLimit?:
     | {
         count?: number | undefined;
@@ -46,7 +46,11 @@ export function SidebarActiveDialog({
   const draft = unit === "items" ? itemsDraft : daysDraft;
   const value = Number(draft);
   const max = unit === "items" ? MAX_ITEMS : MAX_DAYS;
-  const valid = Number.isInteger(value) && value >= 1 && value <= max;
+  const valid =
+    draft.trim() !== "" &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= max;
   const submit = async () => {
     if (pending) return;
     if (!valid) {
@@ -61,7 +65,7 @@ export function SidebarActiveDialog({
     setError("");
     try {
       if (unit === "items" && itemLimit) await itemLimit.apply(value);
-      else await apply(value * 86400);
+      else await apply?.(value * 86400);
       close();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -103,7 +107,7 @@ export function SidebarActiveDialog({
           void submit();
         }}
       >
-        {itemLimit && (
+        {itemLimit && apply && (
           <Select
             label="Filter by"
             variant="field"
@@ -113,7 +117,7 @@ export function SidebarActiveDialog({
               {
                 label: "",
                 options: [
-                  { value: "items", label: "First items" },
+                  { value: "items", label: "Item count" },
                   { value: "days", label: "Active in the last" },
                 ],
               },

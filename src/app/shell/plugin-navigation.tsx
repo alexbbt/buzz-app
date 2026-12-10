@@ -37,17 +37,24 @@ export function usePluginNavigation({
     () => orderPages(pages.filter(listsInSidebar)),
     [pages],
   );
-  const pins = useMemo(
-    () =>
-      resolvePluginPins(
-        saved,
-        catalog
-          ?.filter((plugin) => plugin.source === "bundled" && plugin.enabled)
-          .map((plugin) => plugin.manifest.id),
-        sidebarPages,
-      ),
-    [catalog, saved, sidebarPages],
+  const available = useMemo(
+    () => new Set(sidebarPages.map(({ pluginId }) => pluginId)),
+    [sidebarPages],
   );
+  const pins = useMemo(() => {
+    const resolved = resolvePluginPins(
+      saved,
+      catalog
+        ?.filter((plugin) => plugin.source === "bundled" && plugin.enabled)
+        .map((plugin) => plugin.manifest.id),
+      sidebarPages,
+    );
+    const first = sidebarPages[0]?.pluginId;
+    // Earlier versions allowed an empty card. Keep one available plugin in view.
+    return resolved && first && !resolved.some((id) => available.has(id))
+      ? [...resolved, first]
+      : resolved;
+  }, [catalog, saved, sidebarPages, available]);
 
   // Turning a plugin on pins it, wherever it was turned on. Waits for the
   // pages, so pins shown by default are known before any are saved.
@@ -70,13 +77,16 @@ export function usePluginNavigation({
 
   const pin = useCallback(
     (id: string, on: boolean) => {
-      const current = savedPluginPins() ?? pins ?? [];
+      const saved = savedPluginPins() ?? pins ?? [];
+      const current = saved.some((pin) => available.has(pin))
+        ? saved
+        : (pins ?? saved);
       if (on === current.includes(id)) return;
-      savePluginPins(
-        on ? [...current, id] : current.filter((pin) => pin !== id),
-      );
+      const next = on ? [...current, id] : current.filter((pin) => pin !== id);
+      if (!on && !next.some((pin) => available.has(pin))) return;
+      savePluginPins(next);
     },
-    [pins],
+    [available, pins],
   );
   const reorder = useCallback(
     (ids: readonly string[]) => {
@@ -91,7 +101,8 @@ export function usePluginNavigation({
     (order: readonly string[], shown: readonly string[]) => {
       const current = savedPluginPins() ?? pins ?? [];
       const available = new Set(order);
-      const next = [...shown, ...current.filter((id) => !available.has(id))];
+      const visible = shown.length === 0 ? order.slice(0, 1) : shown;
+      const next = [...visible, ...current.filter((id) => !available.has(id))];
       if (
         next.length === current.length &&
         next.every((id, i) => id === current[i])
@@ -100,28 +111,10 @@ export function usePluginNavigation({
       if (savePluginPins(next)) {
         // A row that crosses below the grip stays ahead of the existing
         // overflow, so reversing the gesture brings back the same row.
-        savePluginOverflowOrder(order.slice(shown.length));
+        savePluginOverflowOrder(order.slice(visible.length));
       }
     },
     [pins],
   );
-  const unpinWithUndo = useCallback(
-    (ids: readonly string[]) => {
-      const current = savedPluginPins() ?? pins ?? [];
-      const removed = new Set(ids);
-      const remaining = current.filter((id) => !removed.has(id));
-      if (remaining.length === current.length || !savePluginPins(remaining))
-        return;
-      return () => {
-        const latest = [...(savedPluginPins() ?? [])];
-        current.forEach((id, index) => {
-          if (removed.has(id) && !latest.includes(id))
-            latest.splice(index, 0, id);
-        });
-        savePluginPins(latest);
-      };
-    },
-    [pins],
-  );
-  return { pins, pin, reorder, resizePins, unpinWithUndo };
+  return { pins, pin, reorder, resizePins };
 }
