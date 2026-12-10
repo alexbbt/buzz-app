@@ -16,7 +16,7 @@ import { conversation } from "./plugins";
 import "./styles.css";
 
 import { type Example, Message, setViewerOpener, type Viewer } from "./session";
-import { scenarioQuestions } from "./scenarios";
+import { Decide, scenarioQuestions } from "./scenarios";
 /** One option of a question: its examples under a label, styled by `className`. */
 type Option = Readonly<{
   label: string;
@@ -584,7 +584,7 @@ const params = new URLSearchParams(location.search);
 
 function Page() {
   const [theme, setTheme] = useState(params.get("theme") ?? "light");
-  const [show, setShow] = useState(params.get("show") ?? "all");
+  const [show, setShow] = useState(params.get("show") ?? "decide");
   useEffect(() => {
     document.documentElement.dataset.colorMode = theme;
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -592,6 +592,15 @@ function Page() {
     history.replaceState(null, "", `?${next}`);
   }, [theme, show]);
   const shown = questions.filter((q) => show === "all" || q.id === show);
+  // The default view is the open decision alone; ?show=all has the rest.
+  if (show === "decide")
+    return (
+      <main className={`${channelStyles.root} page decide-page`}>
+        <h1 className="text-title">Many photos plus links: which layout?</h1>
+        <Decide />
+        <MediaReviewStandIn />
+      </main>
+    );
   return (
     <main className={`${channelStyles.root} page`}>
       <header className="page-header">
@@ -612,6 +621,10 @@ function Page() {
                 label: "Show",
                 options: [
                   { value: "all", label: "All questions" },
+                  {
+                    value: "decide",
+                    label: "Many photos plus links: which layout?",
+                  },
                   ...questions.map((q) => ({ value: q.id, label: q.title })),
                 ],
               },

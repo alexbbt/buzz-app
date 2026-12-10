@@ -331,6 +331,30 @@ function Frame({ cell, width }: Readonly<{ cell: Cell; width: Width }>) {
   );
 }
 
+/** One message in three layouts at 880px, side by side where they fit:
+ * the decision on its own, readable as a standalone image. */
+export function Decide() {
+  const panels: readonly { label: string; layout: Layout }[] = [
+    { label: "Today", layout: "today" },
+    { label: "A · Large photo rail", layout: "A" },
+    { label: "C · Bigger grid", layout: "C" },
+  ];
+  return (
+    <div className="decide" id="decide">
+      {panels.map(({ label, layout }) => (
+        <Frame
+          key={layout}
+          cell={{
+            label,
+            node: <Draw layout={layout} content={current} width={880} />,
+          }}
+          width={880}
+        />
+      ))}
+    </div>
+  );
+}
+
 /** Every row of cells at both conversation widths. */
 function Board({ rows }: Readonly<{ rows: (width: Width) => readonly Row[] }>) {
   return widths.map((width) => (

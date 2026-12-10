@@ -154,6 +154,12 @@ body {
   flex: none;
   box-sizing: content-box;
 }
+.decide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: var(--space-4);
+}
 .placed-media {
   display: contents;
 }
@@ -277,4 +283,7 @@ body {
 .poll-label,
 .poll-votes {
   position: relative;
+}
+.decide-page {
+  max-width: none;
 }

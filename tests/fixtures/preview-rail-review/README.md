@@ -14,6 +14,7 @@ and `&theme=dark`. The config serves `/api/relay/media` with a tone, so voice
 notes draw their real player.
 
 - `shoot.mjs <dir>` screenshots each section and reports console errors.
+- `shoot-decide.mjs <dir>` screenshots the default view as `decide.png`.
 - `shoot-scenarios.mjs <dir>` screenshots each photos-and-links scenario
   (`?show=pl-1` to `pl-8`) at 880px and 480px as `pl-<n>-<slug>-<width>.png`.
 - `tab-check.mjs` reports how much of each focused card shows as Tab walks a
