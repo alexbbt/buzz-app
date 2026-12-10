@@ -714,15 +714,11 @@ function ReminderRow({
                 update(() => reminders.complete(reminder.id));
               }}
             />
+          ) : // Decorative: the row's description already says Done or Dismissed.
+          reminder.status === "done" ? (
+            <CheckIcon size={20} className="text-subtle" />
           ) : (
-            <>
-              {reminder.status === "done" ? (
-                <CheckIcon size={20} className="text-subtle" />
-              ) : (
-                <XIcon size={20} className="text-subtle" />
-              )}
-              <span className="sr-only">{closedLabel(reminder)}</span>
-            </>
+            <XIcon size={20} className="text-subtle" />
           )}
         </span>
         {(open ?? openConversation) ? (

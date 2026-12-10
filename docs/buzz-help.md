@@ -650,7 +650,7 @@ mentions still work.
 
 ## Saved
 
-Saved is a bundled plugin, off by default. Turn it on in **Settings → Plugins →
+Saved is a bundled plugin, off by default in new profiles. Turn it on in **Settings → Plugins →
 Manage plugins**, then open **Saved** from the sidebar's **Plugins** card.
 
 Hover a message and choose the bookmark, or right-click it and choose
