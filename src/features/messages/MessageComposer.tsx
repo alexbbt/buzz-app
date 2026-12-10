@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom";
+import "../../shared/design-system/styles/palette.css";
 import { ForwardDisclosure } from "./ForwardDisclosure";
 import { pastedForward } from "./forward-clipboard";
 import { ComposerForward, useComposerForward } from "./ComposerForward";
@@ -4731,7 +4732,8 @@ function Composer({
         ) : null}
         <form
           ref={form}
-          className={styles.composer}
+          className={`${styles.composer}${queryPresentation ? " palette-field" : ""}`}
+          data-palette-field={queryPresentation ? "" : undefined}
           data-composer-surface=""
           data-message-composer=""
           data-thread={!!threadRootId || undefined}
