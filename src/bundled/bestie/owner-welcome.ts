@@ -133,7 +133,8 @@ export function useOwnerWelcome({
       if (!(await selectableAfterRefresh(session, claimed)))
         throw new Error("The claimed agent isn't available yet.");
       // Not greeted yet, so its own DM asks for the greeting.
-      if (unclaimed) rememberFirstAgent(scope, claimed);
+      if (unclaimed && !rememberFirstAgent(scope, claimed))
+        throw new Error("The claimed agent's greeting couldn't be saved.");
       if (claimedChat && !rememberWelcomedChat(scope, claimed, claimedChat))
         throw new Error("The greeted DM couldn't be saved.");
       forgetFirstAgent(scope, agent);

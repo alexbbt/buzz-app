@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { RelaySession } from "../../features/relay/session";
+import { readView } from "../../shared/view-state";
 import type { OwnerWelcome } from "./owner-welcome";
 
 const scope = "https://test.example:viewer";
@@ -31,12 +32,14 @@ afterEach(() => {
  * account's relay record remain. */
 async function boot() {
   vi.resetModules();
-  const [welcome, solo, saved, chat] = await Promise.all([
-    import("./owner-welcome"),
-    import("../../features/solo/default-agent"),
-    import("./FirstAgentWelcome"),
-    import("./chat"),
-  ]);
+  const [welcome, solo, saved, chat, { AdoptExistingAgent }] =
+    await Promise.all([
+      import("./owner-welcome"),
+      import("../../features/solo/default-agent"),
+      import("./FirstAgentWelcome"),
+      import("./chat"),
+      import("../../features/agents/adopt-existing-agent"),
+    ]);
   const session = {
     viewer: "viewer",
     mainAgent: account,
@@ -70,7 +73,7 @@ async function boot() {
   const choose = (agent: string) =>
     act(() => solo.chooseDefaultAgent(session, scope, agent));
   const clear = () => act(() => solo.clearDefaultAgent(session, scope));
-  return { enqueue, run, choose, clear, saved, chat };
+  return { enqueue, run, choose, clear, saved, chat, AdoptExistingAgent };
 }
 
 const failProtectionWrites = () => {
@@ -195,6 +198,40 @@ describe("a welcome whose provider names another agent", () => {
     );
     await p.choose(winner);
     expect(relay.agent).toBe(winner);
+  });
+});
+
+describe("a welcome whose provider names an agent it hasn't greeted", () => {
+  const greets = (agent: string) =>
+    readView(scope, `bestie-provider-welcome.v1:${agent}`, false);
+
+  it("keeps the original's retry markers until the replacement's are saved, then retires them", async () => {
+    await firstRun();
+    expect(greets(first)).toBe(true);
+
+    const p = await boot();
+    const set = Storage.prototype.setItem;
+    const full = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(function (this: Storage, key, value) {
+        if (key.includes("bestie-") && key.includes(winner))
+          throw new Error("full");
+        return set.call(this, key, value);
+      });
+    p.enqueue.mockRejectedValue(new p.AdoptExistingAgent(winner));
+    const view = await p.run();
+    await waitFor(() => expect(p.enqueue).toHaveBeenCalledOnce());
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(greets(first)).toBe(true);
+    expect(greets(winner)).toBe(false);
+
+    full.mockRestore();
+    view.unmount();
+    await p.run();
+    await waitFor(() => expect(greets(winner)).toBe(true));
+    expect(greets(first)).toBe(false);
+    expect(p.enqueue).toHaveBeenCalledTimes(2);
+    expect(relay.agent).toBe(first);
   });
 });
 

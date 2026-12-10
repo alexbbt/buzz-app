@@ -22,10 +22,12 @@ const key = (agent: string) => `bestie-first-agent.v1:${agent}`;
 const greetingKey = (agent: string) => `bestie-provider-welcome.v1:${agent}`;
 
 /** Capture creation provenance before the saved choice can unmount its chooser.
- * Optional local decoration: storage failure must not block agent creation. */
+ * Optional local decoration: storage failure must not block agent creation.
+ * Whether both records were saved is returned. */
 export function rememberFirstAgent(scope: string, agent: string) {
-  writeView(scope, key(agent), { channel: null });
-  writeView(scope, greetingKey(agent), true);
+  const receipt = writeView(scope, key(agent), { channel: null });
+  const greeting = writeView(scope, greetingKey(agent), true);
+  return receipt && greeting;
 }
 
 /** Drops `agent`'s first-agent provenance once another agent is the owner's
