@@ -85,8 +85,7 @@ move to the new API. The rules below would have caught it before merge.
 8. **The smallest surface that serves two.** Cover the case at hand and one
    named, plausible other plugin. Add no options that neither needs.
 9. **Neutral fixtures.** Tests, fixtures and screenshots show two unrelated
-   example contributions and no plugin's product names. The row-control
-   browser fixture, for example, puts two unrelated controls on one row.
+   example contributions and no plugin's product names.
 10. **Doc comments state the contract:** who decides, in what order, what
     happens on failure or timeout, and what the hook does not authorize.
     `SendGate`, `prepareStart` and `draftHeader` ("Pure presentation, not
