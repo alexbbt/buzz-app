@@ -33,11 +33,14 @@ afterEach(() => {
 
 const CHANNEL = "other";
 const INSTALLS = 6;
-const saved = (carried: boolean) => ({
+/** What the store saved; without `list`, only the flags (as after a clear). */
+const saved = (carried: boolean, list: boolean) => ({
   v: 1,
-  marker: "100.5",
-  rows: [conversationRow(CHANNEL, { unread: false, preview: hex("a") })],
-  totals: totals({}),
+  ...(list && {
+    marker: "100.5",
+    rows: [conversationRow(CHANNEL, { unread: false, preview: hex("a") })],
+    totals: totals({}),
+  }),
   carried,
   mutesMoved: carried,
 });
@@ -76,8 +79,9 @@ function answer(
   );
 }
 
-/** `listReads`: how many `/buzz/v1` list reads succeed; the rest fail. */
-function setup(carried: boolean, listReads = 10) {
+/** `listReads`: how many `/buzz/v1` list reads succeed; the rest fail.
+ * `savedList`: whether a list was saved from an earlier session. */
+function setup(carried: boolean, listReads = 10, savedList = true) {
   const viewer = keypair();
   const relayKey = keypair();
   const peer = keypair();
@@ -143,7 +147,7 @@ function setup(carried: boolean, listReads = 10) {
     },
     {
       readStateFloor: () => 0,
-      activityStorage: memoryStorage(saved(carried)),
+      activityStorage: memoryStorage(saved(carried, savedList)),
       readStateStorage: {
         capture: async () => structuredClone(journal),
         async update(change) {
@@ -193,8 +197,12 @@ function setup(carried: boolean, listReads = 10) {
 
 /** Start the way the app does (connect, then the sidebar asks for unread),
  * then reconnect. */
-async function measure(carried: boolean, listReads?: number) {
-  const h = setup(carried, listReads);
+async function measure(
+  carried: boolean,
+  listReads?: number,
+  savedList?: boolean,
+) {
+  const h = setup(carried, listReads, savedList);
   await idle();
   const connect = h.cost();
   await h.session.unread.ensure();
@@ -230,11 +238,15 @@ it("after the carryover, NIP-RS decrypts no other install's read state, at start
   });
 });
 
-it("while the relay's list can't be read, a carried session merges every install's reads again", async () => {
-  // The saved list answers at first. Its first read fails, so what NIP-RS
-  // stands in for needs every device's reads: that failure reads them at
-  // once, and so does each later read while the list stays unreadable.
-  const failing = await measure(true, 0);
-  expect(failing.connect).toEqual({ reads: 1, decrypts: INSTALLS });
-  expect(failing.reconnect).toEqual({ reads: 1, decrypts: INSTALLS });
+it("a carried session merges every install's reads until the relay's list loads, not while a loaded one goes stale", async () => {
+  // A saved list answers, and still does once its reads fail: NIP-RS stands
+  // in for none of its rows, so other installs stay undecrypted.
+  const stale = await measure(true, 0);
+  expect(stale.start).toEqual({ reads: 1, decrypts: 0 });
+  expect(stale.reconnect).toEqual({ reads: 1, decrypts: 0 });
+  // With no list yet (none saved, as after an access change clears it, and
+  // none readable), NIP-RS answers for every row and needs every device.
+  const unloaded = await measure(true, 0, false);
+  expect(unloaded.start).toEqual({ reads: 1, decrypts: INSTALLS });
+  expect(unloaded.reconnect).toEqual({ reads: 1, decrypts: INSTALLS });
 });

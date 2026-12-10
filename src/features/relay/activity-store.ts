@@ -25,6 +25,10 @@ import {
  * the last good ones. */
 export type ActivityStatus = "empty" | "loading" | "ready" | "stale";
 
+/** The list has loaded at least once; a stale one still answers. */
+export const listLoaded = (status: ActivityStatus) =>
+  status === "ready" || status === "stale";
+
 export type ActivityState = Readonly<{
   status: ActivityStatus;
   rows: ReadonlyMap<string, ActivityRow>;
