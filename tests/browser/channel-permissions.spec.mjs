@@ -47,6 +47,9 @@ async function readPermalink(page, app, messageId, joined = false) {
     page.getByRole("button", { name: "Join", exact: true }),
   ).toHaveCount(joined ? 0 : 2);
   await expect(page.locator('[contenteditable="true"]')).toHaveCount(0);
+  await expect(
+    page.getByRole("checkbox", { name: /^Also send to #/ }),
+  ).toHaveCount(0);
   // Opening the actual message menu settles the deferred message actions.
   await hoverMessage(row);
   await row

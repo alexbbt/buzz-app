@@ -75,6 +75,7 @@ import { useListedChannel } from "../relay/listed-channel";
 import { FileDropOverlay } from "./FileDropOverlay";
 import { useFileDrop } from "./use-file-drop";
 import { Button } from "../../shared/design-system/ui/Button";
+import { Checkbox } from "../../shared/design-system/ui/Checkbox";
 import { LoadingRegion } from "../../shared/design-system/ui/LoadingRegion";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import { Avatar } from "../../shared/design-system/ui/Avatar";
@@ -446,6 +447,7 @@ export type MessageComposerProps = {
     | undefined;
   canOpenLink?: ((target: string) => boolean) | undefined;
   threadRootId?: string;
+  allowChannelBroadcast?: boolean;
   /** Physical source thread when threadRootId is a task anchor. */
   sourceRootId?: string | undefined;
   /** The viewer's latest message in this thread, once the thread has loaded.
@@ -729,6 +731,7 @@ function Composer({
   onOpenLink,
   canOpenLink,
   threadRootId,
+  allowChannelBroadcast = false,
   sourceRootId,
   threadSeed: historySeed,
   replyParentId,
@@ -2247,6 +2250,32 @@ function Composer({
     }
   }
   const outbox = session.outbox;
+  const broadcastChannel = useListedChannel(
+    allowChannelBroadcast ? listed : undefined,
+    channelId,
+    (channel) =>
+      !channel?.huddle &&
+      (channel?.channelType === "stream" || channel?.channelType === "forum")
+        ? channel.name
+        : undefined,
+  );
+  const broadcastLabel =
+    broadcastChannel && `Also send to #${broadcastChannel}`;
+  // A marked reply to another reply has depth > 1 and won't appear in the
+  // relay's channel window even with the broadcast tag.
+  const canBroadcastReply =
+    !!broadcastChannel &&
+    !!threadRootId &&
+    (!replyParentId || replyParentId === threadRootId) &&
+    active &&
+    shown &&
+    !disabled &&
+    !replyHeld &&
+    !!outbox?.supports(9);
+  const [alsoSendToChannel, setAlsoSendToChannel] = useState(false);
+  useEffect(() => {
+    if (!canBroadcastReply) setAlsoSendToChannel(false);
+  }, [canBroadcastReply]);
   const emojiCatalog = useSyncExternalStore(
     session.emoji.subscribe,
     session.emoji.snapshot,
@@ -3941,6 +3970,7 @@ function Composer({
     const attempt = new AbortController();
     sendAttempt.current = attempt;
     const captured = valueRef.current;
+    const broadcast = canBroadcastReply && alsoSendToChannel && !replaced;
     const explicit =
       human && ownerProvenance
         ? captured.recipients
@@ -4268,6 +4298,7 @@ function Composer({
                 references,
                 sentPicks,
                 replaced ? replaced.mediaTargetUrl : mediaTargetUrl,
+                ...(broadcast ? [broadcast] : []),
               )
             : main.messages.sendTemplate(
                 channelId,
@@ -4381,6 +4412,7 @@ function Composer({
               ...(threadRootId ? { rootId: sourceRootId ?? threadRootId } : {}),
               ...(replyParentId ? { parentId: replyParentId } : {}),
               ...(mediaTargetUrl ? { mediaTargetUrl } : {}),
+              ...(broadcast ? { broadcast } : {}),
               mentions: recipients,
               references,
               attachments: uploaded,
@@ -4388,6 +4420,7 @@ function Composer({
             },
           );
         }
+        const replyDetails = tuned || mediaTargetUrl || broadcast;
         return threadRootId
           ? sender.messages.reply(
               channelId,
@@ -4395,14 +4428,13 @@ function Composer({
               content,
               recipients,
               uploaded,
-              ...(replyParentId || references.length || tuned || mediaTargetUrl
+              ...(replyParentId || references.length || replyDetails
                 ? [replyParentId]
                 : []),
-              ...(references.length || tuned || mediaTargetUrl
-                ? [references]
-                : []),
-              ...(tuned || mediaTargetUrl ? [sentPicks] : []),
-              ...(mediaTargetUrl ? [mediaTargetUrl] : []),
+              ...(references.length || replyDetails ? [references] : []),
+              ...(replyDetails ? [sentPicks] : []),
+              ...(mediaTargetUrl || broadcast ? [mediaTargetUrl] : []),
+              ...(broadcast ? [broadcast] : []),
             )
           : references.length || tuned
             ? sender.messages.send(
@@ -4460,6 +4492,7 @@ function Composer({
                 ...(threadRootId && mediaTargetUrl
                   ? { mediaTarget: mediaTargetUrl }
                   : {}),
+                ...(broadcast ? { broadcast } : {}),
                 ...(tokens.length ? { tokens } : {}),
               },
               host,
@@ -4544,6 +4577,7 @@ function Composer({
             // Report a synchronous publication before the new row can render.
             const result = publish(uploaded);
             const sent = typeof result === "string" ? result : await result;
+            if (broadcast && live.current) setAlsoSendToChannel(false);
             if (sent) answered(sent);
             if (sent && live.current) onSend?.(sent);
           },
@@ -4669,6 +4703,7 @@ function Composer({
       )
         layerAddress?.dismiss(details);
       sendingStore.clear();
+      if (broadcast && !handedOff) setAlsoSendToChannel(false);
       completion.invalidate();
       clearMediaTime?.();
       const changed =
@@ -5550,6 +5585,19 @@ function Composer({
             </div>
           )}
           {voice.element}
+          {canBroadcastReply &&
+            !editing.target &&
+            !replacing &&
+            !voice.capturing && (
+              <Checkbox
+                size="sm"
+                label={broadcastLabel}
+                aria-label={broadcastLabel}
+                checked={alsoSendToChannel}
+                disabled={editingDisabled || sendPending}
+                onCheckedChange={setAlsoSendToChannel}
+              />
+            )}
           <div className={styles.composerActions} hidden={voice.capturing}>
             <div className={styles.composerToolRow}>
               {active && (

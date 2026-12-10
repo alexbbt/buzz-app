@@ -2,7 +2,7 @@ import { readForward } from "./forwarded-message";
 import { workflowOwner } from "./workflow-attribution";
 import type { CustomEmoji } from "./emoji";
 import { validatedBlurhash } from "./blurhash";
-import { threadReference } from "./thread-reference";
+import { hasBroadcastTag, threadReference } from "./thread-reference";
 import { messageAudience } from "./audience";
 import { relayedFromClaim, relayNotice } from "./relayed-from";
 import { threadTitleClaim } from "./thread-title";
@@ -346,7 +346,7 @@ export function foldMessages(
     if (
       !includeReplies &&
       event.tags.some((entry) => entry[0] === "e" && entry[3] === "reply") &&
-      !event.tags.some((entry) => entry[0] === "broadcast" && entry[1] === "1")
+      !hasBroadcastTag(event)
     )
       continue;
     const aux = overlays.get(event.id) ?? [];
@@ -452,12 +452,16 @@ export function foldMessages(
     const forward = readForward({ ...event, content });
     const audience = messageAudience(event);
     const relayed = relayedFromClaim(event);
+    const thread = threadReference(event);
     rows.push(
       Object.freeze({
         id: event.id,
         channelId,
-        threadRootId: threadReference(event)?.rootId,
-        replyParentId: threadReference(event)?.parentId,
+        threadRootId: thread?.rootId,
+        replyParentId: thread?.parentId,
+        ...(thread && hasBroadcastTag(event)
+          ? { broadcast: true as const }
+          : {}),
         ...(mediaTargetUrl ? { mediaTargetUrl } : {}),
         sentFromThread: (() => {
           const tag = event.tags.find(

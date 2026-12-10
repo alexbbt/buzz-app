@@ -219,6 +219,8 @@ export type ChannelMessage = Readonly<{
   threadRootId?: string | undefined;
   /** Immediate signed reply target; separate from the canonical thread root. */
   replyParentId?: string | undefined;
+  /** The author also published this reply in the channel timeline. */
+  broadcast?: true | undefined;
   /** Exact signed media target for a timecoded reply. */
   mediaTargetUrl?: string | undefined;
   sentFromThread?:

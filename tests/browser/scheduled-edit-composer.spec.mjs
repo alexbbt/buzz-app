@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { test, expect } from "./fixture.mjs";
+import { hoverMessage } from "./message-actions.mjs";
 import { openPage } from "./navigation.mjs";
+import { open } from "./timeline.mjs";
 
 // Editing a scheduled message opens it in its conversation's composer, and
 // the draft set aside comes back once the edit is saved.
@@ -39,10 +41,10 @@ test("a scheduled message is edited in the composer", async ({ page, app }) => {
 
   const [published] = app.report.scheduledPublications;
   const inner = JSON.parse(published.content);
-  console.log("EDITED", inner.content, JSON.stringify(inner.tags));
   expect(inner.content).toContain("and an edit");
   expect(inner.content).toContain("**Bold**");
   expect(inner.tags).toContainEqual(["h", expect.any(String)]);
+  expect(inner.tags.filter(([name]) => name === "broadcast")).toEqual([]);
   expect(published.tags.find(([key]) => key === "d")?.[1].endsWith("2")).toBe(
     true,
   );
@@ -53,6 +55,135 @@ test("a scheduled message is edited in the composer", async ({ page, app }) => {
     .getByRole("button", { name: /^Scheduled/ })
     .click();
   await expect(page.getByText("and an edit")).toBeVisible();
+});
+
+test.describe("with a scheduled thread reply", () => {
+  test.use({ scheduledSends: true, historyCounts: { alpha: 3 } });
+
+  for (const broadcast of [true, false]) {
+    test(`editing preserves delivery of a ${broadcast ? "broadcast" : "thread-only"} reply`, async ({
+      page,
+      app,
+    }) => {
+      await open(page, app);
+      const root = app.append("primary", "alpha", "Garden update");
+      const channel = page.getByRole("region", {
+        name: "Channel message history",
+      });
+      const rootRow = channel.locator(`[data-message-id="${root.id}"]`);
+      await hoverMessage(rootRow);
+      await rootRow.getByRole("button", { name: "Reply", exact: true }).click();
+      const thread = page.getByRole("complementary", {
+        name: "Thread",
+        exact: true,
+      });
+      const editor = thread.getByRole("textbox", { name: "Reply to thread" });
+      const checkbox = thread.getByRole("checkbox", {
+        name: "Also send to #Alpha",
+      });
+      const original = "Plant the seedlings on Friday";
+      const edited = "Plant the seedlings on Saturday";
+      const draft = "Unsent garden notes";
+      const instructions = () => app.report.scheduledPublications ?? [];
+      const tag = (event, name) =>
+        event.tags.find(([key]) => key === name)?.[1];
+      const expectedTags = [
+        ["h", "alpha"],
+        ["e", root.id, "", "reply"],
+        ...(broadcast ? [["broadcast", "1"]] : []),
+      ];
+
+      const pending = Promise.withResolvers();
+      await page.route("**/api/relay/primary/publish", async (route) => {
+        const event = route.request().postDataJSON();
+        if (event.kind === 30360) await pending.promise;
+        await route.continue();
+      });
+      if (broadcast) await checkbox.click();
+      await editor.fill(original);
+      try {
+        await thread.getByRole("button", { name: "Schedule send" }).click();
+        await page
+          .getByRole("menuitem", { name: /^Send tomorrow at 9am/ })
+          .click();
+        await expect(checkbox).toBeDisabled();
+        await expect(checkbox).toBeChecked({ checked: broadcast });
+      } finally {
+        pending.resolve();
+      }
+      await expect(
+        thread.getByRole("button", { name: "View scheduled messages" }),
+      ).toBeVisible();
+      await expect(checkbox).not.toBeChecked();
+      const [initial] = instructions();
+      const id = tag(initial, "d");
+      expect(JSON.parse(initial.content)).toMatchObject({
+        content: original,
+        tags: expectedTags,
+      });
+
+      await editor.fill(draft);
+      if (!broadcast) await checkbox.click();
+      const view = thread.getByRole("button", {
+        name: "View scheduled messages",
+      });
+      const action = async (text, name) => {
+        await view.click();
+        const dialog = page.getByRole("dialog", { name: "Scheduled messages" });
+        const row = dialog.getByRole("listitem").filter({ hasText: text });
+        await row.getByRole("button", { name: "Message actions" }).click();
+        await page.getByRole("menuitem", { name, exact: true }).click();
+      };
+      await action(original, "Edit");
+      await expect(editor).toContainText(original);
+      await expect(checkbox).toHaveCount(0);
+      await editor.fill(edited);
+      await thread.getByRole("button", { name: "Save changes" }).click();
+      await expect(page.getByText("Scheduled message updated")).toBeVisible();
+      await expect(editor).toContainText(draft);
+      await expect(checkbox).toBeChecked({ checked: !broadcast });
+
+      const [, replacement] = instructions();
+      expect(tag(replacement, "d")).toBe(id);
+      expect(tag(replacement, "generation")).toBe("2");
+      expect(tag(replacement, "not_before")).toBe(tag(initial, "not_before"));
+      expect(JSON.parse(replacement.content)).toMatchObject({
+        content: edited,
+        tags: expectedTags,
+      });
+      expect(
+        app.report.publications.filter(({ event }) => event.kind === 9),
+      ).toEqual([]);
+
+      await action(edited, "Send now");
+      await expect.poll(() => instructions().length).toBe(3);
+      const [, , due] = instructions();
+      expect(tag(due, "d")).toBe(id);
+      expect(tag(due, "generation")).toBe("3");
+      const message = app.releaseScheduled("primary", id);
+      expect(message).toMatchObject({ content: edited, tags: expectedTags });
+      await page
+        .getByRole("dialog", { name: "Scheduled messages" })
+        .getByRole("button", { name: "Close" })
+        .click();
+      const row = `[data-message-id="${message.id}"]`;
+      await expect(
+        thread.locator(row).getByText(edited, { exact: true }),
+      ).toBeVisible();
+      if (broadcast)
+        await expect(
+          channel.locator(row).getByText(edited, { exact: true }),
+        ).toBeVisible();
+      else
+        await expect(channel.getByText(edited, { exact: true })).toHaveCount(0);
+      await expect(thread.getByText(original, { exact: true })).toHaveCount(0);
+      expect(
+        app.report.publications
+          .filter(({ event }) => event.kind === 9)
+          .map(({ event }) => event.id),
+      ).toEqual([message.id]);
+    });
+  }
 });
 
 test.describe("with an image", () => {

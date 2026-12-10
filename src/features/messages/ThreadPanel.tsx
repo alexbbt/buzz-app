@@ -3218,6 +3218,7 @@ function ThreadMessages({
             placeholder={replyPlaceholder(composerRoot)}
             threadRootId={composerRoot.id}
             sourceRootId={sourceRootId}
+            allowChannelBroadcast={!subthreadId && !composerRoot.threadRootId}
             shown={composerShown}
             threadSeed={threadSeed}
             replyParentId={
