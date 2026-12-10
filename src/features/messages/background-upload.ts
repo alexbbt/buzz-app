@@ -43,7 +43,6 @@ type Job = {
   destination: Destination;
   store: AttachmentDraft;
   controller: AbortController;
-  draftEdited: boolean;
 };
 type Queue = {
   jobs: Job[];
@@ -149,9 +148,7 @@ export function sendInBackground(
   publish: (uploaded: readonly UploadedAttachment[]) => void | Promise<void>,
   recover: (
     files: readonly DraftAttachment[],
-    preparationError: unknown,
-    attempt: "automatic" | "retry",
-    draftEdited: boolean,
+    preparationError?: unknown,
   ) => boolean | "conflict",
   source?: AttachmentDraft,
 ) {
@@ -160,13 +157,7 @@ export function sendInBackground(
   const store = attachmentDraft(session, key, channelId);
   if (source) transferAttachmentDraft(source, store);
   else store.adopt(files);
-  const job = {
-    owner,
-    destination,
-    store,
-    controller: new AbortController(),
-    draftEdited: false,
-  };
+  const job = { owner, destination, store, controller: new AbortController() };
   const { signal } = job.controller;
   queue.jobs.push(job);
   const stop = store.subscribe(() => update(queue));
@@ -195,12 +186,7 @@ export function sendInBackground(
       if (failure || signal.aborted) {
         let recovery: boolean | "conflict" = false;
         try {
-          recovery = recover(
-            store.snapshot(),
-            preparationError,
-            "automatic",
-            job.draftEdited,
-          );
+          recovery = recover(store.snapshot(), preparationError);
         } catch {
           /* Retain bytes for retry. */
         }
@@ -216,12 +202,7 @@ export function sendInBackground(
               retry: () => {
                 let result: boolean | "conflict" = false;
                 try {
-                  result = recover(
-                    store.snapshot(),
-                    preparationError,
-                    "retry",
-                    job.draftEdited,
-                  );
+                  result = recover(store.snapshot(), preparationError);
                 } catch {
                   /* Retain bytes for another retry. */
                 }
@@ -258,15 +239,6 @@ export function sendInBackground(
 
 function live(queue: Queue) {
   return queue.jobs.filter((job) => !job.controller.signal.aborted);
-}
-
-/** Even an edit reverted to identical text belongs to the new draft. */
-export function markBackgroundDraftEdited(
-  session: ComposerSession,
-  owner: string,
-) {
-  const job = queues.get(session)?.jobs.find((job) => job.owner === owner);
-  if (job) job.draftEdited = true;
 }
 
 /** Desktop's Cancel stops the newest send and restores it like a failure. */

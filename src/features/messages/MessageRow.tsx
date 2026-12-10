@@ -1189,7 +1189,6 @@ function MessageRowContent({
         !archived &&
         !readOnly &&
         row.threadRootId &&
-        !row.broadcast &&
         row.authorId === session.viewer &&
         !row.agentEnvelope &&
         !row.diff &&

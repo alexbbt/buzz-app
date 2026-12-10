@@ -67,63 +67,6 @@ it("signs a fresh top-level message and folds its provenance, emoji, attachment 
   expect(shared.attachments).toEqual(row.attachments);
   expect(shared.mentionReferences).toEqual([other.pubkey]);
 });
-
-it("publishes a fresh signed channel copy of a tagged nested reply", async () => {
-  const nested = message(author, "channel", "Nested reply", 3, [
-    ["e", root.id, "", "root"],
-    ["e", reply.id, "", "reply"],
-    ["broadcast", "1"],
-  ]);
-  const events = [root, reply, nested];
-  const { messages, outbox, writer } = setup(events);
-  const row = foldMessages("channel", other.pubkey, events, {
-    includeReplies: true,
-  }).find((row) => row.id === nested.id);
-  assert.exists(row);
-
-  await outbox.ready();
-  const id = messages.sendToChannel(row);
-  await vi.waitFor(() => expect(writer.publish).toHaveBeenCalledOnce());
-  expect(id).not.toBe(nested.id);
-  const event = writer.publish.mock.calls[0]?.[0];
-  assert.exists(event);
-  expect(event).toMatchObject({
-    id,
-    pubkey: author.pubkey,
-    kind: 9,
-    content: nested.content,
-  });
-  expect(
-    event.tags.filter(([name]) => name !== "client-id" && name !== "ms"),
-  ).toEqual([
-    ["h", "channel"],
-    ["buzz:sent-from-thread", root.id],
-    ["buzz:copy-of", nested.id],
-  ]);
-  expect(() => setup(events, false).messages.sendToChannel(row)).toThrow(
-    /write access/,
-  );
-});
-
-it.each([false, true])(
-  "rejects a duplicate copy of a tagged direct reply (explicit root: %s)",
-  (explicitRoot) => {
-    const shared = message(author, "channel", "Direct reply", 3, [
-      ...(explicitRoot ? [["e", root.id, "", "root"]] : []),
-      ["e", root.id, "", "reply"],
-      ["broadcast", "1"],
-    ]);
-    const events = [root, shared];
-    const { messages, outbox } = setup(events);
-    const row = foldMessages("channel", other.pubkey, events).find(
-      (row) => row.id === shared.id,
-    );
-    assert.exists(row);
-    expect(() => messages.sendToChannel(row)).toThrow(/already in the channel/);
-    expect(outbox.snapshot()).toHaveLength(0);
-  },
-);
-
 it("copies the edited body and edited attachment provenance", () => {
   const edit = signed(author, {
     kind: 40003,

@@ -2,7 +2,7 @@ import { readForward } from "./forwarded-message";
 import { workflowOwner } from "./workflow-attribution";
 import type { CustomEmoji } from "./emoji";
 import { validatedBlurhash } from "./blurhash";
-import { isChannelBroadcast, threadReference } from "./thread-reference";
+import { threadReference } from "./thread-reference";
 import { messageAudience } from "./audience";
 import { relayedFromClaim, relayNotice } from "./relayed-from";
 import { threadTitleClaim } from "./thread-title";
@@ -343,9 +343,12 @@ export function foldMessages(
   for (const event of events) {
     if (!channelRowKind(event.kind)) continue;
     if (channelRowChannel(event) !== channelId) continue;
-    const thread = threadReference(event);
-    const broadcast = thread && isChannelBroadcast(event, thread);
-    if (!includeReplies && thread && !broadcast) continue;
+    if (
+      !includeReplies &&
+      event.tags.some((entry) => entry[0] === "e" && entry[3] === "reply") &&
+      !event.tags.some((entry) => entry[0] === "broadcast" && entry[1] === "1")
+    )
+      continue;
     const aux = overlays.get(event.id) ?? [];
     if (deleted(event)) continue;
     if (event.kind === 48100 || event.kind === 48103) {
@@ -453,9 +456,8 @@ export function foldMessages(
       Object.freeze({
         id: event.id,
         channelId,
-        threadRootId: thread?.rootId,
-        replyParentId: thread?.parentId,
-        ...(broadcast ? { broadcast: true as const } : {}),
+        threadRootId: threadReference(event)?.rootId,
+        replyParentId: threadReference(event)?.parentId,
         ...(mediaTargetUrl ? { mediaTargetUrl } : {}),
         sentFromThread: (() => {
           const tag = event.tags.find(

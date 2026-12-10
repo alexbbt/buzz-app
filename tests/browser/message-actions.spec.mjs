@@ -13,6 +13,65 @@ test.use({
   historyCounts: { alpha: 3, beta: 1 },
 });
 
+test("keyboard sends a channel thread reply to both views once and starts unchecked", async ({
+  page,
+  app,
+}) => {
+  await open(page, app);
+  const root = app.append("primary", "alpha", "Field notes");
+  const timeline = page.locator("[data-channel-timeline]");
+  const rootRow = timeline.locator(`[data-message-id="${root.id}"]`);
+  await hoverMessage(rootRow);
+  await rootRow.getByRole("button", { name: "Reply", exact: true }).click();
+  const thread = page.getByRole("complementary", {
+    name: "Thread",
+    exact: true,
+  });
+  const reply = thread.getByRole("textbox", { name: "Reply to thread" });
+  const choice = thread.getByRole("checkbox", { name: "Also send to #Alpha" });
+  await expect(choice).not.toBeChecked();
+  await reply.fill("The trail is open");
+  await page.keyboard.press("Tab");
+  await expect(choice).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(choice).toBeChecked();
+  await page.keyboard.press("Space");
+  await expect(choice).not.toBeChecked();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Shift+Tab");
+  await reply.press("Control+Enter");
+  await expect(
+    thread.getByText("The trail is open", { exact: true }),
+  ).toBeVisible();
+  await expect(choice).not.toBeChecked();
+
+  await reply.fill("Bring a map");
+  await reply.press("Control+Enter");
+  await expect(thread.getByText("Bring a map", { exact: true })).toBeVisible();
+  const posts = () =>
+    app.report.publications
+      .filter(({ event }) => event.kind === 9)
+      .map(({ event }) => event);
+  await expect
+    .poll(() => posts().map(({ content }) => content))
+    .toEqual(["The trail is open", "Bring a map"]);
+  const [shared, threadOnly] = posts();
+  expect(shared.tags).toContainEqual(["broadcast", "1"]);
+  for (const event of [shared, threadOnly]) {
+    expect(event.tags).toContainEqual(["e", root.id, "", "reply"]);
+    await expect(
+      thread.locator(`[data-message-id="${event.id}"]`),
+    ).toBeVisible();
+  }
+  expect(threadOnly.tags).not.toContainEqual(["broadcast", "1"]);
+  await expect(
+    timeline.locator(`[data-message-id="${shared.id}"]`),
+  ).toBeVisible();
+  await expect(
+    timeline.locator(`[data-message-id="${threadOnly.id}"]`),
+  ).toHaveCount(0);
+});
+
 // Browser-only: layout clipping can blank both the preview and expanded prose
 // between React states even when the height transition itself runs correctly.
 test("coordination keeps its first line visible throughout expansion and collapse", async ({

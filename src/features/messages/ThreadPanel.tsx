@@ -838,6 +838,13 @@ function ThreadMessages({
     channelId,
     (listed) => (listed ?? session.channels?.get?.(channelId))?.joinRole,
   );
+  const canBroadcast = useListedChannel(
+    session.channels,
+    channelId,
+    (channel) =>
+      !channel?.huddle &&
+      (channel?.channelType === "stream" || channel?.channelType === "forum"),
+  );
   const [joinNoticeHeight, setJoinNoticeHeight] = useState(0);
   const [joining, setJoining] = useState(false);
   const snapshot = useSyncExternalStore(
@@ -3217,8 +3224,13 @@ function ThreadMessages({
             channelName={channelName}
             placeholder={replyPlaceholder(composerRoot)}
             threadRootId={composerRoot.id}
+            allowChannelBroadcast={
+              canBroadcast &&
+              !subthreadId &&
+              !composerRoot.threadRootId &&
+              !composerRoot.audience
+            }
             sourceRootId={sourceRootId}
-            allowChannelBroadcast={!subthreadId && !composerRoot.threadRootId}
             shown={composerShown}
             threadSeed={threadSeed}
             replyParentId={

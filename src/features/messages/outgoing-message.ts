@@ -14,8 +14,6 @@ export type OutgoingMessage = Readonly<{
   /** A thread reply's root, and the reply it answers when not the root. */
   threadRootId?: string;
   parentId?: string;
-  /** Also show a reply to the thread root in the channel timeline. */
-  broadcast?: true;
   text: string;
   /** Who it notifies; people sent as references are in `references`. */
   recipients: readonly string[];
@@ -89,7 +87,6 @@ export async function publishOutgoing(
           message.references,
           message.picks,
           message.mediaTarget,
-          ...(message.broadcast ? [message.broadcast] : []),
         )
       : session.messages.send(
           message.channelId,

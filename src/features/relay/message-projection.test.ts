@@ -2,7 +2,6 @@ import { expect, it } from "vitest";
 import { MessageProjection } from "./message-projection";
 import type { OutgoingEvent } from "./outbox";
 import { createRelayProfiler } from "./profiling";
-import { projectEvents } from "./projection";
 import { keypair, message, signed } from "./testing";
 
 const relay = keypair(),
@@ -41,37 +40,13 @@ it("keeps the root's own row when a broadcast reply sorts before it", () => {
       ["broadcast", "1"],
     ]);
   const rows = projection().reconcile(
-    [root, reply, taggedNested(reply)],
+    [root, reply],
     [{ event: reply, delivery: "sending" }],
   );
   expect(rows.map((row) => row.id)).toEqual([reply.id, root.id]);
   expect(rows[1]?.content).toBe("root");
   expect(thread(rows)).toEqual([1, [bob.pubkey]]);
   expect(rows[0]?.replyCount).toBe(0);
-});
-
-function taggedNested(parent: ReturnType<typeof message>) {
-  return message(carol, channel, "Nested reply", 11, [
-    ["e", root.id, "", "root"],
-    ["e", parent.id, "", "reply"],
-    ["broadcast", "1"],
-  ]);
-}
-
-it("projects only a tagged direct reply into the channel while sends are pending", () => {
-  const direct = message(bob, channel, "Direct reply", 11, [
-    ["e", root.id, "", "reply"],
-    ["broadcast", "1"],
-  ]);
-  const rows = projectEvents(
-    [root],
-    [direct, taggedNested(direct)].map((event) => ({
-      event,
-      delivery: "sending",
-    })),
-    [{ kinds: [9], "#h": [channel], top_level: true, limit: 10 }],
-  );
-  expect(rows.map((row) => row.id)).toEqual([direct.id, root.id]);
 });
 
 it("layers a reply on the summary until a newer summary observed after it settles counts it", () => {

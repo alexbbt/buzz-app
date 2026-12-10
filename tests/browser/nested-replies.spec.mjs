@@ -77,12 +77,9 @@ test("nested replies send, stay open, and reveal through links at readable panel
     path: test.info().outputPath("ordinary-thread-replies.png"),
   });
   await editor.fill("Nested browser reply");
-  const alsoSend = panel.getByRole("checkbox", { name: "Also send to #Alpha" });
-  await alsoSend.check();
   await hoverMessage(parent);
   await parent.getByRole("button", { name: "Reply", exact: true }).click();
   await expect(editor).toHaveText("Nested browser reply");
-  await expect(alsoSend).toHaveCount(0);
   let rejected;
   await page.route("**/api/relay/**/publish", async (route) => {
     const event = route.request().postDataJSON();
@@ -124,7 +121,6 @@ test("nested replies send, stay open, and reveal through links at readable panel
     ["e", root.id, "", "root"],
     ["e", await parent.getAttribute("data-message-id"), "", "reply"],
   ]);
-  expect(nested.tags).not.toContainEqual(["broadcast", "1"]);
   const nestedRow = panel.locator(`[data-message-id="${nested.id}"]`);
   await expect(nestedRow).toBeInViewport();
   // The parent avatar is bottom aligned: its branch spine must begin below it.

@@ -235,9 +235,8 @@ if that desktop app is up and running.
   isn't marked edited.
   Previews that support drafts appear above the message box once you pause
   typing; their × sends the link as `<…>`.
-- **Thread replies.** Check **Also send to #channel** before sending a reply to
-  a thread's first message to show the same reply in the thread and the channel.
-  The checkbox clears after sending. Replies to other replies stay in the thread.
+- **Thread replies.** Select **Also send to #channel** when writing a direct
+  reply to show that reply in the channel as well as in the thread.
 - **Thread titles.** In a channel’s **…** menu, choose **Compact rows** (the
   default) or **Gutter marks** for title-only thread roots. This choice is
   local to your device and channel. Hover a mark to preview its title rows.

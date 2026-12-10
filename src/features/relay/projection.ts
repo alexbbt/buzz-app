@@ -2,7 +2,6 @@ import { cachedByteSize } from "./budget";
 import type { EventData, ReadFilter, RelayEvent } from "./events";
 import type { Delivery, OutgoingEvent } from "./outbox";
 import { freezeArray } from "../../shared/freeze-array.ts";
-import { isChannelBroadcast, threadReference } from "./thread-reference.ts";
 
 export type VisibleEvent = EventData &
   Readonly<{ delivery?: Delivery; error?: string | undefined }>;
@@ -25,10 +24,12 @@ export function matchesEvent(event: EventData, filter: ReadFilter): boolean {
     event.id <= filter.before_id
   )
     return false;
-  if (filter.top_level) {
-    const thread = threadReference(event);
-    if (thread && !isChannelBroadcast(event, thread)) return false;
-  }
+  if (
+    filter.top_level &&
+    event.tags.some((tag) => tag[0] === "e" && tag[3] === "reply") &&
+    !event.tags.some((tag) => tag[0] === "broadcast" && tag[1] === "1")
+  )
+    return false;
   return Object.entries(filter).every(
     ([name, values]) =>
       !name.startsWith("#") ||

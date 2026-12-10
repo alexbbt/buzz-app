@@ -19,11 +19,7 @@ import {
   type ChannelMessage,
 } from "./contracts";
 import { messageAuthor } from "./fold";
-import {
-  isChannelBroadcast,
-  isThreadContent,
-  threadReference,
-} from "./thread-reference";
+import { isThreadContent, threadReference } from "./thread-reference";
 import { reactionTarget as reactionTargetId } from "./reaction-target";
 import { safeMessageUrl } from "./message-content";
 import type { EventData } from "./events";
@@ -493,19 +489,6 @@ export function createMessages(
       ],
     };
   };
-  // NIP-CW only includes broadcast replies to the thread root in the channel.
-  const broadcastTags = (
-    broadcast: boolean,
-    rootId?: string,
-    parentId?: string,
-  ) => {
-    if (!broadcast) return [];
-    if (!rootId || rootId !== parentId)
-      throw new Error(
-        "Only replies to the thread root can also be sent to the channel.",
-      );
-    return [["broadcast", "1"]];
-  };
   const replyTemplate = (
     channelId: string,
     rootId: string,
@@ -540,7 +523,7 @@ export function createMessages(
         ["h", channelId],
         ...(parentId === rootId ? [] : [["e", rootId, "", "root"]]),
         ["e", parentId, "", "reply"],
-        ...broadcastTags(broadcast, rootId, parentId),
+        ...(broadcast ? [["broadcast", "1"]] : []),
         ...recipients,
         ...invocationTags(channelId, rootId, parentId, recipients),
         ...referenceTags(references),
@@ -625,7 +608,6 @@ export function createMessages(
         references?: readonly string[];
         attachments?: readonly UploadedAttachment[];
         picks?: MentionPicks;
-        broadcast?: boolean;
       },
     ) {
       const event = prepareForward(channelId, row, authorName, note);
@@ -665,7 +647,6 @@ export function createMessages(
                 ["e", parent, "", "reply"],
               ]
             : []),
-          ...broadcastTags(!!options.broadcast, root, parent),
           ...recipients,
           ...(root && parent
             ? invocationTags(channelId, root, parent, recipients)
@@ -691,8 +672,6 @@ export function createMessages(
         throw new Error("Load a thread reply before sending it to the channel");
       if (!ownedMessage(original) || row.authorId !== viewer)
         throw new Error("Only your own messages can be sent to the channel");
-      if (isChannelBroadcast(original, thread))
-        throw new Error("This reply is already in the channel");
       const channelId = original.tags.find(([name]) => name === "h")?.[1];
       if (
         !channelId ||

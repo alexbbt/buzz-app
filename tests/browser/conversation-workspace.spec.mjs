@@ -1087,10 +1087,6 @@ test.describe("reply hold", () => {
     const before = sent();
 
     await select(page, { channelId: "alpha", threadId: root.id, hold: true });
-    const alsoSend = page.getByRole("checkbox", {
-      name: "Also send to #Alpha",
-    });
-    await expect(alsoSend).toHaveCount(0);
     await reply.pressSequentially("Held words");
     await menu();
     await expect(sendToChannel).toHaveCount(0);
@@ -1101,8 +1097,6 @@ test.describe("reply hold", () => {
     expect(sent()).toBe(before);
 
     await hold(page, false);
-    await expect(alsoSend).toBeVisible();
-    await expect(alsoSend).not.toBeChecked();
     await expect(reply).toHaveJSProperty("value", "Held words");
     await reply.pressSequentially(" now");
     await expect

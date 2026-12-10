@@ -27,7 +27,6 @@ import { buildApp } from "./build.mjs";
 import { fixtureBody } from "./fixture-body.mjs";
 import { watchPageErrors } from "./page-errors.mjs";
 import { seedThreadPlacement } from "./thread-placement.mjs";
-import { openScheduledInstruction } from "../../src/features/relay/scheduled-sends-protocol.ts";
 import { validTypingTemplate } from "../../src/features/relay/typing-protocol.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -3110,25 +3109,6 @@ export const test = base.extend({
         },
         origin,
         report,
-        releaseScheduled(community, id) {
-          const index = scheduledInstructions.findIndex((instruction) =>
-            instruction.tags.some(
-              ([name, value]) => name === "d" && value === id,
-            ),
-          );
-          const instruction = scheduledInstructions[index];
-          if (!instruction) throw new Error("Missing scheduled instruction");
-          const opened = openScheduledInstruction(instruction, viewer);
-          if (!opened?.message || opened.sendAt === undefined)
-            throw new Error("Missing scheduled message");
-          expect(opened.sendAt).toBeLessThanOrEqual(
-            Math.floor(Date.now() / 1000),
-          );
-          scheduledInstructions.splice(index, 1);
-          // Release the exact signed message the app stored inside the instruction.
-          acceptReadPublication(community, opened.message);
-          return opened.message;
-        },
         /** The viewer's current kind 0 content in `community`. */
         ownProfile: (community) => JSON.parse(profiles.get(community).content),
         watchPageErrors(other) {
