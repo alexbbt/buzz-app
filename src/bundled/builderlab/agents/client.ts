@@ -28,6 +28,7 @@ import {
 } from "../session";
 import {
   clearRegistration,
+  firstAgentHoldingSlot,
   pendingFirstAgent,
   registrationIntent,
   type RegistrationIntent,
@@ -788,6 +789,7 @@ export function createAgentClient(
       retainRegistration: (
         agent: RemoteAgent,
         intent: RegistrationIntent,
+        first?: Readonly<{ community: string }>,
       ) => void,
       picture?: string,
       /** Onboarding an owner's first agent in `community`, which Builderlab
@@ -796,7 +798,13 @@ export function createAgentClient(
       /** The saved request to replay, kept by its agent after a failed
        * replay clears the name's pending one. */
       replay?: RegistrationIntent,
-    ): Promise<RemoteAgent & Readonly<{ picture?: string }>> {
+      /** Where an ordinary creation is made, so only a first agent's request
+       * lost in that community is recovered by it. */
+      inCommunity?: string,
+    ): Promise<
+      RemoteAgent &
+        Readonly<{ picture?: string; first?: Readonly<{ community: string }> }>
+    > {
       signal.throwIfAborted();
       const agentName = name.trim();
       if (!AGENT_NAME.test(agentName)) throw new Error(INVALID_NAME);
@@ -809,9 +817,20 @@ export function createAgentClient(
       // duplicated, when the same name is created without onboarding.
       const asFirst =
         first ??
-        (replay
+        (replay || inCommunity === undefined
           ? undefined
-          : pendingFirstAgent(target, account.subject, agentName));
+          : pendingFirstAgent(target, account.subject, agentName, inCommunity));
+      if (!first && !asFirst && !replay) {
+        const holder = firstAgentHoldingSlot(
+          target,
+          account.subject,
+          agentName,
+        );
+        if (holder)
+          throw new Error(
+            "A first agent with this name is still being created in another community. Finish it there, or choose a different name.",
+          );
+      }
       const intent =
         replay ??
         registrationIntent(
@@ -892,11 +911,12 @@ export function createAgentClient(
       };
       // Hosted provisioning keeps replay until Agents has durably saved setup.
       check(credential, signal);
-      retainRegistration(agent, intent);
+      retainRegistration(agent, intent, asFirst);
       // A replay registers the first picture, not the one passed this time.
       return {
         ...agent,
         ...(intent.picture ? { picture: intent.picture } : {}),
+        ...(asFirst ? { first: asFirst } : {}),
       };
     },
     async list(signal: AbortSignal): Promise<readonly RemoteAgent[]> {

@@ -755,8 +755,17 @@ it("recovers a first agent whose response was lost when the same name is created
       agent_pubkey: row.agent_pubkey,
     }),
   );
-  const agent = await h.client.register("Helper", h.signal, h.retain);
+  const agent = await h.client.register(
+    "Helper",
+    h.signal,
+    h.retain,
+    undefined,
+    undefined,
+    undefined,
+    community,
+  );
   expect(agent.id).toBe(row.agent_id);
+  expect(agent.first).toEqual({ community });
   expect(body(h, 1)).toEqual(body(h, 0));
   expect(h.retain).toHaveBeenCalledOnce();
 });
@@ -780,12 +789,28 @@ it("replays both a first agent's request and an ordinary one pending for the nam
     }),
   );
   h.retain.mockImplementation((_agent, intent) => clearRegistration(intent));
-  await h.client.register("Helper", h.signal, h.retain);
+  await h.client.register(
+    "Helper",
+    h.signal,
+    h.retain,
+    undefined,
+    undefined,
+    undefined,
+    community,
+  );
   const copy = localStorage.getItem(
     `buzz.builderlab.registration.v1:${JSON.stringify(["https://builderlab.example/api/goose", "user", "Helper"])}`,
   );
   expect(JSON.parse(copy ?? "{}").key).toBe(body(h, 1).idempotency_key);
-  await h.client.register("Helper", h.signal, h.retain);
+  await h.client.register(
+    "Helper",
+    h.signal,
+    h.retain,
+    undefined,
+    undefined,
+    undefined,
+    community,
+  );
   const [ordinary, first, again, then] = [0, 1, 2, 3].map((call) =>
     body(h, call),
   );
@@ -1468,4 +1493,42 @@ it("exhausts Builderlab reads once and cancels the same backoff on account chang
   } finally {
     vi.useRealTimers();
   }
+});
+it("never takes a first agent's lost request in one community for an ordinary creation in another", async () => {
+  const h = await fixture();
+  vi.mocked(h.host.request).mockRejectedValueOnce(new Error("offline"));
+  await expect(
+    h.client.register("Helper", h.signal, h.retain, undefined, { community }),
+  ).rejects.toThrow("Retry the same name");
+  vi.mocked(h.host.request).mockResolvedValue(
+    response({
+      status: 1,
+      agent_id: row.agent_id,
+      agent_pubkey: row.agent_pubkey,
+    }),
+  );
+  const callsBefore = vi.mocked(h.host.request).mock.calls.length;
+  await expect(
+    h.client.register(
+      "Helper",
+      h.signal,
+      h.retain,
+      undefined,
+      undefined,
+      undefined,
+      "wss://other.example",
+    ),
+  ).rejects.toThrow("another community");
+  expect(vi.mocked(h.host.request).mock.calls).toHaveLength(callsBefore);
+  const back = await h.client.register(
+    "Helper",
+    h.signal,
+    h.retain,
+    undefined,
+    undefined,
+    undefined,
+    community,
+  );
+  expect(back.first).toEqual({ community });
+  expect(body(h, 1)).toEqual(body(h, 0));
 });

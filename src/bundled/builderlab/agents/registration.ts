@@ -48,27 +48,64 @@ function savedIntent(storageKey: string): RegistrationIntent | undefined {
 
 const FIRST_AGENT = "first-agent";
 
+/** Whether this build wrote the ordinary copy of the first agent's request
+ * saved at `storageKey`, so a copy that is gone since means the Stable build
+ * took the request to completion. */
+function wasMirrored(storageKey: string) {
+  try {
+    return (
+      JSON.parse(localStorage.getItem(storageKey) ?? "null")?.mirrored === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+function markMirrored(storageKey: string) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+    if (saved && saved.mirrored !== true)
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({ ...saved, mirrored: true }),
+      );
+  } catch {
+    // Without the mark only this build's own cleanup retires the request.
+  }
+}
+
 const ordinarySlot = (target: string, subject: string, name: string) =>
   PREFIX + scopeKey(target, subject, name);
 
-/** The first agent's requests pending for the name, by community. */
+/** The first agent's requests pending for the name, by community. One whose
+ * ordinary copy has gone was taken to completion by the Stable build, which
+ * clears only that copy, so it is retired here instead of replayed. */
 function firstAgentIntents(target: string, subject: string, name: string) {
   const firstPrefix = `${ordinarySlot(target, subject, name).slice(0, -1)},${JSON.stringify(FIRST_AGENT)},`;
   const found: { community: string; intent: RegistrationIntent }[] = [];
+  const completed: string[] = [];
   for (let i = 0; i < localStorage.length; i++) {
     const storageKey = localStorage.key(i);
     if (!storageKey?.startsWith(firstPrefix)) continue;
     try {
       const intent = savedIntent(storageKey);
-      if (intent)
-        found.push({
-          community: JSON.parse(storageKey.slice(PREFIX.length))[4],
-          intent,
-        });
+      if (!intent) continue;
+      if (
+        wasMirrored(storageKey) &&
+        validOrdinary(target, subject, name)?.key !== intent.key
+      ) {
+        completed.push(storageKey);
+        continue;
+      }
+      found.push({
+        community: JSON.parse(storageKey.slice(PREFIX.length))[4],
+        intent,
+      });
     } catch {
       // An unusable intent can't be replayed, so it doesn't hold the name.
     }
   }
+  for (const storageKey of completed) localStorage.removeItem(storageKey);
   return found;
 }
 
@@ -89,7 +126,11 @@ function mirror(
   name: string,
   intent: RegistrationIntent,
 ) {
-  if (validOrdinary(target, subject, name)) return;
+  const held = validOrdinary(target, subject, name);
+  if (held) {
+    if (held.key === intent.key) markMirrored(intent.storageKey);
+    return;
+  }
   try {
     localStorage.setItem(
       ordinarySlot(target, subject, name),
@@ -99,6 +140,7 @@ function mirror(
         ...(intent.picture ? { picture: intent.picture } : {}),
       }),
     );
+    markMirrored(intent.storageKey);
   } catch {
     // Without the copy only this build can recover the first agent's request.
   }
@@ -122,18 +164,39 @@ export function pendingOrdinary(
     : undefined;
 }
 
-/** The community of a first agent's request that may have registered without
- * its response arriving. An ordinary creation of the same name replays it
- * rather than allocate a second agent, unless a different ordinary request is
- * pending, which goes first. */
+/** The community of a first agent's request in `community` that may have
+ * registered without its response arriving. An ordinary creation of the same
+ * name there replays it rather than allocate a second agent, unless a
+ * different ordinary request is pending, which goes first. Another community's
+ * request is never taken for it. */
 export function pendingFirstAgent(
   target: string,
   subject: string,
   name: string,
+  community: string,
 ): Readonly<{ community: string }> | undefined {
-  const pending = firstAgentIntents(target, subject, name);
+  const pending = firstAgentIntents(target, subject, name).find(
+    (item) => item.community === community,
+  );
   if (pendingOrdinary(target, subject, name)) return undefined;
-  return pending[0] && { community: pending[0].community };
+  return pending && { community: pending.community };
+}
+
+/** The community whose first agent's request holds the ordinary slot of this
+ * name, as its copy for the Stable build. An ordinary creation of the name
+ * elsewhere would replay that request's key, which names another community's
+ * agent, so it waits for that request to finish. */
+export function firstAgentHoldingSlot(
+  target: string,
+  subject: string,
+  name: string,
+): string | undefined {
+  const copy = validOrdinary(target, subject, name);
+  return copy
+    ? firstAgentIntents(target, subject, name).find(
+        ({ intent }) => intent.key === copy.key,
+      )?.community
+    : undefined;
 }
 
 /** Persist only the intent, never the credential or owner proof. */

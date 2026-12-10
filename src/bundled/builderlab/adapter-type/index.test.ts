@@ -806,3 +806,35 @@ it("claims and enqueues the owner's welcome through Beekeeper, never starting si
   expect(acquire).not.toHaveBeenCalled();
   expect(h.request).not.toHaveBeenCalled();
 });
+
+it("keeps a first agent's provenance when an ordinary creation recovers its lost request", async () => {
+  const h = await fixture();
+  h.request.mockRejectedValueOnce(new Error("offline"));
+  await expect(
+    h.remote.provision({ ...provision, firstAgent: true }),
+  ).rejects.toThrow("Retry the same name");
+  h.request.mockResolvedValue(response(registration));
+  const made = await h.remote.provision(provision);
+  expect(h.bodies()[1]).toMatchObject({
+    first_agent: true,
+    community_url: provision.community,
+  });
+  expect(made).toMatchObject({ pubkey, firstAgent: true });
+  const saved = JSON.parse(
+    storage.get(`buzz.builderlab.adapter-identity.v1:${pubkey}`) ?? "{}",
+  );
+  expect(saved.first).toEqual({ community: provision.community });
+});
+
+it("does not take another community's lost first-agent request for an ordinary creation", async () => {
+  const h = await fixture();
+  h.request.mockRejectedValueOnce(new Error("offline"));
+  await expect(
+    h.remote.provision({ ...provision, firstAgent: true }),
+  ).rejects.toThrow("Retry the same name");
+  h.request.mockClear();
+  await expect(
+    h.remote.provision({ ...provision, community: "wss://other.example" }),
+  ).rejects.toThrow("another community");
+  expect(h.request).not.toHaveBeenCalled();
+});

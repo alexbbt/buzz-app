@@ -16323,7 +16323,12 @@ function cloud() {
         name: string;
         picture?: string;
         community: string;
-      }): Promise<{ pubkey: string; picture?: string }> => ({
+        signal?: AbortSignal;
+      }): Promise<{
+        pubkey: string;
+        picture?: string;
+        firstAgent?: true;
+      }> => ({
         pubkey: hostedKey,
         ...(picture ? { picture } : {}),
       }),
@@ -16837,6 +16842,47 @@ describe("first-agent adoption", () => {
       );
       await expect(first(again)).rejects.toMatchObject({ pubkey: winner });
       expect(again.service.find(lost)?.unfinished).toBe(true);
+    });
+
+    it("tells the provider's preparation when the first agent is no longer wanted, before it can register", async () => {
+      const h = await start();
+      const stop = new AbortController();
+      let prepared: AbortSignal | undefined;
+      h.remote.provision.mockImplementationOnce(async ({ signal }) => {
+        prepared = signal;
+        stop.abort();
+        signal?.throwIfAborted();
+        return { pubkey: hostedKey };
+      });
+      await expect(first(h, stop.signal)).rejects.toThrow();
+      expect(prepared?.aborted).toBe(true);
+    });
+
+    it("keeps the first agent's provenance when the provider replayed its request for an ordinary creation", async () => {
+      const h = await start();
+      const heard = vi.fn();
+      h.service.onFirstAgent(heard);
+      h.remote.provision.mockResolvedValueOnce({
+        pubkey: hostedKey,
+        firstAgent: true,
+      });
+      await h.service.create({ type: "example/cloud", name: "My agent" });
+      expect(heard).toHaveBeenCalledWith(expect.any(String), hostedKey);
+    });
+
+    it("records an unfinished setup as the first agent's when the provider replayed its request", async () => {
+      const h = await start();
+      h.remote.activate.mockRejectedValueOnce(new Error("offline"));
+      h.remote.provision.mockResolvedValueOnce({
+        pubkey: hostedKey,
+        firstAgent: true,
+      });
+      await expect(
+        h.service.create({ type: "example/cloud", name: "My agent" }),
+      ).rejects.toThrow("offline");
+      expect(entries(h.storage)).toContainEqual(
+        expect.objectContaining({ pubkey: hostedKey, firstAgent: true }),
+      );
     });
 
     it("sends no first-agent request once it is no longer wanted, leaving its intent for later", async () => {
@@ -25898,7 +25944,7 @@ describe("full external agent access", () => {
     const readFile = vi.fn(
       async (_agent: Agent<Config>, _path: string, signal: AbortSignal) => {
         await held;
-        signal.throwIfAborted();
+        signal?.throwIfAborted();
         return new TextEncoder().encode("notes");
       },
     );

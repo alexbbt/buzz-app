@@ -195,13 +195,17 @@ export function builderlabType(
           const agent = await client.register(
             name,
             signal,
-            ({ pubkey, id }, intent) => remember(pubkey, id, intent, first),
+            ({ pubkey, id }, intent, effective) =>
+              remember(pubkey, id, intent, effective),
             picture,
             first,
+            undefined,
+            community,
           );
           return {
             pubkey: agent.pubkey,
             ...(agent.picture ? { picture: agent.picture } : {}),
+            ...(agent.first ? { firstAgent: true as const } : {}),
           };
         }),
       recover: ({ name, signal }) =>

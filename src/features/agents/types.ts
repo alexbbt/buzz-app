@@ -1338,7 +1338,15 @@ export type RemoteAgentType = Readonly<{
       config?: unknown;
       signal: AbortSignal;
     }>,
-  ): Promise<Readonly<{ pubkey: string; picture?: string }>>;
+  ): Promise<
+    Readonly<{
+      pubkey: string;
+      picture?: string;
+      /** The provider replayed a first agent's request that an ordinary
+       * creation did not ask for, so the agent is the owner's first. */
+      firstAgent?: true;
+    }>
+  >;
   /** Asks the provider again for an ordinary creation of `name` whose
    * response was lost, replaying its original request, and resolves with the
    * agent it made; with none pending it asks nothing and resolves without
@@ -1700,6 +1708,9 @@ export type ModelSettings = Readonly<{
  * it, and leaving it out keeps it. */
 export type NoteChange = Readonly<{ note?: PluginNote | null }>;
 export type Agents = {
+  /** Reads the agent list again; `fresh` also reads each community's hosted
+   * listing, for an agent another device made since. */
+  refresh(options?: { fresh?: boolean }): Promise<void>;
   readonly invocationSubthreads?: true;
   readonly invocationIntentVersion?: 1;
   readonly invocationTurnContext?: true;

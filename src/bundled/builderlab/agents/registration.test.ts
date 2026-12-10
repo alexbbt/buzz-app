@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { clearRegistration, registrationIntent } from "./registration";
+import {
+  clearRegistration,
+  pendingFirstAgent,
+  registrationIntent,
+} from "./registration";
 
 const ordinarySlot = (name: string) =>
   `buzz.builderlab.registration.v1:${JSON.stringify([target, "account", name])}`;
@@ -106,7 +110,11 @@ it("also saves a first agent's request where an ordinary one for the name is rea
     "https://a.png",
     community,
   );
-  expect(saved(ordinarySlot("Helper"))).toEqual(saved(first.storageKey));
+  expect(saved(ordinarySlot("Helper"))).toEqual({
+    key: first.key,
+    createdAt: first.createdAt,
+    picture: "https://a.png",
+  });
   expect(saved(ordinarySlot("Helper")).key).toBe(first.key);
 
   const ordinary = registrationIntent(target, "account", "Kept");
@@ -150,4 +158,46 @@ it("clears a first agent's request from the ordinary slot only while it holds it
   clearRegistration(first);
   expect(localStorage.getItem(first.storageKey)).toBeNull();
   expect(saved(ordinarySlot("Helper"))).toEqual(other);
+});
+
+const stableCompletes = (name: string) => {
+  const ordinary = registrationIntent(target, "account", name);
+  localStorage.removeItem(ordinary.storageKey);
+};
+it("recovers a first agent's request only for the community that made it", () => {
+  registrationIntent(target, "account", "Helper", undefined, community);
+  expect(
+    pendingFirstAgent(target, "account", "Helper", community.community),
+  ).toEqual(community);
+  expect(
+    pendingFirstAgent(target, "account", "Helper", "wss://b.example"),
+  ).toBeUndefined();
+});
+it("retires a first agent's request that the Stable build took to completion through its copy, and keeps one it did not", () => {
+  const finished = registrationIntent(
+    target,
+    "account",
+    "Helper",
+    undefined,
+    community,
+  );
+  const kept = registrationIntent(
+    target,
+    "account",
+    "Other",
+    undefined,
+    community,
+  );
+  stableCompletes("Helper");
+  expect(
+    pendingFirstAgent(target, "account", "Helper", community.community),
+  ).toBeUndefined();
+  expect(localStorage.getItem(finished.storageKey)).toBeNull();
+  expect(registrationIntent(target, "account", "Helper").key).not.toBe(
+    finished.key,
+  );
+  expect(
+    pendingFirstAgent(target, "account", "Other", community.community),
+  ).toEqual(community);
+  expect(localStorage.getItem(kept.storageKey)).not.toBeNull();
 });

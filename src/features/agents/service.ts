@@ -3742,14 +3742,20 @@ export class AgentsService extends Service implements Agents {
       await this.recover(type, remote, name, binding);
       await this.assertFirstAgentWanted(remote, binding, community, wanted);
     }
-    const { pubkey, picture: made } = await remote
+    const {
+      pubkey,
+      picture: made,
+      firstAgent: replayed,
+    } = await remote
       .provision({
         name,
         ...(picture ? { picture } : {}),
         community,
         ...(config !== undefined ? { config } : {}),
         ...(firstAgent ? { firstAgent } : {}),
-        signal: binding.controller.signal,
+        signal: wanted
+          ? AbortSignal.any([binding.controller.signal, wanted])
+          : binding.controller.signal,
       })
       .catch((reason) => {
         throw adoption(reason) ?? reason;
@@ -3770,7 +3776,7 @@ export class AgentsService extends Service implements Agents {
         owner: binding.viewer,
         ...(made ? { picture: made } : {}),
         ...(config !== undefined ? { config } : {}),
-        ...(firstAgent ? { firstAgent } : {}),
+        ...(firstAgent || replayed ? { firstAgent: true as const } : {}),
       },
     ]);
     return this.exclusive(pubkey, (hold) => this.setUp(pubkey, hold));
