@@ -19,7 +19,7 @@ export type Reminder = Readonly<{
   id: string;
   eventId: string;
   createdAt: number;
-  /** Due time in unix seconds; absent once done or cancelled. */
+  /** Due time in unix seconds; absent when undated, done or cancelled. */
   notBefore?: number;
   status: ReminderStatus;
   target?: ReminderTarget;
@@ -59,14 +59,22 @@ export type Reminders = Readonly<{
   snapshot(): RemindersState;
   subscribe(listener: () => void): () => void;
   refresh(): Promise<void>;
+  /** Saves `target`, due at `notBefore` (unix seconds) or undated when it is
+   * undefined. Keeps the arguments existing callers pass, so `label` comes last. */
   create(
     target: ReminderTarget,
-    notBefore: number,
+    notBefore?: number,
     note?: string,
+    label?: string,
   ): Promise<void>;
-  snooze(id: string, notBefore: number): Promise<void>;
+  /** Makes a reminder pending at this due time, or undated when undefined. */
+  snooze(id: string, notBefore: number | undefined): Promise<void>;
+  /** Moves a reminder to another label, or to none when undefined. */
+  relabel(id: string, label: string | undefined): Promise<void>;
   complete(id: string): Promise<void>;
   cancel(id: string): Promise<void>;
+  /** Makes a done or cancelled reminder pending again, without a due time. */
+  restore(id: string): Promise<void>;
 }>;
 
 /** Mirrors the relay's validator: ASCII digits, no leading zero, safe integer. */
@@ -265,13 +273,18 @@ export function createReminders(options: {
     await options.publish(event, signal);
     if (await accept([event])) publishChange();
   }
-  const content = (current: Reminder, status: ReminderStatus) => ({
+  // `label` is explicit: passing undefined removes it.
+  const content = (
+    current: Reminder,
+    status: ReminderStatus,
+    label: string | undefined,
+  ) => ({
     ...(current.target ? { target: current.target } : {}),
     ...(current.note !== undefined ? { note: current.note } : {}),
     status,
-    // Edits keep a label this build does not write yet.
-    ...(current.label !== undefined ? { label: current.label } : {}),
+    ...(label !== undefined ? { label } : {}),
   });
+
   const capability: Reminders = Object.freeze({
     snapshot: () => state,
     subscribe(listener: () => void) {
@@ -353,31 +366,50 @@ export function createReminders(options: {
       loading = read;
       return loading;
     },
-    create: (target, notBefore, note) =>
+    create: (target, notBefore, note, label) =>
       write({
         d: randomD(),
         createdAt: now(),
-        notBefore,
+        ...(notBefore !== undefined ? { notBefore } : {}),
         content: {
           target,
           ...(note?.trim() ? { note: note.trim() } : {}),
           status: "pending",
+          ...(label !== undefined ? { label } : {}),
         },
       }),
     snooze: (id, notBefore) =>
       replace(id, (current) => ({
-        notBefore,
-        content: content(current, "pending"),
+        ...(notBefore !== undefined ? { notBefore } : {}),
+        content: content(current, "pending", current.label),
+      })),
+    relabel: (id, label) =>
+      replace(id, (current) =>
+        current.status === "pending"
+          ? {
+              ...(current.notBefore !== undefined
+                ? { notBefore: current.notBefore }
+                : {}),
+              content: content(current, "pending", label),
+            }
+          : {
+              expiration: expiration(),
+              content: content(current, current.status, label),
+            },
+      ),
+    restore: (id) =>
+      replace(id, (current) => ({
+        content: content(current, "pending", current.label),
       })),
     complete: (id) =>
       replace(id, (current) => ({
         expiration: expiration(),
-        content: content(current, "done"),
+        content: content(current, "done", current.label),
       })),
     cancel: (id) =>
       replace(id, (current) => ({
         expiration: expiration(),
-        content: content(current, "cancelled"),
+        content: content(current, "cancelled", current.label),
       })),
   });
   function recover() {

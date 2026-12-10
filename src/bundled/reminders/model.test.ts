@@ -8,7 +8,6 @@ import {
   dueDateLabel,
   dueLabel,
   dueSince,
-  groupReminders,
   isDue,
   navigableTarget,
   nextDelay,
@@ -16,6 +15,8 @@ import {
   parseCustomDateTime,
   pendingMessageIds,
   presetHint,
+  savedCounts,
+  savedGroups,
   shiftedFrom,
   todayDateString,
 } from "./model";
@@ -25,13 +26,16 @@ const reminder = ({
   notBefore,
   status = "pending",
   target,
+  label,
+  createdAt = 0,
 }: Partial<Reminder>): Reminder => ({
   id,
   eventId: `${id}-evt`,
-  createdAt: 0,
+  createdAt,
   status,
   ...(notBefore !== undefined ? { notBefore } : {}),
   ...(target ? { target } : {}),
+  ...(label ? { label } : {}),
 });
 const NOW = 1000;
 const target = (eventId = "e", channelId = "c") => ({
@@ -96,33 +100,50 @@ describe("due reminders", () => {
   });
 });
 
-describe("reminder grouping", () => {
-  it("buckets pending reminders, lists done newest first and hides cancelled", () => {
-    const groups = groupReminders(
-      [
-        reminder({ id: "later", notBefore: 3000 }),
-        reminder({ id: "zero", notBefore: 0 }),
-        reminder({ id: "overdue", notBefore: 500 }),
-        reminder({ id: "today", notBefore: 1500 }),
-        { ...reminder({ id: "done", status: "done" }), createdAt: 1 },
-        { ...reminder({ id: "done-later", status: "done" }), createdAt: 2 },
-        reminder({ id: "cancelled", notBefore: 1500, status: "cancelled" }),
-      ],
-      NOW,
-      2000,
-    );
-    expect(groups.map((g) => [g.label, g.reminders.map((r) => r.id)])).toEqual([
-      ["Overdue", ["zero", "overdue"]],
-      ["Today", ["today"]],
-      ["Upcoming", ["later"]],
-      ["Done", ["done-later", "done"]],
+describe("saved groups", () => {
+  const items = [
+    reminder({ id: "later", notBefore: 3000, label: "reply" }),
+    reminder({ id: "zero", notBefore: 0, label: "bookmark" }),
+    reminder({ id: "overdue", notBefore: 500, label: "reply" }),
+    reminder({ id: "undated-old", createdAt: 1, label: "bookmark" }),
+    reminder({ id: "undated-new", createdAt: 2 }),
+    reminder({ id: "custom", createdAt: 3, label: "read-later" }),
+    reminder({ id: "done", status: "done", createdAt: 1, label: "reply" }),
+    reminder({ id: "dismissed", status: "cancelled", createdAt: 2 }),
+  ];
+  const ids = (filter: string) =>
+    savedGroups(items, NOW, filter).map((g) => [
+      g.label,
+      g.reminders.map((r) => r.id),
     ]);
-    expect(
-      groupReminders([reminder({ notBefore: 3000 })], NOW, 2000).map(
-        (g) => g.label,
-      ),
-    ).toEqual(["Upcoming"]);
-    expect(groupReminders([], NOW, 2000)).toEqual([]);
+
+  it("puts due items first, then scheduled, then undated newest first", () => {
+    expect(ids("all")).toEqual([
+      ["Due now", ["zero", "overdue"]],
+      ["Later", ["later", "custom", "undated-new", "undated-old"]],
+    ]);
+  });
+
+  it("filters by label, leaving unlabeled and unknown labels under All only", () => {
+    expect(ids("reply")).toEqual([
+      ["Due now", ["overdue"]],
+      ["Later", ["later"]],
+    ]);
+    expect(ids("bookmark")).toEqual([
+      ["Due now", ["zero"]],
+      ["Later", ["undated-old"]],
+    ]);
+    expect(savedCounts(items)).toEqual({
+      all: 6,
+      reply: 2,
+      bookmark: 2,
+      completed: 2,
+    });
+  });
+
+  it("lists done and dismissed items under Completed, newest first", () => {
+    expect(ids("completed")).toEqual([["Completed", ["dismissed", "done"]]]);
+    expect(savedGroups([], NOW, "all")).toEqual([]);
   });
 });
 

@@ -56,7 +56,98 @@ export function pendingMessageIds(state: RemindersState) {
   return ids;
 }
 
+export type SavedLabel = Readonly<{
+  /** The stable id stored on the reminder. */
+  id: string;
+  name: string;
+  /** When a message belongs here, for people and the Decision Model. */
+  description: string;
+}>;
+
+/** The labels every saved message can be filed under. */
+export const DEFAULT_LABELS: readonly SavedLabel[] = [
+  {
+    id: "reply",
+    name: "Reply later",
+    description:
+      "Someone is waiting on me: a direct question, a review request, or an ask with a deadline.",
+  },
+  {
+    id: "bookmark",
+    name: "Bookmark",
+    description:
+      "Something to find again: a runbook, doc, decision, announcement or link.",
+  },
+];
+
+/** The label a reminder is filed under, or undefined when unlabeled or unknown here. */
+export const labelOf = (reminder: Reminder) =>
+  DEFAULT_LABELS.find((label) => label.id === reminder.label);
+
+/** `all` and label ids show pending items; `completed` shows done and dismissed ones. */
+export type SavedFilter = "all" | "completed" | (string & {});
+
 export type ReminderGroup = Readonly<{ label: string; reminders: Reminder[] }>;
+
+const closed = (reminder: Reminder) => reminder.status !== "pending";
+
+/** How many items each filter shows. */
+export function savedCounts(reminders: readonly Reminder[]) {
+  const counts: Record<SavedFilter, number> = { all: 0, completed: 0 };
+  for (const label of DEFAULT_LABELS) counts[label.id] = 0;
+  for (const reminder of reminders) {
+    if (closed(reminder)) {
+      counts.completed = (counts.completed ?? 0) + 1;
+      continue;
+    }
+    counts.all = (counts.all ?? 0) + 1;
+    const label = labelOf(reminder);
+    if (label) counts[label.id] = (counts[label.id] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/**
+ * The groups a filter shows. Pending items split into Due now (oldest due
+ * first) and Later: scheduled ones soonest first, then undated ones newest
+ * first. Completed lists done and dismissed items, newest first.
+ */
+export function savedGroups(
+  reminders: readonly Reminder[],
+  now: number,
+  filter: SavedFilter,
+): ReminderGroup[] {
+  if (filter === "completed")
+    return [
+      {
+        label: "Completed",
+        reminders: reminders
+          .filter(closed)
+          .sort((a, b) => b.createdAt - a.createdAt),
+      },
+    ].filter((group) => group.reminders.length);
+  const due: Reminder[] = [];
+  const later: Reminder[] = [];
+  for (const reminder of reminders) {
+    if (closed(reminder)) continue;
+    if (filter !== "all" && labelOf(reminder)?.id !== filter) continue;
+    (isDue(reminder, now) ? due : later).push(reminder);
+  }
+  due.sort((a, b) => (a.notBefore ?? 0) - (b.notBefore ?? 0));
+  later.sort((a, b) =>
+    a.notBefore !== undefined && b.notBefore !== undefined
+      ? a.notBefore - b.notBefore
+      : a.notBefore !== undefined
+        ? -1
+        : b.notBefore !== undefined
+          ? 1
+          : b.createdAt - a.createdAt,
+  );
+  return [
+    { label: "Due now", reminders: due },
+    { label: "Later", reminders: later },
+  ].filter((group) => group.reminders.length);
+}
 
 /** Overdue, Today and Upcoming pending reminders, then Done newest first; cancelled is hidden. */
 export function groupReminders(

@@ -95,13 +95,17 @@ const wire = (
   status: string,
   d = "r1",
   label?: string,
+  notBefore?: number,
 ): RelayEvent =>
   ({
     id,
     pubkey: viewer,
     kind: 30300,
     created_at: createdAt,
-    tags: [["d", d]],
+    tags: [
+      ["d", d],
+      ...(notBefore !== undefined ? [["not_before", String(notBefore)]] : []),
+    ],
     content: JSON.stringify({ target, status, label }),
     sig: "",
   }) as unknown as RelayEvent;
@@ -124,6 +128,7 @@ function harness(history: RelayEvent[] = []) {
           intent.content.status,
           intent.d,
           intent.content.label,
+          intent.notBefore,
         );
       },
     },
@@ -196,6 +201,46 @@ describe("reminder writes and reconciliation", () => {
       [101, "pending", "bookmark"],
     ]);
     expect(h.head()).toMatchObject({ createdAt: 101, status: "pending" });
+  });
+
+  it("saves undated labeled items and keeps the due time across relabels", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 100_000 });
+    const h = harness();
+    await h.model.capability.refresh();
+    await h.model.capability.create(target, undefined, undefined, "bookmark");
+    const [created] = h.signed;
+    expect(created).toMatchObject({
+      content: { target, status: "pending", label: "bookmark" },
+    });
+    expect(created).not.toHaveProperty("notBefore");
+    const id = created?.d ?? "";
+    await h.model.capability.snooze(id, 500);
+    await h.model.capability.relabel(id, "reply");
+    await h.model.capability.relabel(id, undefined);
+    await h.model.capability.snooze(id, undefined);
+    expect(
+      h.signed.slice(1).map((i) => [i.notBefore, i.content.label]),
+    ).toEqual([
+      [500, "bookmark"],
+      [500, "reply"],
+      [500, undefined],
+      [undefined, undefined],
+    ]);
+  });
+
+  it("restores a dismissed item as undated and pending", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 100_000 });
+    const h = harness([wire("e0", 90, "cancelled", "r1", "reply")]);
+    await h.model.capability.refresh();
+    await h.model.capability.restore("r1");
+    expect(h.signed).toEqual([
+      expect.objectContaining({
+        d: "r1",
+        content: { target, status: "pending", label: "reply" },
+      }),
+    ]);
+    expect(h.signed[0]).not.toHaveProperty("expiration");
+    expect(h.head()).toMatchObject({ status: "pending", label: "reply" });
   });
 
   it("recovers after a failed write", async () => {
