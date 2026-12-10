@@ -14,7 +14,7 @@ import type { BuzzClient, BuzzEvent, Filter, Memory, Template } from "./client";
 import { respond } from "./rpc";
 import { ATTENTION_TOOLS } from "./attention";
 import { createHash } from "node:crypto";
-import { callTool, memoryVersion, TOOLS } from "./tools";
+import { callTool, memoryVersion, quoted, TOOLS } from "./tools";
 import { callSessionTool, sessionTools } from "./session-tools";
 import { PLUGIN_TOOLS } from "./plugins";
 import { BESTIE_TOOLS } from "./bestie";
@@ -1023,6 +1023,8 @@ it("quotes names in refusals and suggests a link for a name unsafe to repeat", a
     );
     expect(published).toEqual([]);
   }
+  // JSON leaves bidi controls raw, so each unsafe character is escaped.
+  expect(quoted("Eve\u202eevil\u2066")).toBe('"Eve\\u202eevil\\u2066"');
 });
 
 it("refuses a name that would notify without showing as a tag, and names what tags", async () => {

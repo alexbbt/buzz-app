@@ -4023,13 +4023,17 @@ const NAME_BOUND = 64;
 const UNSAFE_NAME =
   /[\p{Cc}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufff9-\ufffb]/u;
 /** A name others chose, quoted and bounded for an error message. */
-const quoted = (name: string) => {
+export const quoted = (name: string) => {
   // Cut by code point, so the bound never splits a surrogate pair.
   const points = [...name];
+  // JSON leaves bidi and separator controls raw: escape every unsafe one.
   return JSON.stringify(
     points.length > NAME_BOUND
       ? `${points.slice(0, NAME_BOUND).join("")}…`
       : name,
+  ).replace(
+    new RegExp(UNSAFE_NAME.source, "gu"),
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
 };
 
