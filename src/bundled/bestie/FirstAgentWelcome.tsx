@@ -33,23 +33,34 @@ export function rememberFirstAgent(scope: string, agent: string) {
 /** Drops `agent`'s first-agent provenance once another agent is the owner's
  * first agent, so it stays an ordinary agent that nothing greets. */
 export function forgetFirstAgent(scope: string, agent: string) {
-  clearView(scope, key(agent), greetingKey(agent), keptKey(agent));
+  releaseBestie(scope, agent);
+  clearView(scope, key(agent), greetingKey(agent));
 }
 
+const kept = new Set<string>();
+const keptId = (scope: string, agent: string) => JSON.stringify([scope, agent]);
+
 /** Records that the owner chose or removed a Bestie while `agent`'s welcome
- * in the DM `channel` was pending: no provider answer replaces that choice
- * automatically, on this visit or a later one, until that welcome settles.
- * Stable never reads this key. */
+ * was pending: no provider answer replaces that choice automatically, in any
+ * DM the welcome runs in and on any later visit, until that welcome settles.
+ * It is held in memory too, so a write that fails still protects the choice
+ * while Buzz runs. Whether it was saved is returned. Stable never reads this
+ * key. */
 export function keepBestie(scope: string, agent: string, channel: string) {
+  kept.add(keptId(scope, agent));
   return writeView(scope, keptKey(agent), channel);
 }
 
-export function bestieKept(scope: string, agent: string, channel: string) {
-  return readView<unknown>(scope, keptKey(agent), null) === channel;
+export function bestieKept(scope: string, agent: string) {
+  return (
+    kept.has(keptId(scope, agent)) ||
+    readView<unknown>(scope, keptKey(agent), null) !== null
+  );
 }
 
 /** Ends the protection once the welcome it kept the Bestie for has settled. */
 export function releaseBestie(scope: string, agent: string) {
+  kept.delete(keptId(scope, agent));
   clearView(scope, keptKey(agent));
 }
 

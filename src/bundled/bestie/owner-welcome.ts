@@ -153,7 +153,7 @@ export function useOwnerWelcome({
         throw new Error("The claimed agent isn't available yet.");
       // A Bestie chosen or removed meanwhile is newer, and stays, on this
       // visit and every later one, until this welcome settles.
-      const kept = bestieKept(scope, agent, channel) || !unchanged();
+      const kept = bestieKept(scope, agent) || !unchanged();
       if (kept && !keepBestie(scope, agent, channel))
         throw new Error("The Bestie's choice couldn't be saved.");
       // Not greeted yet, so its own DM asks for the greeting.

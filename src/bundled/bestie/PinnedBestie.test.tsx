@@ -1218,6 +1218,66 @@ describe("a first hosted agent", () => {
       );
     });
 
+    it("stays tied to the unresolved welcome when a retry runs in a different verified DM", async () => {
+      const f = await start();
+      const second = "44444444-4444-4444-8444-444444444444";
+      f.addDM(pollen, pollenDM, [["created_at", "1700000000"]]);
+      f.addDM(pollen, second, [["created_at", "1600000000"]]);
+      const answer = await reselect(f);
+      await act(async () => answer.reject(new Error("offline")));
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      cleanup();
+      const list = f.session.channels.list();
+      f.setChannelList({
+        ...list,
+        channels: list.channels.map((channel) =>
+          channel.id === pollenDM ? { ...channel, archived: true } : channel,
+        ),
+      });
+      f.enqueue.mockResolvedValue(winner);
+      f.mount();
+      await waitFor(() =>
+        expect(f.enqueue).toHaveBeenLastCalledWith(
+          expect.objectContaining({ channel: second }),
+        ),
+      );
+      await act(async () => new Promise((r) => setTimeout(r, 50)));
+      expect(record.value).toBe(pollen);
+      expect(f.open.mock.calls.map(([keys]) => keys[0])).not.toContain(fizz);
+    });
+
+    it("blocks a later adoption when its protection can't be saved, and settles once it can", async () => {
+      const f = await start();
+      const set = Storage.prototype.setItem;
+      const blocked = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(function (this: Storage, key, value) {
+          if (key.includes("bestie-welcome-kept")) throw new Error("full");
+          return set.call(this, key, value);
+        });
+      const answer = await reselect(f);
+      await act(async () => answer.reject(new Error("offline")));
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      cleanup();
+      f.enqueue.mockResolvedValue(winner);
+      f.mount();
+      await waitFor(() => expect(f.enqueue).toHaveBeenCalledTimes(2));
+      await act(async () => new Promise((r) => setTimeout(r, 50)));
+      expect(record.value).toBe(pollen);
+      expect(readView(f.scope, "solo:default-agent", null)).toBe(pollen);
+
+      blocked.mockRestore();
+      cleanup();
+      f.mount();
+      await waitFor(() => expect(f.enqueue).toHaveBeenCalledTimes(3));
+      await act(async () => new Promise((r) => setTimeout(r, 50)));
+      expect(record.value).toBe(pollen);
+      expect(
+        readView(f.scope, `bestie-welcome-kept.v1:${pollen}`, null),
+      ).toBeNull();
+      expect(f.open.mock.calls.map(([keys]) => keys[0])).not.toContain(fizz);
+    });
+
     it("ends with that welcome, so a later explicit choice is honoured", async () => {
       const f = await start();
       const answer = (await reselect(f)).resolve;
