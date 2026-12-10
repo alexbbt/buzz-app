@@ -321,7 +321,7 @@ describe("relayAuthority", () => {
 
   it("asks again after a failed lookup and keeps the key it learns", async () => {
     const fetch = relay(async () => new Response("no", { status: 503 }));
-    const lookup = relayAuthorityLookup("wss://relay.test");
+    const lookup = relayAuthorityLookup("wss://relay.test").author;
     await expect(lookup()).rejects.toThrow("503");
     fetch.mockImplementation(async () => Response.json({ self: key }));
     expect(await lookup()).toBe(key);
@@ -329,19 +329,49 @@ describe("relayAuthority", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps a learned key when an overlapping lookup fails later", async () => {
-    let fail = (_: Response) => {};
-    const fetch = relay(async () => Response.json({ self: key }));
-    fetch.mockImplementationOnce(async () => Response.json({ self: key }));
-    fetch.mockImplementationOnce(
-      () => new Promise<Response>((resolve) => (fail = resolve)),
+  it("shares one read between the key and the verified-profile authority", async () => {
+    const fetch = relay(async () =>
+      Response.json({
+        self: key,
+        federated_identity: {
+          public_profile: { kind: 30382, multiple_issuers: false },
+        },
+      }),
     );
     const lookup = relayAuthorityLookup("wss://relay.test");
-    const [learned, overlapping] = [lookup(), lookup()];
-    expect(await learned).toBe(key);
-    fail(new Response("no", { status: 503 }));
-    expect(await overlapping).toBe(key);
-    expect(await lookup()).toBe(key);
+    const [author, authority] = await Promise.all([
+      lookup.author(),
+      lookup.verifiedProfileAuthority(),
+    ]);
+    expect(author).toBe(key);
+    expect(authority).toEqual({ pubkey: key, multipleIssuers: false });
+    expect(await lookup.verifiedProfileAuthority()).toBe(authority);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("believes a relay advertises no verified profiles for a minute", async () => {
+    let now = 0;
+    const fetch = relay(async () => Response.json({ self: key }));
+    const lookup = relayAuthorityLookup("wss://relay.test", {
+      now: () => now,
+    });
+    expect(await lookup.verifiedProfileAuthority()).toBeUndefined();
+    now = 59_999;
+    expect(await lookup.verifiedProfileAuthority()).toBeUndefined();
+    expect(fetch).toHaveBeenCalledOnce();
+    fetch.mockImplementation(async () =>
+      Response.json({
+        self: key,
+        federated_identity: {
+          public_profile: { kind: 30382, multiple_issuers: true },
+        },
+      }),
+    );
+    now = 60_000;
+    expect(await lookup.verifiedProfileAuthority()).toEqual({
+      pubkey: key,
+      multipleIssuers: true,
+    });
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 

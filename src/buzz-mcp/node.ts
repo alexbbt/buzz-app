@@ -20,6 +20,10 @@ import {
 } from "../features/relay/artifact-event-limits.ts";
 import { eventsDto } from "../features/relay/events";
 import {
+  verifiedProfileAuthority,
+  type VerifiedProfileAuthority,
+} from "../features/relay/verified-profile";
+import {
   effectiveEditDto,
   effectiveEditFilter,
 } from "../features/relay/effective-edit";
@@ -47,13 +51,13 @@ const MEDIA_FILE_LIMIT = 500 * 1024 * 1024;
 /** Images an agent can be shown. */
 const SHOWN_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 
-/** The relay's own key, as its NIP-11 document at `relay` advertises it in
- * `self` (the operator-contact `pubkey` is not one): what relay-signed records,
- * such as channel rosters, are checked against.
- * `undefined` when the document advertises none; rejects when the document
- * cannot be read or its key is unusable, so a caller can tell an outage from a
- * relay without a key. */
-export async function relayAuthority(relay: string) {
+/** The relay's NIP-11 document at `relay`: its own key, as it advertises it
+ * in `self` (the operator-contact `pubkey` is not one), and its
+ * verified-profile authority. `author` is what relay-signed records, such as
+ * channel rosters, are checked against; undefined when the document
+ * advertises none. Rejects when the document cannot be read or its key is
+ * unusable, so a caller can tell an outage from a relay without a key. */
+async function relayInfo(relay: string) {
   const response = await fetch(httpBase(relay), {
     headers: { Accept: "application/nostr+json" },
     redirect: "error",
@@ -61,26 +65,70 @@ export async function relayAuthority(relay: string) {
   });
   if (!response.ok)
     throw new Error(`The relay answered ${response.status} for its key.`);
-  const nip11 = (await response.json()) as { self?: unknown } | null;
-  const author = nip11?.self;
-  if (author === undefined || author === null) return undefined;
-  if (typeof author === "string" && /^[0-9a-f]{64}$/.test(author))
-    return author;
-  throw new Error("The relay advertises an unusable key.");
+  const nip11: unknown = await response.json();
+  const info =
+    nip11 && typeof nip11 === "object" && !Array.isArray(nip11)
+      ? (nip11 as Record<string, unknown>)
+      : {};
+  const author = info.self;
+  if (
+    author !== undefined &&
+    author !== null &&
+    !(typeof author === "string" && /^[0-9a-f]{64}$/.test(author))
+  )
+    throw new Error("The relay advertises an unusable key.");
+  return {
+    author: author ?? undefined,
+    verified: verifiedProfileAuthority(info),
+  };
 }
 
-/** `relayAuthority` that asks again until the relay answers with a key, then
- * keeps it: a relay unreachable at startup does not disable its tools until restart. */
-export function relayAuthorityLookup(relay: string) {
+/** The relay's own key from its NIP-11 document; see `relayInfo`. */
+export async function relayAuthority(relay: string) {
+  return (await relayInfo(relay)).author;
+}
+
+/** How long a relay found to advertise no verified profiles is believed. */
+const VERIFIED_ABSENT_TTL_MS = 60_000;
+
+/** The relay's key and verified-profile authority, from one NIP-11 read
+ * shared by both. The key is asked for again until the relay answers with
+ * one, then kept: a relay unreachable at startup does not disable its tools
+ * until restart. An authority is kept once found; a relay found to advertise
+ * none is asked again after a minute, so a long-lived server notices one
+ * that starts to. */
+export function relayAuthorityLookup(
+  relay: string,
+  { now = Date.now }: { now?: () => number } = {},
+) {
   let known: string | undefined;
-  return async () => {
-    if (known) return known;
-    const found = await relayAuthority(relay).catch((error: unknown) => {
+  let verified:
+    | { authority: VerifiedProfileAuthority | undefined; at: number }
+    | undefined;
+  let pending: Promise<void> | undefined;
+  const refresh = () =>
+    (pending ??= relayInfo(relay)
+      .then((info) => {
+        known ??= info.author;
+        verified = { authority: info.verified, at: now() };
+      })
+      .finally(() => (pending = undefined)));
+  return {
+    async author() {
       if (known) return known;
-      throw error;
-    });
-    known ??= found;
-    return known;
+      await refresh().catch((error: unknown) => {
+        if (!known) throw error;
+      });
+      return known;
+    },
+    async verifiedProfileAuthority() {
+      if (
+        !verified ||
+        (!verified.authority && now() - verified.at >= VERIFIED_ABSENT_TTL_MS)
+      )
+        await refresh();
+      return verified?.authority;
+    },
   };
 }
 

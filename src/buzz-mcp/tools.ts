@@ -511,7 +511,7 @@ export const TOOLS: readonly Tool[] = [
   ),
   tool(
     "users",
-    "Profiles by pubkey or name: each row's quoted profile name, then (verified: …) when the relay verified a different name, then @username, the handle to mention them by, when the relay verified one, then the quoted about text, then archived for an identity the relay archived. A name search leaves archived identities out unless include_archived is true; ids always returns them.",
+    "Profiles by pubkey or name: each row's quoted name (the relay-verified display name when there is one, then the verified full name in parentheses when it differs), then @username, the handle to mention them by, when the relay verified one, then the quoted about text, then archived for an identity the relay archived. A name search leaves archived identities out unless include_archived is true; ids always returns them.",
     { ids: strs, q: str, include_archived: { type: "boolean" } },
   ),
   tool(
@@ -1248,7 +1248,7 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
         ? "best match first (this community can't sort a search by newest)"
         : "newest first";
     const owners = hits.flatMap((event) => tag(event, "auth") ?? []);
-    const names = await tools.names([
+    const { names, usernames } = await tools.people([
       ...(from ? [from] : []),
       ...hits.map((e) => e.pubkey),
       ...owners,
@@ -1256,7 +1256,10 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
     // Always the key: anyone can take another person's display name.
     const who = (key: string) => {
       const name = names.get(key);
-      return name ? `${key} ${JSON.stringify(name)}` : key;
+      const username = usernames.get(key);
+      return [key, name && JSON.stringify(name), username && `@${username}`]
+        .filter(Boolean)
+        .join(" ");
     };
     const asked = [
       q && JSON.stringify(q),
@@ -1493,12 +1496,14 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
     const members = await tools.members(channel);
     const page = members.slice(offset, offset + limit);
     if (!page.length) return "No members.";
-    const names = await tools.names(page.map((member) => member.pubkey));
+    const { names, usernames } = await tools.people(
+      page.map((member) => member.pubkey),
+    );
     const rest = members.length - offset - page.length;
     return [
       ...page.map(
         ({ pubkey, role }) =>
-          `${pubkey} ${names.get(pubkey) ?? ""}${role === "member" ? "" : ` (${role})`}`,
+          `${pubkey} ${names.get(pubkey) ?? ""}${usernames.has(pubkey) ? ` @${usernames.get(pubkey)}` : ""}${role === "member" ? "" : ` (${role})`}`,
       ),
       ...(rest > 0
         ? [
@@ -1525,12 +1530,13 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
     // One deadline bounds the key both the search and the archive check use.
     const deadline = archiveDeadline();
     const relay = tools.relayKey(deadline);
+    const authority = tools.verifiedAuthority(relay, deadline);
     const [people, byId, verifiedById, archived] = await Promise.all([
-      ids.length ? undefined : tools.searchPeople(q ?? "", relay, deadline),
+      ids.length ? undefined : tools.searchPeople(q ?? "", authority, deadline),
       ids.length
         ? client.query([{ kinds: [0], authors: ids, limit: ids.length }])
         : undefined,
-      ids.length ? tools.verifiedNames(ids, deadline, relay) : undefined,
+      ids.length ? tools.verifiedNames(ids, deadline, authority) : undefined,
       // The standalone lookup serves both the search and the archive list.
       tools.archivedIdentities(deadline, client.relayAuthorLookup && relay),
     ]);
@@ -1543,11 +1549,16 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
     const profiles = people?.profiles ?? byId ?? [];
     const verified =
       people?.verified ?? verifiedById ?? new Map<string, VerifiedProfile>();
+    // A verified person is shown by the names the relay verified, never the
+    // name their own profile gives.
     const shown = (pubkey: string, name: string) => {
       const found = verified.get(pubkey);
-      if (!found) return "";
-      const label = found.fullName ?? found.displayName;
-      return `${label !== name ? ` (verified: ${label})` : ""} @${found.username}`;
+      if (!found) return name ? ` ${JSON.stringify(name)}` : "";
+      const full =
+        found.fullName && found.fullName !== found.displayName
+          ? ` (${JSON.stringify(found.fullName)})`
+          : "";
+      return ` ${JSON.stringify(found.displayName)}${full} @${found.username}`;
     };
     const byKey = new Map<string, { aliases: readonly string[]; row: string }>([
       ...newest(profiles).map((event) => {
@@ -1564,7 +1575,7 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
               ...profileNames(profile),
               ...verifiedAliases(verified.get(event.pubkey)),
             ],
-            row: `${event.pubkey} ${JSON.stringify(name)}${shown(event.pubkey, name)}${about}${archived?.has(event.pubkey) ? " archived" : ""}`,
+            row: `${event.pubkey}${shown(event.pubkey, name)}${about}${archived?.has(event.pubkey) ? " archived" : ""}`,
           },
         ] as const;
       }),
@@ -3000,6 +3011,28 @@ class Tools {
     return found.key;
   }
 
+  /** The community's verified-profile authority: the host's, or else one
+   * taken from the relay's key (`key`, learned when not given). Undefined
+   * when there is none; rejects when it can't be learned. */
+  async verifiedAuthority(
+    key?: Promise<string | undefined>,
+    deadline?: number,
+  ): Promise<VerifiedProfileAuthority | undefined> {
+    const { verifiedProfileAuthority } = this.client;
+    if (!verifiedProfileAuthority)
+      return relayAuthorityOf(await (key ?? this.relayKey(deadline)));
+    const found = Promise.resolve(verifiedProfileAuthority());
+    if (deadline === undefined) return found;
+    const answer = await within(
+      deadline,
+      found.then((authority) => ({ authority })),
+      undefined,
+    );
+    if (!answer)
+      throw new Error("The verified-profile authority took too long");
+    return answer.authority;
+  }
+
   /** The relay's signed NIP-IA archive list, its key learned and the list
    * read fresh by `deadline`; undefined when it can't be, so callers
    * fail open. Only the relay's NIP-11 self key signs it: the standalone
@@ -3090,13 +3123,17 @@ class Tools {
 
   /** People matching `q`. With `deadline`, a verified-name read still open
    * then is stopped and the search goes on with the verification it found. */
-  async searchPeople(q: string, key = this.relayKey(), deadline?: number) {
+  async searchPeople(
+    q: string,
+    verifiedAuthority = this.verifiedAuthority(),
+    deadline?: number,
+  ) {
     let unknownKey = false;
-    const [named, relay] = await Promise.all([
+    const [named, authority] = await Promise.all([
       [...q].length <= PROFILE_SEARCH_QUERY_MAX
         ? this.client.searchProfiles?.(q, PROFILE_SEARCH_MAX)
         : undefined,
-      key.catch(() => {
+      verifiedAuthority.catch(() => {
         unknownKey = true;
         return undefined;
       }),
@@ -3105,7 +3142,6 @@ class Tools {
       named?.filter((event) => event.kind === 0) ??
         (await this.client.query([{ kinds: [0], search: q, limit: 100 }])),
     );
-    const authority = relayAuthorityOf(relay);
     const order = [
       ...new Set(
         (named ?? profiles).flatMap((event) =>
@@ -3163,12 +3199,20 @@ class Tools {
       ]),
     );
     const handle = normalizeName(value);
-    const found = [...new Set([...names.keys(), ...verified.keys()])].filter(
+    const named = (aliases: readonly string[]) =>
+      aliases.some((name) => normalizeName(name) === handle);
+    const holders = [...new Set([...names.keys(), ...verified.keys()])].filter(
       (key) =>
-        [...(names.get(key) ?? []), ...verifiedAliases(verified.get(key))].some(
-          (name) => normalizeName(name) === handle,
-        ),
+        named([
+          ...(names.get(key) ?? []),
+          ...verifiedAliases(verified.get(key)),
+        ]),
     );
+    // A relay-verified name outranks a name someone gave their own profile.
+    const verifiedHolders = holders.filter((key) =>
+      named(verifiedAliases(verified.get(key))),
+    );
+    const found = verifiedHolders.length ? verifiedHolders : holders;
     if (found.length > 1)
       throw new Error(
         `${found.length} people are named ${value}; give their npub.\n${found
@@ -3179,19 +3223,34 @@ class Tools {
     return found[0];
   }
 
-  /** Display names of `pubkeys` that have a profile. */
+  /** Display names of `pubkeys` that have one: the relay-verified name
+   * first, then the name in their profile. */
   async names(pubkeys: readonly string[]) {
+    return (await this.people(pubkeys)).names;
+  }
+
+  /** `names`, with the verified `@username` of each verified person, the
+   * handle that tags them. */
+  async people(pubkeys: readonly string[]) {
     const wanted = [...new Set(pubkeys)];
     const names = new Map<string, string>();
-    if (!wanted.length) return names;
-    const profiles = await this.client.query([
-      { kinds: [0], authors: wanted, limit: wanted.length },
+    const usernames = new Map<string, string>();
+    if (!wanted.length) return { names, usernames };
+    const [profiles, verified] = await Promise.all([
+      this.client.query([
+        { kinds: [0], authors: wanted, limit: wanted.length },
+      ]),
+      this.verifiedNames(wanted),
     ]);
     for (const event of newest(profiles)) {
       const name = profileName(parse(event.content));
       if (name) names.set(event.pubkey, name);
     }
-    return names;
+    for (const [key, found] of verified) {
+      names.set(key, found.displayName);
+      usernames.set(key, found.username);
+    }
+    return { names, usernames };
   }
 
   /** Every name `send` accepts after `@` for each of `pubkeys`, with its
@@ -3236,14 +3295,12 @@ class Tools {
   async verifiedNames(
     pubkeys: readonly string[],
     deadline = archiveDeadline(),
-    key = this.relayKey(deadline),
+    authority = this.verifiedAuthority(undefined, deadline),
   ) {
     const none = new Map<string, VerifiedProfile>();
     const stop = new AbortController();
-    const read = key
-      .then((relay) =>
-        this.verifiedNamesBy(relayAuthorityOf(relay), pubkeys, [], stop.signal),
-      )
+    const read = authority
+      .then((found) => this.verifiedNamesBy(found, pubkeys, [], stop.signal))
       .then(
         ({ names }) => names,
         () => none,
@@ -3318,9 +3375,16 @@ class Tools {
       ? await this.client.query([{ kinds: [40003], "#e": ids, limit: 500 }])
       : [];
     const messages = edited([...events, ...edits]);
-    const names = await this.names(messages.map((event) => event.pubkey));
+    const { names, usernames } = await this.people(
+      messages.map((event) => event.pubkey),
+    );
     return messages.map((event) =>
-      messageLine(event, names.get(event.pubkey), scope),
+      messageLine(
+        event,
+        names.get(event.pubkey),
+        usernames.get(event.pubkey),
+        scope,
+      ),
     );
   }
 
@@ -3463,6 +3527,7 @@ class Tools {
 function messageLine(
   event: BuzzEvent,
   name: string | undefined,
+  username: string | undefined,
   scope: Readonly<{ channel?: string; root?: string }>,
 ) {
   const channel = tag(event, "h");
@@ -3481,6 +3546,7 @@ function messageLine(
     event.id,
     `from ${event.pubkey}`,
     name && JSON.stringify(name),
+    username && `@${username}`,
     owner && `claimed owner ${owner}`,
     channel && channel !== scope.channel && `in ${channel}`,
     thread && thread !== scope.root && `re ${thread}`,

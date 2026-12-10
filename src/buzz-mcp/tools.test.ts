@@ -4823,13 +4823,13 @@ it("finds a user by a verified full name that differs from their profile name", 
   expect(client.searchProfiles).toHaveBeenCalledWith("jordan rivera", 100);
   expect(found).toBe(
     [
-      `${alice} "Alice Smith" (verified: Jordan Rivera) @jrivera`,
-      `${carol} (verified: Casey Quinn) @cquinn`,
+      `${alice} "Ally" ("Jordan Rivera") @jrivera`,
+      `${carol} "Cee" ("Casey Quinn") @cquinn`,
     ].join("\n"),
   );
   // Searching by the handle itself finds its holder's key and handle.
   expect(await callTool(client, {}, "users", { q: "jrivera" })).toContain(
-    `${alice} "Alice Smith" (verified: Jordan Rivera) @jrivera`,
+    `${alice} "Ally" ("Jordan Rivera") @jrivera`,
   );
 });
 
@@ -4843,8 +4843,8 @@ it("learns the relay's key only when a people search needs it", async () => {
   const found = await callTool(lazy, {}, "users", { q: "Jordan Rivera" });
   expect(found).toBe(
     [
-      `${alice} "Alice Smith" (verified: Jordan Rivera) @jrivera`,
-      `${carol} (verified: Casey Quinn) @cquinn`,
+      `${alice} "Ally" ("Jordan Rivera") @jrivera`,
+      `${carol} "Cee" ("Casey Quinn") @cquinn`,
     ].join("\n"),
   );
 });
@@ -4885,10 +4885,9 @@ it("names no author while the relay's key can't be learned, then asks which one 
   await expect(read()).rejects.toThrow(
     "Couldn't check verified names; try again.",
   );
+  // Once verified, the verified holder outranks the unverified namesake.
   relayAuthorLookup.mockImplementation(async () => relayAuthor);
-  await expect(read()).rejects.toThrow(
-    "2 people are named Jordan Rivera; give their npub.",
-  );
+  await expect(read()).resolves.toMatch(/\nrecipe by /);
 });
 
 it("names an author by profile name where the relay has no key", async () => {
@@ -4936,8 +4935,8 @@ it("keeps the people the search found when reading verified names fails, but nam
   const found = await callTool(client, {}, "users", { q: "Jordan Rivera" });
   expect(found).toBe(
     [
-      `${alice} "Alice Smith" (verified: Jordan Rivera) @jrivera`,
-      `${carol} (verified: Casey Quinn) @cquinn`,
+      `${alice} "Ally" ("Jordan Rivera") @jrivera`,
+      `${carol} "Cee" ("Casey Quinn") @cquinn`,
     ].join("\n"),
   );
   await expect(
@@ -4955,7 +4954,7 @@ it("keeps the community's order for a person it found with no profile", async ()
   ]);
   const found = await callTool(client, {}, "users", { q: "q" });
   expect(found).toBe(
-    `${carol} (verified: Casey Quinn) @cquinn\n${alice} "Alice Smith" (verified: Jordan Rivera) @jrivera`,
+    `${carol} "Cee" ("Casey Quinn") @cquinn\n${alice} "Ally" ("Jordan Rivera") @jrivera`,
   );
 });
 
@@ -4979,7 +4978,7 @@ it("names an author by any verified name or profile name, ignoring accents and c
   await expect(read("Nobody")).rejects.toThrow("No one is named Nobody.");
 });
 
-it("asks which person is meant when a profile name is another's verified name", async () => {
+it("names the verified holder when a profile name is another's verified name", async () => {
   const { client } = verifiedPeople([note(alice, "recipe", 200)]);
   const namesake = "f".repeat(64);
   const search = client.searchProfiles;
@@ -4992,7 +4991,7 @@ it("asks which person is meant when a profile name is another's verified name", 
       name: "recipe",
       author: "Jordan Rivera",
     }),
-  ).rejects.toThrow("2 people are named Jordan Rivera; give their npub.");
+  ).resolves.toMatch(/\nrecipe by /);
 });
 
 it("finds users with NIP-50 search where the community has no name search", async () => {
@@ -7106,4 +7105,32 @@ it("passes only explicit runtime settings through the owner review tool", async 
     agent: "Self",
     settings: { compactAt: "" },
   });
+});
+
+it("shows a verified person by their verified name and @username", async () => {
+  const { client } = verifiedPeople();
+  const thread = (await callTool(client, { channel: "chan", root }, "read", {
+    limit: 5,
+  })) as string;
+  expect(thread).toContain(`${root} from ${alice} "Ally" @jrivera at`);
+  expect(
+    await callTool(client, { channel: "chan" }, "member_list", {}),
+  ).toContain(`${alice} Ally @jrivera`);
+});
+
+it("reads no verified names where the host's community advertises none", async () => {
+  const { client } = verifiedPeople();
+  const query = vi.fn(client.query);
+  const thread = await callTool(
+    { ...client, query, verifiedProfileAuthority: () => undefined },
+    { channel: "chan", root },
+    "read",
+    { limit: 5 },
+  );
+  expect(thread).toContain(`${root} from ${alice} "Alice Smith" at`);
+  expect(
+    query.mock.calls.some(([filters]) =>
+      filters.some((filter) => (filter.kinds as number[]).includes(30382)),
+    ),
+  ).toBe(false);
 });
