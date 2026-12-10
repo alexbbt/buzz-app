@@ -329,7 +329,9 @@ test("an explicit root link waits for fresh proof when a closed thread has a res
   try {
     await activate(3);
     await read.started;
-    // The thread isn't drawn while its offer waits for fresh proof.
+    // A slow relay answers after the reader's short wait for a cached root;
+    // the thread isn't drawn while its offer waits for fresh proof.
+    await page.clock.runFor(400);
     await expect(row(page, reply.id)).toHaveCount(0);
     expect((await state(page)).status).toBe("opening");
     expect(await offers(page)).toEqual([]);

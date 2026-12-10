@@ -128,16 +128,19 @@ function ThreadRootOffer({
   const [verifiedRoot] = useState(
     () => () => verifiedThreadRoot(view.snapshot(), messageId),
   );
+  // Nothing is drawn while the root is checked, so wait for the relay's
+  // answer within the hold, not the reader's short wait for a cached root.
   const offering = useMessageLinkOffer(
     navigation,
     verifiedRoot,
-    checkingThreadRoot(snapshot, messageId),
+    false,
     onSettled,
   );
   // A root that can't be verified, or a read that fails, has nothing to
   // offer: draw the thread, which explains it.
   const failed =
     !offering &&
+    !checkingThreadRoot(snapshot, messageId) &&
     (snapshot.status === "error" ||
       snapshot.targetStatus === "unavailable" ||
       snapshot.targetStatus === "error" ||
