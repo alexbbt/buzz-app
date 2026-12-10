@@ -3445,12 +3445,28 @@ async function expectSignedThreadFile(
   );
 }
 
-async function conflictAfterThreadRecovery() {
+async function recoverCheckedThreadFile() {
   const h = await startThreadUpload(true);
   await act(async () => h.uploadCalls[0]?.result.reject(new Error("offline")));
   await waitFor(() => expect(uploadBroadcastChoice()).toBeChecked());
+  return h;
+}
+
+function threadCaptionDraft(text: string) {
+  const { document } = typedDraft({ text, recipients: [] });
+  return { text, recipients: [], document };
+}
+
+async function conflictAfterThreadRecovery(equal = false) {
+  const h = await recoverCheckedThreadFile();
   h.fill("Local caption");
-  act(() => writeView(h.scope, uploadThreadDraftKey, "Peer caption"));
+  act(() =>
+    writeView(
+      h.scope,
+      uploadThreadDraftKey,
+      equal ? threadCaptionDraft("Peer caption") : "Peer caption",
+    ),
+  );
   expect(h.input()).toHaveValue("Local caption");
   expect(screen.getByRole("button", { name: "Keep my draft" })).toBeVisible();
   return h;
@@ -3507,6 +3523,131 @@ it.each([
     );
   },
 );
+
+it.each([true, false])(
+  "keeps the recovered thread upload destination after editing to match the conflict (%s)",
+  async (broadcast) => {
+    const h = await conflictAfterThreadRecovery(true);
+    h.fill("Peer caption");
+    await userEvent.click(uploadBroadcastChoice());
+    if (broadcast) await userEvent.click(uploadBroadcastChoice());
+    const keep = screen.getByRole("button", { name: "Keep my draft" });
+    expect(keep).toBeVisible();
+    if (broadcast) expect(uploadBroadcastChoice()).toBeChecked();
+    else expect(uploadBroadcastChoice()).not.toBeChecked();
+    const saved = viewRevision(h.scope, uploadThreadDraftKey);
+    await userEvent.click(keep);
+    expect(viewRevision(h.scope, uploadThreadDraftKey)).toBe(saved);
+    h.rerender(null);
+    h.present(true);
+    await expectSignedThreadFile(
+      h,
+      "Peer caption",
+      await retryThreadFile(h),
+      broadcast,
+    );
+  },
+);
+
+it.each([
+  { equal: false, broadcast: true },
+  { equal: false, broadcast: false },
+  { equal: true, broadcast: true },
+  { equal: true, broadcast: false },
+])(
+  "loads the saved recovered thread upload destination (equal: $equal, checked: $broadcast)",
+  async ({ equal, broadcast }) => {
+    const h = await recoverCheckedThreadFile();
+    const peer = render(
+      <MessageComposer
+        session={h.owner.session}
+        scope={h.scope}
+        channelId="channel"
+        channelName="General"
+        threadRootId={uploadThreadRoot}
+        allowChannelBroadcast
+      />,
+      { wrapper: ToastProvider },
+    );
+    const peerChoice = within(peer.container).getByRole("checkbox", {
+      name: "Also send to #General",
+    });
+    expect(peerChoice).toBeChecked();
+    if (!broadcast) await userEvent.click(peerChoice);
+    h.fill("Local caption");
+    const peerEditor = within(peer.container).getByRole<ComposerInputElement>(
+      "textbox",
+    );
+    // The other view edits and flushes while this editor has unsaved text.
+    peerEditor.value = "Peer caption";
+    fireEvent.input(peerEditor);
+    fireEvent.blur(peerEditor);
+    const own = within(h.form());
+    const load = own.getByRole("button", { name: "Load saved draft" });
+    expect(load).toBeVisible();
+    if (equal) h.fill("Peer caption");
+    const localChoice = own.getByRole("checkbox");
+    expect(localChoice).not.toBeChecked();
+    if (!broadcast) await userEvent.click(localChoice);
+    await userEvent.click(load);
+    peer.unmount();
+    h.rerender(null);
+    h.present(true);
+    await expectSignedThreadFile(
+      h,
+      "Peer caption",
+      await retryThreadFile(h),
+      broadcast,
+    );
+  },
+);
+
+it.each([true, false])(
+  "keeps the recovered thread upload destination when a peer saves the pending edit (%s)",
+  async (broadcast) => {
+    const h = await recoverCheckedThreadFile();
+    if (!broadcast) await userEvent.click(uploadBroadcastChoice());
+    const text = "Same caption in both views";
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      h.fill(text);
+      expect(readView(h.scope, uploadThreadDraftKey, null)).toMatchObject({
+        text: "original caption",
+      });
+      act(() =>
+        writeView(h.scope, uploadThreadDraftKey, threadCaptionDraft(text)),
+      );
+      expect(h.input()).toHaveValue(text);
+      expect(
+        screen.queryByRole("button", { name: "Keep my draft" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Load saved draft" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+    h.rerender(null);
+    h.present(true);
+    await expectSignedThreadFile(h, text, await retryThreadFile(h), broadcast);
+  },
+);
+
+it("does not carry the recovered thread upload destination on an ordinary no-op save", async () => {
+  const h = await recoverCheckedThreadFile();
+  const text = "Same caption in both views";
+  h.fill(text);
+  // The peer's storage event has not reached this editor when blur flushes it.
+  const key = `buzz-view.v1:${JSON.stringify([h.scope, uploadThreadDraftKey])}`;
+  localStorage.setItem(key, JSON.stringify(threadCaptionDraft(text)));
+  act(() => h.input().blur());
+  expect(
+    screen.queryByRole("button", { name: "Keep my draft" }),
+  ).not.toBeInTheDocument();
+  h.rerender(null);
+  h.present(true);
+  await expectSignedThreadFile(h, text, await retryThreadFile(h), false);
+});
 
 it("does not give a peer the recovered thread upload destination after Keep fails", async () => {
   const h = await conflictAfterThreadRecovery();

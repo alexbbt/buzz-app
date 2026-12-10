@@ -1674,8 +1674,9 @@ function Composer({
   function persist(
     next: MentionDraft,
     expected = revision.current,
-    acceptedDraft?: AcceptedDraft,
+    intent?: AcceptedDraft | "keep-local",
   ) {
+    const acceptedDraft = typeof intent === "object" ? intent : undefined;
     const currentPurgeToken = viewScopePurgeToken(scope);
     if (currentPurgeToken !== undefined && currentPurgeToken !== purgeToken)
       return "changed";
@@ -1695,14 +1696,8 @@ function Composer({
     const nextDestination =
       !acceptedDraft &&
       current === expected &&
-      current !== serialized &&
-      recovered &&
-      ownsRecoveredDestination(localRevision, recovered)
-        ? {
-            ...recovered,
-            revision: serialized,
-            retirementCursor: draftRetirementCursor(scope, draftKey),
-          }
+      (current !== serialized || intent === "keep-local")
+        ? carryRecoveredDestination(localRevision, serialized, recovered)
         : undefined;
     if (nextDestination) store.setRecoveredDestination(nextDestination);
     writing.current = true;
@@ -2326,6 +2321,23 @@ function Composer({
       !draftWasRetired(scope, draftKey, current, recovered.retirementCursor)
     );
   }
+  function carryRecoveredDestination(
+    current: string | null | undefined,
+    next: string,
+    recovered: RecoveredReplyDestination | undefined,
+  ) {
+    if (
+      !recovered ||
+      current === next ||
+      !ownsRecoveredDestination(current, recovered)
+    )
+      return;
+    return {
+      ...recovered,
+      revision: next,
+      retirementCursor: draftRetirementCursor(scope, draftKey),
+    };
+  }
   const recoveredDestination = useSyncExternalStore(
     attachments.store.subscribe,
     attachments.store.recoveredDestination,
@@ -2497,9 +2509,20 @@ function Composer({
         const pending = cancelDraftSave();
         // Two windows can independently arrive at the same draft before saving.
         if (pending && current === JSON.stringify(pending.draft)) {
+          const localRevision = revision.current;
+          const store = attachments.store;
+          const destination =
+            localRevision !== deletedRevision
+              ? carryRecoveredDestination(
+                  localRevision,
+                  current,
+                  store.recoveredDestination(),
+                )
+              : undefined;
           revision.current = current;
           draftAtRevision.current = pending.draft;
           savedCursor.current = draftRetirementCursor(scope, draftKey);
+          if (destination) store.setRecoveredDestination(destination);
           setStorageFailed(false);
         } else {
           diagnose("changed", revision.current, current);
@@ -2589,7 +2612,7 @@ function Composer({
     markBackgroundDraftEdited(session, recoveryKey);
     if (keep && !visibleDraftWasRetired(current)) {
       dirty.current = true;
-      persist(valueRef.current, current);
+      persist(valueRef.current, current, "keep-local");
     } else loadSaved(current);
   }
   function finishDraft(pending: AcceptedDraft) {
