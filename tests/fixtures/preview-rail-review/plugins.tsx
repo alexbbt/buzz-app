@@ -1,18 +1,14 @@
 import { Context } from "@deepseek-ai/cordis";
 import * as links from "../../../src/bundled/links";
 import { LinkPreview } from "../../../src/bundled/link-previews/LinkPreview";
-import {
-  createLoader,
-  type Loader,
-} from "../../../src/bundled/link-previews/loader";
-import type { ComponentType } from "react";
-import type { DraftLinkPreviewProps } from "../../../src/features/conversation/contracts";
+import { createLoader } from "../../../src/bundled/link-previews/loader";
 import { wantsCard } from "../../../src/bundled/link-previews/safety";
 import * as voiceNotes from "../../../src/bundled/voice-notes";
 import { ConversationService } from "../../../src/features/conversation/service";
 import type { HostPage } from "../../../src/features/host/service";
 import type { PluginModule } from "../../../src/plugins/api";
 import { PluginRuntime } from "../../../src/plugins/runtime";
+import { LargeLinkCard, PollCard, VideoEmbedCard } from "./cards";
 
 // The bundled web card with a fake page reader: no network.
 const pages: Record<string, HostPage["preview"]> = {
@@ -72,11 +68,37 @@ const pages: Record<string, HostPage["preview"]> = {
     description: "A fleet of 40 drones spent a winter under the shelf.",
     image: "https://img.example.org/news/ocean.png",
   },
+  // Found, but plain: a summary and no picture.
   "https://herald.example.org/local/storm-recovery": {
-    title: "The Example Herald",
+    siteName: "The Example Herald",
+    title: "Storm recovery: what reopens this week",
+    description: "Ferries resume Tuesday; the coast road stays closed.",
   },
   "https://post.example.org/world/summit-talks": {
     title: "Sign in to The Example Post",
+  },
+  // A plain link: title and site only, so the card reads as empty.
+  "https://notes.example.org/trip/packing-list": {
+    siteName: "Example Notes",
+    title: "Packing list for the coast trip",
+  },
+  "https://video.example.org/watch/harbour-timelapse": {
+    siteName: "Example Video",
+    title: "Harbour at dawn: a four-hour timelapse",
+    description: "Fishing boats head out as the fog lifts.",
+    image: "https://img.example.org/video/harbour.png",
+  },
+  "https://eats.example.org/harbour-noodle-bar": {
+    siteName: "Example Eats",
+    title: "Harbour Noodle Bar: menu and hours",
+    description: "Hand-pulled noodles by the ferry terminal.",
+    image: "https://img.example.org/eats/noodles.png",
+  },
+  "https://eats.example.org/pier-taqueria": {
+    siteName: "Example Eats",
+    title: "Pier Taqueria: menu and hours",
+    description: "Fish tacos at the end of the pier.",
+    image: "https://img.example.org/eats/tacos.png",
   },
   // A page with only a title reads as empty.
   "https://quiet.example.org/one": { title: "Quiet page" },
@@ -88,8 +110,32 @@ type Paint = (
   w: number,
   h: number,
 ) => void;
-/** News thumbnails drawn locally: a city at dusk and the open sea. */
+/** Page pictures drawn locally: a city at dusk, the open sea, a harbour. */
 const thumbnails: Record<string, Paint> = {
+  "https://img.example.org/video/harbour.png": (draw, w, h) => {
+    const sky = draw.createLinearGradient(0, 0, 0, h * 0.6);
+    sky.addColorStop(0, "#ffd6a5");
+    sky.addColorStop(1, "#f28482");
+    draw.fillStyle = sky;
+    draw.fillRect(0, 0, w, h * 0.6);
+    draw.fillStyle = "#fff3c4";
+    draw.beginPath();
+    draw.arc(w * 0.7, h * 0.55, 70, 0, 7);
+    draw.fill();
+    draw.fillStyle = "#355070";
+    draw.fillRect(0, h * 0.6, w, h * 0.4);
+    draw.fillStyle = "#1d3557";
+    for (let i = 0; i < 5; i++) {
+      const x = w * (0.1 + i * 0.17);
+      draw.beginPath();
+      draw.moveTo(x, h * 0.68);
+      draw.lineTo(x + 110, h * 0.68);
+      draw.lineTo(x + 90, h * 0.74);
+      draw.lineTo(x + 20, h * 0.74);
+      draw.fill();
+      draw.fillRect(x + 50, h * 0.5, 5, h * 0.18);
+    }
+  },
   "https://img.example.org/news/skyline.png": (draw, w, h) => {
     const sky = draw.createLinearGradient(0, 0, 0, h);
     sky.addColorStop(0, "#f6b26b");
@@ -176,9 +222,10 @@ const host = {
 };
 
 // Registered as src/bundled/link-previews registers it, minus its Tauri check.
-// `large` stands in for a renderer that declares its cards media, which the
+// `large` stands in for renderers that declare their cards media, which the
 // bundled web card doesn't: fixture-only, to show where such cards would go.
-function web(large?: Large): PluginModule {
+// The video embed and the poll are fixture-only plugins.
+function web(large: boolean): PluginModule {
   return {
     inject: ["conversation"],
     apply(ctx) {
@@ -201,25 +248,43 @@ function web(large?: Large): PluginModule {
         order: 100,
         drafts: true,
         rail: true,
-        ...(large ? { media: () => ({ aspect: large.aspect }) } : {}),
+        ...(large ? { media: () => ({ aspect: 1.91 }) } : {}),
         component: (props) =>
-          large && props.size === "large" ? (
-            <large.Card {...props} loader={full} />
+          props.size === "large" ? (
+            <LargeLinkCard {...props} loader={full} />
           ) : (
             <LinkPreview {...props} loader={loader} />
           ),
+      });
+      ctx.conversation.registerLinkPreview({
+        id: "video",
+        title: "Video embed",
+        matches: (url) => url.startsWith("https://video.example.org/watch/"),
+        order: 50,
+        drafts: true,
+        rail: true,
+        ...(large ? { media: () => ({ aspect: 16 / 9 }) } : {}),
+        component: (props) => (
+          <VideoEmbedCard
+            {...props}
+            loader={props.size === "large" ? full : loader}
+          />
+        ),
+      });
+      ctx.conversation.registerMessage({
+        id: "poll",
+        title: "Poll",
+        matches: (message) => message.id.startsWith("poll"),
+        ownsSurface: true,
+        component: PollCard,
       });
     },
   };
 }
 
-export type Large = Readonly<{
-  aspect: number;
-  Card: ComponentType<DraftLinkPreviewProps & { loader: Loader }>;
-}>;
-
-/** A conversation with the bundled links, web cards and voice notes. */
-export function makeConversation(large?: Large) {
+/** A conversation with the bundled links, web cards and voice notes. With
+ * `large`, web and video cards declare themselves media. */
+export function makeConversation(large = false) {
   const modules: Record<string, PluginModule> = {
     "buzz.links": links,
     "buzz.web-previews": web(large),

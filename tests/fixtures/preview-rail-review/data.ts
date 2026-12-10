@@ -240,6 +240,17 @@ export const voice: Attachment = {
   duration: 2,
 };
 
+/** An audio clip that isn't a voice note: the row's plain audio card. */
+const clipUrl = `https://media.example.org/media/${"c".repeat(64)}.wav`;
+sources.set(clipUrl, `/api/relay/media?url=${encodeURIComponent(clipUrl)}`);
+export const audioClip: Attachment = {
+  url: clipUrl,
+  name: "Harbour ambience.wav",
+  mime: "audio/wav",
+  kind: "audio",
+  duration: 2,
+};
+
 export const media = (url: string) => sources.get(url);
 
 /** Ten 3:2 landscape photos, generated, without labels. */

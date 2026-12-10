@@ -16,7 +16,7 @@ import { conversation } from "./plugins";
 import "./styles.css";
 
 import { type Example, Message, setViewerOpener, type Viewer } from "./session";
-import { MixedOptions } from "./mixed-options";
+import { scenarioQuestions } from "./scenarios";
 /** One option of a question: its examples under a label, styled by `className`. */
 type Option = Readonly<{
   label: string;
@@ -231,12 +231,7 @@ type Question = Readonly<{
 }>;
 
 const questions: readonly Question[] = [
-  {
-    id: "photos-links",
-    title: "0. Photos and links in one message",
-    note: "Your own message with 7 news links (5 get cards; 2 find a page and 3 are empty, so hidden) and 10 landscape photos. Options 1 and 2 aren't product code: they're composed from the real row, LinkPreviews, MessageAttachments with layout=\"rail\" and ScrollRow. Option 2's large link card is a fixture-only design, declared through the media contract from #5216.",
-    body: <MixedOptions />,
-  },
+  ...scenarioQuestions,
   {
     id: "unavailable",
     title: "1. “Image unavailable” inside fill tiles",
@@ -323,11 +318,11 @@ const questions: readonly Question[] = [
   {
     id: "alignment",
     title: "3. Right edge of the rail on your own messages",
-    note: "Your messages sit on the right. Today the rail starts at the message body's left edge, so when the bubble is wider than the rail, the rail's right edge falls short of the bubble's. Flush right pins the rail to the right edge instead.",
+    note: "Your messages sit on the right. The stack now lines the rail up with the bubble's end edge (justify-content: safe flex-end), so a rail that fits ends where the bubble does, and one too wide scrolls from its first card. Flush right is the earlier alternative, for comparison.",
     body: (
       <Options
         options={[
-          { label: "Left-aligned in the body", today: true },
+          { label: "End edge, safe flex-end", today: true },
           { label: "Flush right", className: "alt-flush-right" },
         ]}
         examples={[

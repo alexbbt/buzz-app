@@ -128,32 +128,39 @@ body {
   margin-inline-start: auto;
 }
 
-/* Photos and links: the three layouts. */
-.mixed-width {
+/* Photos and links: each scenario's layouts side by side, at each width. */
+.scenario-width,
+.scenario-row {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
 }
-.mixed-layouts {
+/* Side by side whatever the window's width; the page scrolls sideways. */
+.page:has(.scenario-width) {
+  max-width: none;
+}
+.scenario-width {
+  width: max-content;
+}
+.scenario-width + .scenario-width {
+  margin-top: var(--space-6);
+}
+.scenario-cells {
   display: flex;
-  flex-wrap: wrap;
   align-items: start;
   gap: var(--space-4);
 }
-.mixed-layouts[data-width="880"] {
-  flex-direction: column;
-}
-.mixed-frame {
+.scenario-frame {
   flex: none;
   box-sizing: content-box;
 }
-/* Landing in 5a: the viewer's rails sit against the bubble's end edge while
-   they fit, and scroll from the start when they don't. */
-.align-end [data-viewer-message] .buzz-scroll-row {
-  justify-content: safe flex-end;
+.placed-media {
+  display: contents;
 }
-.second-rail {
-  min-width: 0;
+/* Fixture-only: media and file cards ahead of link cards in a rail. Link
+   cards only add to text that is already on screen. */
+.media-first .buzz-scroll-row > :not([data-link-preview-card]) {
+  order: -1;
 }
 /* Fixture-only large link card: a 1.91:1 slot, picture over two lines. */
 [data-rail-slot] > [data-large-link-card] {
@@ -185,4 +192,89 @@ body {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* Fixture-only video embed: a play mark on the thumbnail. */
+.video-embed-small {
+  position: relative;
+  display: block;
+}
+.video-embed-badge {
+  position: absolute;
+  top: calc(var(--space-2) + 12px);
+  left: calc(var(--space-2) + 12px);
+  display: grid;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.6);
+  color: white;
+  pointer-events: none;
+}
+.video-embed-picture {
+  position: relative;
+}
+.video-embed-play {
+  position: absolute;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.6);
+  color: white;
+}
+.video-embed-length {
+  position: absolute;
+  right: var(--space-2);
+  bottom: var(--space-2);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-control);
+  background: rgb(0 0 0 / 0.6);
+  color: white;
+}
+
+/* Fixture-only poll, drawn as the whole message. */
+.poll-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 20rem;
+  max-width: 100%;
+  padding: var(--space-3);
+  border: 1px solid var(--border-standard);
+  border-radius: var(--radius-container);
+  background: var(--surface-base);
+}
+.poll-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.poll-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.poll-choice {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  overflow: hidden;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+}
+.poll-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--surface-categorical-blue);
+}
+.poll-label,
+.poll-votes {
+  position: relative;
 }
