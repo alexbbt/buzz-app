@@ -3675,3 +3675,29 @@ describe("Recommended setup", () => {
     );
   });
 });
+
+it("stays open with the error and tries again when the adopted agent is not available yet", async () => {
+  const localType = carrying("test/local", "Local", false);
+  const onAdopted = vi
+    .fn<(pubkey: string) => Promise<void>>()
+    .mockRejectedValueOnce(new Error("Not available here yet."))
+    .mockResolvedValueOnce(undefined);
+  const { agents, dialog, user } = setup(
+    [localType],
+    async () => {
+      throw new AdoptExistingAgent("9".repeat(64));
+    },
+    undefined,
+    undefined,
+    undefined,
+    { onAdopted },
+  );
+  await user.type(within(dialog).getByLabelText("Name"), "Nova");
+  await user.click(createButton());
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+    "Not available here yet.",
+  );
+  await user.click(createButton());
+  await waitFor(() => expect(onAdopted).toHaveBeenCalledTimes(2));
+  expect(agents.create).toHaveBeenCalledTimes(2);
+});

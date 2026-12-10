@@ -202,6 +202,7 @@ function setup(
     teams = [] as AgentsSnapshot["teams"],
     setupErrorAction = undefined as RegisteredAgentType["SetupErrorAction"],
     linkTab = false,
+    later = undefined as Agent | undefined,
   } = {},
 ) {
   let snapshot: AgentsSnapshot = {
@@ -213,6 +214,7 @@ function setup(
     teams,
   };
   const listeners = new Set<() => void>();
+  let appeared = false;
   const echoProvider = provider("ready", ({ onClose }) => (
     <>
       <p>Echo controls</p>
@@ -362,6 +364,12 @@ function setup(
       return () => listeners.delete(listener);
     },
     find: (pubkey: string) => snapshot.agents.find((a) => a.pubkey === pubkey),
+    refresh: vi.fn(async () => {
+      if (appeared && later && !snapshot.agents.includes(later)) {
+        snapshot = { ...snapshot, agents: [...snapshot.agents, later] };
+        for (const listener of listeners) listener();
+      }
+    }),
     relay: () => undefined,
     handle: () => undefined,
     canConnectExternal: () => false,
@@ -589,6 +597,9 @@ function setup(
     notify,
     relay,
     held,
+    appear: () => {
+      appeared = true;
+    },
     ...view,
   };
 }
@@ -1361,6 +1372,28 @@ it("opens the agent from another device instead of making one when the provider 
   expect(await screen.findByText(/another of your devices/)).toBeVisible();
   expect(screen.queryByRole("dialog", { name: "Create agent" })).toBeNull();
   expect(agents.create).toHaveBeenCalledTimes(1);
+});
+
+it("loads the agent from another device before closing creation, and keeps creation open while it is missing", async () => {
+  const user = userEvent.setup();
+  const far: Agent = { ...agent("Far", 3), place: "elsewhere", attention: {} };
+  const { agents, appear } = setup([agent("Ada", 1)], { later: far });
+  agents.create.mockRejectedValue(new AdoptExistingAgent(far.pubkey));
+  await user.click(screen.getByRole("button", { name: "New agent" }));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Create a new agent" }),
+  );
+  await user.type(screen.getByLabelText("Name"), "Nova");
+  await user.click(screen.getByRole("button", { name: "Create agent" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "isn't available here yet",
+  );
+  expect(screen.getByRole("dialog", { name: "Create agent" })).toBeVisible();
+  appear();
+  await user.click(screen.getByRole("button", { name: "Create agent" }));
+  expect(await screen.findByText(/another of your devices/)).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "Create agent" })).toBeNull();
+  expect(agents.refresh).toHaveBeenCalledWith({ fresh: true });
 });
 
 it("stays on the grid when the new agent belongs to a community no longer shown", async () => {

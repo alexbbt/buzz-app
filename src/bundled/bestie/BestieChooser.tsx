@@ -59,6 +59,7 @@ export function BestieChooser({
   const [selected, setSelected] = useState("");
   const [created, setCreated] = useState("");
   const reservation = useRef({ agent: "", confirmed: false });
+  const beforeCreating = useRef<(() => boolean) | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [claiming, setClaiming] = useState(false);
@@ -188,7 +189,7 @@ export function BestieChooser({
     reserve(winner, true);
     setRefreshing(true);
     setError("");
-    const unchanged = holdBestie(session, scope);
+    const unchanged = beforeCreating.current ?? holdBestie(session, scope);
     try {
       if (!(await selectableAfterRefresh(session, winner)))
         setError(anotherDevice);
@@ -390,6 +391,9 @@ export function BestieChooser({
           }
           hostedName={firstCreation ? FIRST_AGENT_NAME : undefined}
           firstAgent={firstCreation ? true : undefined}
+          onCreating={() => {
+            beforeCreating.current = holdBestie(session, scope);
+          }}
           onAdopted={(winner) => void adopt(winner)}
           onClose={() => setCreating(false)}
           onCreated={(agent) => {

@@ -1093,7 +1093,12 @@ export function AgentsPage({
             changeTab("yours");
             build(agent.pubkey);
           }}
-          onAdopted={(pubkey) => {
+          onAdopted={async (pubkey) => {
+            await agents.refresh({ fresh: true });
+            if (!agents.find(pubkey))
+              throw new Error(
+                "Your agent from another device isn't available here yet. Try again.",
+              );
             setCreating(false);
             changeTab("yours");
             build(pubkey);

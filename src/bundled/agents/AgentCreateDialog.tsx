@@ -298,6 +298,7 @@ export function AgentCreateDialog({
   hostedName,
   firstAgent,
   onAdopted,
+  onCreating,
 }: {
   agents: Agents;
   types: readonly RegisteredAgentType[];
@@ -320,8 +321,11 @@ export function AgentCreateDialog({
    * per owner and community; a local harness ignores it. */
   firstAgent?: true | undefined;
   /** Called, instead of showing an error, when the provider already has an
-   * agent for this first one, with its key. The dialog is then done. */
-  onAdopted?(pubkey: string): void;
+   * agent for this first one, with its key. The dialog is then done, unless
+   * this rejects, which keeps it open to try again. */
+  onAdopted?(pubkey: string): void | Promise<void>;
+  /** Called as creation starts, before anything is sent. */
+  onCreating?(): void;
   /** Edits `agent` instead, starting from its settings with the request's
    * changes. */
   update?: Readonly<{
@@ -728,7 +732,8 @@ export function AgentCreateDialog({
             : {}),
       };
       if (update) await update.onSave(input);
-      else
+      else {
+        onCreating?.();
         onCreated(
           await (onCreate
             ? onCreate(input)
@@ -737,10 +742,18 @@ export function AgentCreateDialog({
                 ...(scope ? { community: scope } : {}),
               })),
         );
+      }
     } catch (reason) {
       setPending(false);
       if (reason instanceof AdoptExistingAgent) {
-        if (onAdopted) return onAdopted(reason.pubkey);
+        if (onAdopted) {
+          try {
+            return await onAdopted(reason.pubkey);
+          } catch (adopting) {
+            setFailure({ text: message(adopting), thrown: adopting });
+            return;
+          }
+        }
         setExisting(true);
       }
       if (settings) throw reason;

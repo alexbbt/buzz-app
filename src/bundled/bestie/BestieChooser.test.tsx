@@ -26,12 +26,14 @@ vi.mock("../agents/AgentCreateDialog", () => ({
   AgentCreateDialog: ({
     onCreated,
     onAdopted,
+    onCreating,
     hostedInstructions,
     hostedName,
     firstAgent,
   }: {
     onCreated(agent: { pubkey: string }): void;
     onAdopted?(pubkey: string): void;
+    onCreating?(): void;
     hostedInstructions?: string;
     hostedName?: string;
     firstAgent?: true;
@@ -45,6 +47,9 @@ vi.mock("../agents/AgentCreateDialog", () => ({
         onClick={() => onCreated({ pubkey: pollen })}
       >
         Finish creation
+      </button>
+      <button type="button" onClick={() => onCreating?.()}>
+        Start creation
       </button>
       <button type="button" onClick={() => onAdopted?.(pollen)}>
         Adopt existing
@@ -807,4 +812,20 @@ it("does not welcome a new agent as the first when an existing identity is archi
   cleanup();
   render(<WelcomeEvidence />);
   expect(screen.getByLabelText("creation welcome")).toHaveTextContent("none");
+});
+
+it("keeps a Bestie chosen after creation started, even when the adopted agent arrives later", async () => {
+  const f = fixture(async () => {}, [], "hosted");
+  appearsOnRead(f, 1);
+  f.mount();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Create an agent" }));
+  await user.click(screen.getByRole("button", { name: "Start creation" }));
+  await chooseDefaultAgent(f.session, scope, "d".repeat(64));
+  vi.mocked(f.session.mainAgent?.write)?.mockClear();
+  await user.click(screen.getByRole("button", { name: "Adopt existing" }));
+  await waitFor(() =>
+    expect(document.querySelector('[aria-busy="true"]')).toBeNull(),
+  );
+  expect(f.session.mainAgent?.write).not.toHaveBeenCalledWith(pollen);
 });
