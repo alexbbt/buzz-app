@@ -6988,6 +6988,58 @@ it("opens Create agent from an agent card's link and retires the link's visits w
   }
 });
 
+it("keeps an adoption pending while Keep editing leaves its winner unopened, and ends it once the winner opens", async () => {
+  const user = userEvent.setup();
+  const far: Agent = { ...agent("Far", 3), place: "elsewhere", attention: {} };
+  const { agents } = setup([agent("Ada", 1), far], { dirtySettings: true });
+  const pending = ["target", "subject", "Nova", "wss://c.example"] as const;
+  const winner = new AdoptExistingAgent(far.pubkey, "request-1");
+  rememberAdoption(pending, winner.pubkey, winner.request ?? "");
+  agents.create.mockRejectedValue(winner);
+  const grid = screen.getByRole("grid", { name: "Agents" });
+  await user.click(within(grid).getByText("Ada"));
+  await user.type(screen.getByRole("textbox", { name: "Reply" }), "!");
+  const create = async () => {
+    await user.click(screen.getByRole("button", { name: "New agent" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Create a new agent" }),
+    );
+    await user.type(screen.getByLabelText("Name"), "Nova");
+    await user.click(screen.getByRole("button", { name: "Create agent" }));
+  };
+  await create();
+  const asked = await screen.findByRole("alertdialog", {
+    name: "Discard changes?",
+  });
+  await user.click(within(asked).getByRole("button", { name: "Keep editing" }));
+  expect(pendingAdoption(pending)).toMatchObject({ pubkey: far.pubkey });
+
+  await create();
+  const again = await screen.findByRole("alertdialog", {
+    name: "Discard changes?",
+  });
+  await user.click(
+    within(again).getByRole("button", { name: "Discard changes" }),
+  );
+  expect(await screen.findByText(/another of your devices/)).toBeVisible();
+  expect(pendingAdoption(pending)).toBeUndefined();
+});
+
+it("ends the pending adoption once Finish setup opens the winner another device made", async () => {
+  const user = userEvent.setup();
+  const sky: Agent = { ...agent("Sky", 4), place: "hosted", unfinished: true };
+  const far: Agent = { ...agent("Far", 3), place: "elsewhere", attention: {} };
+  const { agents } = setup([sky, far]);
+  const pending = ["target", "subject", "Sky", "wss://c.example"] as const;
+  const winner = new AdoptExistingAgent(far.pubkey, "request-1");
+  rememberAdoption(pending, winner.pubkey, "request-1");
+  agents.finish.mockRejectedValueOnce(winner);
+  await user.click(screen.getByText("Sky"));
+  await user.click(screen.getByRole("button", { name: "Finish setup" }));
+  expect(await screen.findByRole("heading", { name: "Far" })).toBeVisible();
+  expect(pendingAdoption(pending)).toBeUndefined();
+});
+
 it("keeps an adoption pending through an agent card's creation until the agent from another device is opened", async () => {
   const user = userEvent.setup();
   const base = {

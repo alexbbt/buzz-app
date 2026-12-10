@@ -407,10 +407,11 @@ export function AgentsPage({
       throw new Error(
         "Your agent from another device isn't available here yet. Try again.",
       );
-    completeAdoption(adopted);
     close();
     changeTab("yours");
-    build(adopted.pubkey);
+    // Ended as the winner opens, which Keep editing can hold back and Discard
+    // lets go ahead.
+    browse(adopted.pubkey, () => completeAdoption(adopted));
   };
   // Removing an agent closes only its own panel, without asking.
   const removed = (pubkey: string) =>
@@ -1772,9 +1773,10 @@ function AgentPeek({
       });
       onFinished(current, live.pubkey);
     } catch (reason) {
-      if (reason instanceof AdoptExistingAgent)
+      if (reason instanceof AdoptExistingAgent) {
         onFinished(current, reason.pubkey);
-      else onFailure(reason);
+        completeAdoption(reason);
+      } else onFailure(reason);
     }
     setFinishing(false);
   };
