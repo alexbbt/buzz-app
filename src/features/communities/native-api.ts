@@ -18,7 +18,7 @@ import {
 } from "./admin-protocol";
 import { readRelayLibrary } from "../agents/relay-library";
 import { eventDto } from "../relay/events";
-import { RefusalError, transientStatus } from "../relay/errors";
+import { RefusalError, refusalStatus } from "../relay/errors";
 import { readApiFailure } from "../relay/http-admission";
 import { admitSignedRequest } from "../relay/transport";
 import type { PersonalProfile } from "./service";
@@ -235,7 +235,7 @@ export async function nativeCommunityRequest(
       signal,
     );
     const result = await readResponse(response).catch((error: unknown) => {
-      throw response.ok || transientStatus(response.status)
+      throw response.ok || !refusalStatus(response.status)
         ? error
         : new RefusalError(
             error instanceof Error ? error.message : String(error),

@@ -1,6 +1,11 @@
 import { nativeIdentityEnabled } from "../identity/service";
 import { retryRead } from "../relay/read-retry";
-import { ReadError, RefusalError, transientStatus } from "../relay/errors";
+import {
+  ReadError,
+  RefusalError,
+  refusalStatus,
+  transientStatus,
+} from "../relay/errors";
 import { nativeCommunityRequest } from "./native-api";
 import { connectCommunityTransport, registerCommunity } from "./connection";
 import { settledRefusal, type SettledRefusal } from "./leave-protocol";
@@ -50,7 +55,12 @@ export async function communityRequest<T>(
       result.error ?? `Community request failed (${response.status})`;
     // Preserve retryable HTTP failures across the broker boundary without
     // reclassifying validation or admission refusals as network outages.
-    if (transientStatus(response.status))
+    // A profile write is final only when the event itself is refused: auth
+    // and rate limits may pass on a later try.
+    if (
+      transientStatus(response.status) ||
+      (route === "profile" && !refusalStatus(response.status))
+    )
       throw new ReadError("unavailable", message, response.status);
     throw new RefusalError(message);
   }

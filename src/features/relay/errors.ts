@@ -24,6 +24,11 @@ export class RefusalError extends Error {
 export function transientStatus(status: number) {
   return status === 408 || status === 429 || status >= 500;
 }
+/** An HTTP status that refuses the request itself, so sending it again
+ * cannot succeed. Anything else (auth, rate limits, outages) may pass later. */
+export function refusalStatus(status: number) {
+  return status === 400 || status === 413 || status === 422;
+}
 export function httpReadError(status: number) {
   return new ReadError(
     status === 401 || status === 403 ? "denied" : "unavailable",

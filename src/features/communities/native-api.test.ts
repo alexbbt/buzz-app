@@ -1,3 +1,4 @@
+import { RefusalError } from "../relay/errors";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { EventTemplate } from "nostr-tools";
@@ -344,6 +345,28 @@ it("restores a signed community profile and preserves extra fields when publishi
   await expect(
     publishProfile(community, found.profile, found.existing),
   ).rejects.toThrow("not confirmed");
+  // Only a refusal of the event itself is final: a 401 may pass on retry.
+  for (const [status, final] of [
+    [401, false],
+    [403, false],
+    [400, true],
+    [413, true],
+    [422, true],
+  ] as const) {
+    respond = (path) =>
+      path === "/query" ? { body: [event] } : { status, body: { error: "no" } };
+    const error = await publishProfile(
+      community,
+      found.profile,
+      found.existing,
+    ).catch((caught: unknown) => caught);
+    expect(error instanceof RefusalError, String(status)).toBe(final);
+  }
+  respond = (path, body) =>
+    path === "/query"
+      ? { body: [event] }
+      : { body: { accepted: true, event_id: (body as { id: string }).id } };
+  await publishProfile(community, found.profile, found.existing);
 });
 
 it("signs the NIP-43 leave request for the community and classifies the relay's answer", async () => {
