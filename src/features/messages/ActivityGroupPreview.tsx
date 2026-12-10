@@ -152,9 +152,6 @@ export function ActivityGroupPreview({
   return (
     <AgentResponsePreview
       name={name}
-      pubkey={primary}
-      canOpenProfile={canOpenActivity}
-      openProfile={openActivity}
       bylineHint={
         <>
           <RemoteAgentHint

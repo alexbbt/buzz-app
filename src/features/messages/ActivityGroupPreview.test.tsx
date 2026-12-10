@@ -771,7 +771,7 @@ it("keeps the primary avatar on the activity bubble without repeating an anchore
   expect(screen.getByText("Studio assistant", { exact: true })).toBeVisible();
 });
 
-it("opens an activity run's agent profile beside its thread, leaving a group's name plain", () => {
+it("opens each activity run participant's own profile beside its thread", () => {
   const agent = "a".repeat(64),
     helper = "f".repeat(64);
   const run = { ...step, authorId: agent };
@@ -832,14 +832,21 @@ it("opens an activity run's agent profile beside its thread, leaving a group's n
       { ...run, authorId: helper },
     ]),
   );
-  expect(
-    screen.getByRole("img", { name: "Studio assistant, Helper" }),
-  ).toBeVisible();
-  expect(screen.queryByRole("button", { name: /profile$/ })).toBeNull();
-  // The byline names one agent of several, so it opens no one's profile.
-  expect(screen.getByText("Studio assistant", { exact: true })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Studio assistant" })).toBeNull();
-  expect(open).toHaveBeenCalledTimes(3);
+  for (const [name, pubkey] of [
+    ["Studio assistant", agent],
+    ["Helper", helper],
+  ] as const) {
+    fireEvent.click(
+      screen.getByRole("button", { name: `View ${name} profile` }),
+    );
+    expect(open).toHaveBeenLastCalledWith(
+      profileTarget(pubkey, { agent: true }),
+      origin,
+    );
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Studio assistant" }));
+  expect(open).toHaveBeenLastCalledWith(target, origin);
+  expect(open).toHaveBeenCalledTimes(6);
 });
 
 it("uses channel-qualified names for the excerpt and participant avatars", () => {

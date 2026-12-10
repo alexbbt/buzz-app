@@ -17,7 +17,9 @@ type IconButtonSize =
   | NonNullable<ButtonProps["size"]>
   | "xs"
   | "toolbar"
-  | "large";
+  | "large"
+  /** Fill an externally sized artwork slot, including its label wrapper. */
+  | "fill";
 type IconButtonShape = "inset" | "control" | "round" | "row-end" | "squircle";
 
 export type IconButtonProps = Omit<
@@ -62,7 +64,7 @@ export function IconButton({
                 : variant
       }
       size={
-        size === "xs" || size === "toolbar"
+        size === "xs" || size === "toolbar" || size === "fill"
           ? "sm"
           : size === "large"
             ? "lg"

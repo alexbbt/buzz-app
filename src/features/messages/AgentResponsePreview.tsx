@@ -32,8 +32,7 @@ export function AgentResponsePreview({
   }[];
   layout?: "timeline" | "thread" | "continuation" | undefined;
   children: ReactNode;
-  /** The named agent and how to open profiles: a lone avatar opens its
-   * agent's, and the name the named agent's, as a message author's do. */
+  /** Each avatar and the named byline open their own agent's profile. */
   profile?:
     | Readonly<{
         pubkey: string;
@@ -76,7 +75,6 @@ export function AgentResponsePreview({
         .querySelector<HTMLElement>("button:not([disabled])")
         ?.focus({ preventScroll: true });
   }, [departed]);
-  const lone = avatars.length === 1;
   const opener = (pubkey: string) => {
     const target = profileTarget(pubkey, { agent: true });
     return profile && target && profile.canOpen(target)
@@ -84,17 +82,16 @@ export function AgentResponsePreview({
       : undefined;
   };
   const namedAgent = profile && opener(profile.pubkey);
-  // A lone avatar opens its agent's profile; a group is one labelled image.
+  // Every visible avatar opens its own profile, including grouped avatars.
   const peeks = avatars.map((agent) =>
-    (lone && !hiddenAvatar) || agent.id === focusedAvatar
+    !hiddenAvatar || agent.id === focusedAvatar
       ? participants.length
         ? opener(agent.id)
         : namedAgent
       : undefined,
   );
   const nameHeld = focusedName && !!namedAgent;
-  // Only a lone agent's name opens a profile: a group's name is one of many.
-  const link = lone || nameHeld ? namedAgent : undefined;
+  const link = namedAgent;
   const byline = (
     <>
       <RobotIcon aria-hidden="true" className={styles.authorAgentIcon} />
@@ -158,7 +155,7 @@ export function AgentResponsePreview({
                         }
                         trigger={
                           <IconButton
-                            size={layout === "timeline" ? "md" : "sm"}
+                            size="fill"
                             shape="round"
                             aria-label={`View ${agent.name} profile`}
                             icon={avatar}

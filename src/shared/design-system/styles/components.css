@@ -515,6 +515,12 @@
     width: var(--size-control-sm);
     height: var(--size-control-sm);
   }
+  /* Artwork slots own their dimensions, including nested and grouped avatars. */
+  .buzz-button[data-icon-variant][data-icon-size="fill"],
+  .buzz-button[data-icon-size="fill"] > .buzz-button-label {
+    width: 100%;
+    height: 100%;
+  }
   /* Opt-in compact control group: one geometry for labelled and icon actions. */
   .buzz-compact-controls {
     --compact-control-size: calc(var(--space-6) + var(--space-half));

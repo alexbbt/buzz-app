@@ -758,21 +758,6 @@ export const TypingIndicator = memo(function TypingIndicator(
             <AgentResponsePreview
               stackPrevious={previousAuthor === firstAgent}
               name={name(firstAgent)}
-              pubkey={firstAgent}
-              canOpenProfile={canOpenActivity}
-              openProfile={
-                openActivity &&
-                ((target) =>
-                  openActivity(
-                    target,
-                    threadRootId || view
-                      ? {
-                          ...(threadRootId && { rootId: threadRootId }),
-                          ...(view && { view: { rootId: view.rootId } }),
-                        }
-                      : undefined,
-                  ))
-              }
               bylineHint={
                 <>
                   <RemoteAgentHint
@@ -808,7 +793,12 @@ export const TypingIndicator = memo(function TypingIndicator(
                       open: (target) =>
                         openActivity(
                           target,
-                          threadRootId ? { rootId: threadRootId } : undefined,
+                          threadRootId || view
+                            ? {
+                                ...(threadRootId && { rootId: threadRootId }),
+                                ...(view && { view: { rootId: view.rootId } }),
+                              }
+                            : undefined,
                         ),
                     }
                   : undefined

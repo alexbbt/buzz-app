@@ -185,8 +185,12 @@ it("shows one bubble with one avatar per agent across multiple turns, removing o
         name: /(?:View agent activity|Show activity history|Collapse activity history)/,
       }),
     ).toHaveLength(1);
-    expect(screen.getAllByTitle("Blossom")).toHaveLength(1);
-    expect(screen.getAllByTitle("Bubbles")).toHaveLength(1);
+    expect(
+      screen.getAllByRole("button", { name: "View Blossom profile" }),
+    ).toHaveLength(1);
+    expect(
+      screen.getAllByRole("button", { name: "View Bubbles profile" }),
+    ).toHaveLength(1);
     f.send(A, "a1", 2, "turn_completed");
     expect(
       screen.getByRole("button", {
@@ -232,7 +236,7 @@ it("opens the working agent's profile from its avatar and name through the messa
     f.dispose();
   }
 });
-it("keeps the working row's identity plain where its profile cannot open, and a group's name", () => {
+it("keeps blocked identities plain and opens each grouped profile", () => {
   const f = fixture();
   // Activity stays visible while the profile itself cannot open.
   const view = render(
@@ -252,17 +256,20 @@ it("keeps the working row's identity plain where its profile cannot open, and a 
     ).toBeNull();
     view.rerender(<ActivityAccessory {...f.props} />);
     f.send(A, "a1", 1, "turn_started", { triggeringEventIds: [root] });
+    for (const [name, pubkey] of [
+      ["Blossom", A],
+      ["Bubbles", B],
+    ] as const) {
+      fireEvent.click(
+        within(region).getByRole("button", { name: `View ${name} profile` }),
+      );
+      expect(f.props.open).toHaveBeenLastCalledWith(
+        profileTarget(pubkey, { agent: true }),
+      );
+    }
     expect(
-      within(region).getByRole("img", { name: "Blossom, Bubbles" }),
+      within(region).getByRole("button", { name: "Blossom" }),
     ).toBeVisible();
-    expect(
-      within(region).queryByRole("button", { name: /profile$/ }),
-    ).toBeNull();
-    // The byline names one agent of several, so it opens no one's profile.
-    expect(
-      within(region).queryByRole("button", { name: /^(Blossom|Bubbles)$/ }),
-    ).toBeNull();
-    expect(f.props.open).not.toHaveBeenCalled();
   } finally {
     view.unmount();
     f.dispose();
@@ -450,11 +457,18 @@ it("keeps namesakes as separate exact identities", () => {
   try {
     f.send(A, "a", 1, "turn_started", { triggeringEventIds: [root] });
     f.send(B, "b", 1, "turn_started", { triggeringEventIds: [root] });
-    const avatars = screen.getAllByTitle(/Blossom/);
+    const avatars = screen.getAllByRole("button", {
+      name: /^View Blossom.* profile$/,
+    });
     expect(avatars).toHaveLength(2);
-    expect(avatars[0]?.getAttribute("title")).not.toBe(
-      avatars[1]?.getAttribute("title"),
-    );
+    for (const [index, pubkey] of [A, B].entries()) {
+      const avatar = avatars[index];
+      if (!avatar) throw new Error("Missing namesake avatar");
+      fireEvent.click(avatar);
+      expect(f.props.open).toHaveBeenLastCalledWith(
+        profileTarget(pubkey, { agent: true }),
+      );
+    }
   } finally {
     view.unmount();
     f.dispose();
@@ -882,8 +896,12 @@ it.each([false, true])(
           representedAgents={represented.get(root)}
         />,
       );
-      expect(screen.getByTitle("Blossom")).toBeInTheDocument();
-      expect(screen.getByTitle("Bubbles")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "View Blossom profile" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "View Bubbles profile" }),
+      ).toBeInTheDocument();
       expect(represented.get(next)).toBeUndefined();
       act(() =>
         screen

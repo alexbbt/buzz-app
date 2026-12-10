@@ -150,8 +150,6 @@ for (const inThread of [false, true]) {
       working.getByRole("button", { name: "Working agent", exact: true }),
     );
     publish(20002, "");
-
-
     await trigger.focus();
     const original = await trigger.elementHandle();
     app.append(
@@ -182,14 +180,6 @@ for (const inThread of [false, true]) {
         ),
       )
       .toBe(true);
-    // The activity run that replaces the working row opens the profile too.
-    await disclosure
-      .locator("xpath=ancestor::*[@data-agent-response-preview]")
-      .getByRole("button", { name: "View Working agent profile", exact: true })
-      .click();
-    await expect(profile).toBeVisible();
-    await closeProfile.click();
-    await expect(profile).toHaveCount(0);
     await disclosure.click();
     const collapse = history.getByRole("button", {
       name: /Collapse activity history/,

@@ -1008,7 +1008,7 @@ it.each([undefined, root])(
   },
 );
 
-it("keeps the working row's identity plain where its profile cannot open, and a group's avatars and name", () => {
+it("keeps blocked profiles plain and opens each grouped agent's own profile", () => {
   const f = fixture(),
     open = vi.fn(() => true);
   f.update([entry()]);
@@ -1035,10 +1035,23 @@ it("keeps the working row's identity plain where its profile cannot open, and a 
       canOpenActivity={() => true}
     />,
   );
-  expect(screen.getByRole("img", { name: "Agent, Other" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: /profile$/ })).toBeNull();
-  // The byline names one agent of several, so it opens no one's profile.
-  expect(screen.getByText("Agent").closest('[role="button"]')).toBeNull();
+  for (const [name, pubkey] of [
+    ["Agent", agent],
+    ["Other", other],
+  ] as const) {
+    fireEvent.click(
+      screen.getByRole("button", { name: `View ${name} profile` }),
+    );
+    expect(open).toHaveBeenLastCalledWith(
+      profileTarget(pubkey, { agent: true }),
+      undefined,
+    );
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Agent" }));
+  expect(open).toHaveBeenLastCalledWith(
+    profileTarget(agent, { agent: true }),
+    undefined,
+  );
 });
 
 it("opens the working agent's profile from a stacked row's avatar, which has no byline", () => {
@@ -1117,16 +1130,17 @@ it.each(["avatar", "name"] as const)(
     act(() => identity.focus());
     f.update([entry(), entry(other)]);
     expect(identity).toHaveFocus();
-    if (part === "avatar") {
-      // The other agent joins beside the focused avatar, not as a link.
-      expect(screen.getByTitle("Other")).toBeVisible();
-      expect(screen.queryByRole("button", { name: "Agent" })).toBeNull();
-    } else
-      expect(screen.getByRole("img", { name: "Agent, Other" })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "View Other profile" }),
+    ).toBeVisible();
     act(() => screen.getByRole("button", { name: "Elsewhere" }).focus());
-    expect(screen.getByRole("img", { name: "Agent, Other" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: /profile$/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Agent" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "View Agent profile" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "View Other profile" }),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Agent" })).toBeVisible();
   },
 );
 

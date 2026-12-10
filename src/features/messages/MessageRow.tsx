@@ -2172,14 +2172,6 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
       {props.day && <DayDivider createdAt={row.createdAt} />}
       <AgentResponsePreview
         name={author.name}
-        pubkey={author.pubkey}
-        canOpenProfile={props.canOpenLink}
-        openProfile={(target) =>
-          props.onOpenLink(target, {
-            rootId: row.threadRootId ?? row.id,
-            ...(view && { view: { rootId: view.rootId } }),
-          })
-        }
         bylineHint={
           <>
             <RemoteAgentHint
@@ -2215,6 +2207,7 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
                 open: (target) =>
                   props.onOpenLink(target, {
                     rootId: row.threadRootId ?? row.id,
+                    ...(view && { view: { rootId: view.rootId } }),
                   }),
               }
             : undefined

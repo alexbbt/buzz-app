@@ -53,14 +53,20 @@ it("keeps a focused avatar shown while agents ahead of it fill the group", () =>
   view.rerender(row(session, [first, second, third, fourth]));
   expect(avatar).toHaveFocus();
   // It takes the third place from the agent it sorts after.
-  expect(screen.getByTitle("Agent 0")).toBeVisible();
-  expect(screen.getByTitle("Agent 1")).toBeVisible();
-  expect(screen.queryByTitle("Agent 2")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "View Agent 0 profile" }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "View Agent 1 profile" }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "View Agent 2 profile" }),
+  ).toBeNull();
 });
 
 it.each([
   ["the remaining agent's avatar", [second], "View Agent 1 profile"],
-  ["the bubble's control", [second, third], "Activity"],
+  ["the group's first avatar", [second, third], "View Agent 1 profile"],
 ] as const)(
   "hands a focused avatar whose agent stops to %s",
   (_, remaining, successor) => {

@@ -371,9 +371,6 @@ function MessageWork(
     >
       <AgentResponsePreview
         name={primary.name}
-        pubkey={primary.agent}
-        canOpenProfile={props.canOpen}
-        openProfile={props.open}
         bylineHint={
           <>
             <RemoteAgentHint
