@@ -222,60 +222,6 @@ function Placed({
   );
 }
 
-/** The real row's small link rail, with the photos' rail tiles put first in
- * it at small-card height. */
-function OneSmallRail({
-  example,
-  items,
-}: Readonly<{
-  example: Example;
-  items: readonly Attachment[];
-}>) {
-  const frame = useRef<HTMLDivElement>(null);
-  const [host, setHost] = useState<HTMLElement>();
-  useLayoutEffect(() => {
-    let slot: HTMLElement | undefined;
-    const place = () => {
-      const rail = frame.current?.querySelector("[data-link-previews]");
-      if (!rail || slot) return;
-      slot = document.createElement("span");
-      slot.className = "placed-media";
-      rail.prepend(slot);
-      setHost(slot);
-    };
-    place();
-    const observer = new MutationObserver(place);
-    if (frame.current)
-      observer.observe(frame.current, { childList: true, subtree: true });
-    return () => {
-      observer.disconnect();
-      slot?.remove();
-    };
-  }, []);
-  return (
-    <div ref={frame} className="one-small-rail">
-      <Message example={example} />
-      {host &&
-        createPortal(
-          <MessageAttachments
-            row={row({ ...example, attachments: items })}
-            groups={[items]}
-            drawn={() => false}
-            session={session}
-            extensions={conversation}
-            media={media}
-            onOpenLink={() => true}
-            onOpenMediaReview={(_id, attachment) =>
-              openMedia(items, attachment)
-            }
-            layout="rail"
-          />,
-          host,
-        )}
-    </div>
-  );
-}
-
 function Draw({
   layout,
   content,
@@ -342,7 +288,42 @@ function Draw({
         </div>
       );
     case "D":
-      return <OneSmallRail example={example(extras)} items={content.media} />;
+      // One real rail, its tiles direct children as ScrollRow needs for
+      // snapping and dragging; the row's own link rail is hidden.
+      return (
+        <div className="media-first one-small-rail">
+          <Placed
+            example={example(extras)}
+            block={
+              <LinkRail
+                id={id}
+                links={
+                  content.pluginLinks ??
+                  content.text.match(/https:\/\/\S+/g) ??
+                  []
+                }
+                own={own}
+                attachments={[
+                  <MessageAttachments
+                    key="media"
+                    row={row(example(content.media))}
+                    groups={[content.media]}
+                    drawn={() => false}
+                    session={session}
+                    extensions={conversation}
+                    media={media}
+                    onOpenLink={() => true}
+                    onOpenMediaReview={(_id, attachment) =>
+                      openMedia(content.media, attachment)
+                    }
+                    layout="rail"
+                  />,
+                ]}
+              />
+            }
+          />
+        </div>
+      );
     case "A":
       return (
         <div className="media-first">

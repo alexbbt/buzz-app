@@ -291,3 +291,8 @@ body {
 .decide-page {
   max-width: none;
 }
+
+/* D draws its own rail in place of the row's. */
+.one-small-rail [data-message-payload] > .buzz-scroll-row {
+  display: none;
+}
