@@ -60,6 +60,24 @@ function textEdge(row: HTMLElement, last: boolean) {
 type Gap = { before: number; after: number; left: number; right: number };
 const emptyGap: Gap = { before: 0, after: 0, left: 0, right: 0 };
 type PointerPosition = { clientX: number; clientY: number };
+type OpenThread = (id: string, rootId: string, intent?: "reply") => void;
+
+/** Up to two faces, one per author in first-appearance order. */
+function gutterFaces(rows: readonly ChannelMessage[]) {
+  const faces: ChannelMessage[] = [];
+  for (const row of rows) {
+    if (faces.length === 2) break;
+    if (!faces.some((face) => face.authorId === row.authorId)) faces.push(row);
+  }
+  return faces;
+}
+
+/** The chip counts the threads no face stands for, so faces and chip add up
+ * to the rows the hover card lists. */
+const gutterOverflow = (
+  rows: readonly ChannelMessage[],
+  faces: readonly ChannelMessage[],
+) => rows.length - faces.length;
 
 export function GutterMarkRun({
   rows,
@@ -86,8 +104,12 @@ export function GutterMarkRun({
   viewer?: string | undefined;
   expanded: boolean;
   onToggle(): void;
-  renderHistory(row: ChannelMessage): ReactNode;
-  onOpenThread?: ((id: string, rootId: string) => void) | undefined;
+  /** `openThread` opens a tray row's own thread through its gutter mark. */
+  renderHistory(
+    row: ChannelMessage,
+    openThread: OpenThread | undefined,
+  ): ReactNode;
+  onOpenThread?: OpenThread | undefined;
   previousId?: string | undefined;
   nextId?: string | undefined;
 }) {
@@ -110,6 +132,41 @@ export function GutterMarkRun({
       profiles.get(row.authorId)?.name ?? row.authorId.slice(0, 10),
     );
   const title = (row: ChannelMessage) => threadTitleText(row.content);
+  /** The matching mark's destination first, then the host thread. */
+  const openRow = (row: ChannelMessage) => {
+    let opened = false;
+    try {
+      opened =
+        matchingGutterMark(
+          gutterMarks?.snapshot() ?? contributions,
+          row,
+        )?.open?.(row) === true;
+    } catch {
+      /* A failed optional destination leaves the host thread. */
+    }
+    if (!opened) onOpenThread?.(row.id, row.id);
+  };
+  const latest = useRef({ rows, openRow, onOpenThread });
+  useLayoutEffect(() => {
+    latest.current = { rows, openRow, onOpenThread };
+  });
+  // Memoized tray rows keep one opener per thread across renders.
+  const trayOpeners = useRef(new Map<string, OpenThread>());
+  const trayOpener = (id: string) => {
+    let opener = trayOpeners.current.get(id);
+    if (!opener) {
+      opener = (messageId, rootId, intent) => {
+        const current = latest.current;
+        const row = current.rows.find((entry) => entry.id === id);
+        // Replying stays in the host thread, where its composer is.
+        if (!row || intent || messageId !== id || rootId !== id)
+          current.onOpenThread?.(messageId, rootId, intent);
+        else current.openRow(row);
+      };
+      trayOpeners.current.set(id, opener);
+    }
+    return opener;
+  };
   const avatar = (row: ChannelMessage, size: "fill" | "tiny") => (
     <Avatar
       alt=""
@@ -412,6 +469,8 @@ export function GutterMarkRun({
         const item = items[0];
         if (!item) return null;
         const contribution = matchingGutterMark(contributions, item);
+        const faces = gutterFaces(items);
+        const overflow = gutterOverflow(items, faces);
         return (
           <PreviewCard
             key={side}
@@ -438,7 +497,6 @@ export function GutterMarkRun({
                 type="button"
                 data-buzz-ui=""
                 data-gutter-side={side}
-                data-single={items.length === 1 || undefined}
                 data-preview-message-id={
                   expanded ? undefined : items.at(-1)?.id
                 }
@@ -455,17 +513,7 @@ export function GutterMarkRun({
                   opener.current = event.currentTarget;
                   if ((event.metaKey || event.ctrlKey) && items.length === 1) {
                     setPreview(undefined);
-                    let opened = false;
-                    try {
-                      opened =
-                        matchingGutterMark(
-                          gutterMarks?.snapshot() ?? contributions,
-                          item,
-                        )?.open?.(item) === true;
-                    } catch {
-                      /* A failed optional destination leaves the host thread. */
-                    }
-                    if (!opened) onOpenThread?.(item.id, item.id);
+                    openRow(item);
                     return;
                   }
                   if (expanded) {
@@ -477,7 +525,7 @@ export function GutterMarkRun({
                 }}
               >
                 <span className={styles.faces} aria-hidden="true">
-                  {items.slice(0, 2).map((row) => (
+                  {faces.map((row) => (
                     <span key={row.id} className={styles.face}>
                       {avatar(row, "fill")}
                     </span>
@@ -488,9 +536,9 @@ export function GutterMarkRun({
                     <GutterMarkBadge mark={contribution} />
                   </span>
                 )}
-                {items.length > 2 && (
+                {overflow > 0 && (
                   <span className={styles.count} aria-hidden="true">
-                    +{items.length - 2}
+                    +{overflow}
                   </span>
                 )}
               </SurfaceButton>
@@ -511,7 +559,7 @@ export function GutterMarkRun({
                     )
                     ?.focus({ preventScroll: true });
                   setPreview(undefined);
-                  onOpenThread?.(row.id, row.id);
+                  openRow(row);
                 }}
               >
                 {avatar(row, "tiny")}
@@ -532,7 +580,12 @@ export function GutterMarkRun({
       {expanded && (
         <section id={trayId} className={styles.tray} aria-label={updatesLabel}>
           {rows.map((row) => (
-            <div key={row.id}>{renderHistory(row)}</div>
+            <div key={row.id}>
+              {renderHistory(
+                row,
+                onOpenThread ? trayOpener(row.id) : undefined,
+              )}
+            </div>
           ))}
         </section>
       )}

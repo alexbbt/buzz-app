@@ -311,7 +311,7 @@ Equal recorded digests mean the catalogued revisions have the same package diges
 ### Customize a thread-title gutter mark
 
 On hosts with `ctx.conversation.registerGutterMark`, a plugin can supply a kind
-badge and a Command/Control-click destination for a thread-title message.
+badge and a destination for a thread-title message.
 Feature-detect the method for older hosts:
 
 ```tsx
@@ -327,11 +327,12 @@ ctx.conversation.registerGutterMark?.({
 Among active matching contributions, the lowest contribution key
 (`pluginId/id`) wins, regardless of activation order. The viewer must choose
 **Gutter marks** in the channel menu; contributions do not make other messages eligible.
-Single marks and each hover row show the kind badge. `open` only runs on a
-modified click on a single mark. Return `true` after opening the destination.
-Other results fall back to the host thread. Clicking a hover row opens its
-thread. Without a matching contribution, the host uses its thread badge and
-thread destination.
+Single marks and each hover row show the kind badge. `open` runs when the
+viewer Command/Control-clicks a single mark, clicks a hover row, or opens a
+row's thread from the expanded tray. Return `true` after opening the
+destination. Other results, or a thrown error, fall back to the host thread.
+Replying from a tray row always opens the host thread. Without a matching
+contribution, the host uses its thread badge and thread destination.
 
 The optional `ctx.conversation.ui.SubtaskIcon` supplies the host's decorative
 subtask badge; check it before use on older hosts.

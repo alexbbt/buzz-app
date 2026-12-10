@@ -116,9 +116,10 @@ it("keeps the matching mark stable across reactivation and falls back after refu
         name: "Open thread: Plan the launch by Avery",
       }),
     );
-    expect(fallback).toHaveBeenCalledWith(row.id, row.id);
-    expect(open).not.toHaveBeenCalled();
-    fallback.mockClear();
+    // A hover row opens the mark's destination, like a modified click.
+    expect(open).toHaveBeenCalledWith(row);
+    expect(fallback).not.toHaveBeenCalled();
+    open.mockClear();
     fireEvent.click(button, { metaKey: true });
     expect(open).toHaveBeenCalledWith(row);
     expect(losingOpen).not.toHaveBeenCalled();
@@ -165,6 +166,146 @@ it("keeps the matching mark stable across reactivation and falls back after refu
     fireEvent.click(standard, { metaKey: true });
     expect(open).not.toHaveBeenCalled();
     expect(fallback).toHaveBeenCalledWith(row.id, row.id);
+  } finally {
+    owner.dispose();
+    HTMLElement.prototype.showPopover = showPopover;
+  }
+});
+
+it("shows one face per author, counts the threads without one, and opens rows through the mark", async () => {
+  const showPopover = HTMLElement.prototype.showPopover;
+  HTMLElement.prototype.showPopover = function () {
+    this.style.display = "block";
+  };
+  const owner = createRelaySession(null);
+  const open = vi.fn((_message: ChannelMessage) => true);
+  const fallback = vi.fn();
+  const entries: readonly Contribution<GutterMark>[] = [
+    {
+      id: "task",
+      key: "example/task",
+      pluginId: "example",
+      revision: "one",
+      title: "Task",
+      matches: (message) => message.id !== "unmatched",
+      badge: SubtaskIcon,
+      open,
+    },
+  ];
+  const registry = { snapshot: () => entries, subscribe: () => () => {} };
+  const thread = (id: string, authorId: string): ChannelMessage => ({
+    ...row,
+    id,
+    authorId,
+    content: `Thread ${id}`,
+  });
+  const view = (rows: ChannelMessage[], expanded = false) => (
+    <ol>
+      <li>
+        <GutterMarkRun
+          rows={rows}
+          session={owner.session}
+          profiles={
+            new Map([
+              ["avery", { name: "Avery" }],
+              ["blake", { name: "Blake" }],
+              ["casey", { name: "Casey" }],
+            ])
+          }
+          agentPubkeys={new Set()}
+          viewer="viewer"
+          expanded={expanded}
+          onToggle={() => {}}
+          onOpenThread={fallback}
+          renderHistory={(entry, openThread) => (
+            <>
+              <button
+                type="button"
+                onClick={() => openThread?.(entry.id, entry.id)}
+              >
+                {`View ${entry.content}`}
+              </button>
+              <button
+                type="button"
+                onClick={() => openThread?.(entry.id, entry.id, "reply")}
+              >
+                {`Reply to ${entry.content}`}
+              </button>
+            </>
+          )}
+          gutterMarks={registry}
+        />
+      </li>
+    </ol>
+  );
+  const shown = () => {
+    const mark = screen.getByRole("button", { name: /updates$/ });
+    return {
+      faces: mark.querySelectorAll("img, [data-avatar-fallback]").length,
+      chip: mark.textContent?.match(/\+\d+/)?.[0],
+    };
+  };
+  try {
+    const one = ["a", "b", "c"].map((id) => thread(id, "avery"));
+    const result = render(view(one));
+    expect(shown()).toEqual({ faces: 1, chip: "+2" });
+    result.rerender(
+      view([
+        thread("a", "avery"),
+        thread("b", "avery"),
+        thread("c", "blake"),
+        thread("d", "casey"),
+        thread("e", "avery"),
+      ]),
+    );
+    expect(shown()).toEqual({ faces: 2, chip: "+3" });
+    result.rerender(view([thread("a", "avery"), thread("b", "blake")]));
+    expect(shown()).toEqual({ faces: 2, chip: undefined });
+
+    const rows = [thread("a", "avery"), thread("unmatched", "blake")];
+    result.rerender(view(rows));
+    const user = userEvent.setup();
+    await user.hover(screen.getByRole("button", { name: "2 updates" }));
+    const hoverRow = (name: string) =>
+      screen.findByRole("button", { name: `Open thread: ${name}` });
+    await user.click(await hoverRow("Thread a by Avery"));
+    expect(open).toHaveBeenLastCalledWith(rows[0]);
+    expect(fallback).not.toHaveBeenCalled();
+    for (const refuse of [
+      () => false,
+      () => {
+        throw new Error("unavailable destination");
+      },
+    ]) {
+      open.mockImplementationOnce(refuse);
+      await user.hover(screen.getByRole("button", { name: "2 updates" }));
+      await user.click(await hoverRow("Thread a by Avery"));
+      expect(fallback).toHaveBeenLastCalledWith("a", "a");
+    }
+    fallback.mockClear();
+    open.mockClear();
+    await user.hover(screen.getByRole("button", { name: "2 updates" }));
+    await user.click(await hoverRow("Thread unmatched by Blake"));
+    expect(open).not.toHaveBeenCalled();
+    expect(fallback).toHaveBeenCalledWith("unmatched", "unmatched");
+
+    fallback.mockClear();
+    result.rerender(view(rows, true));
+    await user.click(screen.getByRole("button", { name: "View Thread a" }));
+    expect(open).toHaveBeenCalledWith(rows[0]);
+    expect(fallback).not.toHaveBeenCalled();
+    open.mockReturnValueOnce(false);
+    await user.click(screen.getByRole("button", { name: "View Thread a" }));
+    expect(fallback).toHaveBeenLastCalledWith("a", "a");
+    open.mockClear();
+    await user.click(screen.getByRole("button", { name: "Reply to Thread a" }));
+    expect(open).not.toHaveBeenCalled();
+    expect(fallback).toHaveBeenLastCalledWith("a", "a", "reply");
+    await user.click(
+      screen.getByRole("button", { name: "View Thread unmatched" }),
+    );
+    expect(open).not.toHaveBeenCalled();
+    expect(fallback).toHaveBeenLastCalledWith("unmatched", "unmatched");
   } finally {
     owner.dispose();
     HTMLElement.prototype.showPopover = showPopover;

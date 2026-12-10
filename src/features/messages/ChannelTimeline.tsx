@@ -2924,7 +2924,11 @@ function Timeline({
               }
               setExpandedActivity(next);
             };
-            const renderMessage = (row: ChannelMessage, inside = false) => {
+            const renderMessage = (
+              row: ChannelMessage,
+              inside = false,
+              openThread = onOpenThread,
+            ) => {
               return (
                 <MessageRow
                   representedAgents={stableActivity.agents(
@@ -2970,7 +2974,7 @@ function Timeline({
                   media={queries.media}
                   onOpenLink={onOpenLink}
                   canOpenLink={canOpenLink}
-                  onOpenThread={onOpenThread}
+                  onOpenThread={openThread}
                   startsThreads={startsThreads}
                   {...(onOpenMediaReview ? { onOpenMediaReview } : {})}
                   retry={queries.outbox?.retry}
@@ -3085,7 +3089,9 @@ function Timeline({
                           readingPositioned(element);
                           return measured;
                         }}
-                        renderHistory={(entry) => renderMessage(entry, true)}
+                        renderHistory={(entry, openThread) =>
+                          renderMessage(entry, true, openThread)
+                        }
                         onOpenThread={onOpenThread}
                         previousId={previousRow?.id}
                         nextId={nextRow?.id}
