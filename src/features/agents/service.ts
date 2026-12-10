@@ -843,7 +843,7 @@ export class AgentsService extends Service implements Agents {
   private readonly sourceTails = new Map<string, Promise<void>>();
   private readonly listeners = new Set<() => void>();
   private readonly firstAgentListeners = new Set<
-    (scope: string, pubkey: string) => void
+    (scope: string, pubkey: string) => boolean | undefined
   >();
   private requests: readonly AgentCreationRequest[] = [];
   private updates: readonly AgentUpdateRequest[] = [];
@@ -3761,7 +3761,7 @@ export class AgentsService extends Service implements Agents {
       })
       .catch((reason) => {
         const adopted = adoption(reason);
-        if (adopted) this.firstAgentIs(binding.scope, adopted.pubkey);
+        if (adopted) this.greetingSaved(binding.scope, adopted.pubkey);
         throw adopted ?? reason;
       });
     this.assertNewKey(pubkey, binding);
@@ -3870,12 +3870,26 @@ export class AgentsService extends Service implements Agents {
       this.setUp(pubkey, hold, true, replaced),
     );
   }
-  onFirstAgent(listener: (scope: string, pubkey: string) => void) {
+  onFirstAgent(
+    listener: (scope: string, pubkey: string) => boolean | undefined,
+  ) {
     this.firstAgentListeners.add(listener);
     return () => void this.firstAgentListeners.delete(listener);
   }
+  /** Tells every listener, and whether each kept what it needs: one that
+   * answers false did not, so the agent's greeting would be lost. With no
+   * listener there is nothing to keep. */
   private firstAgentIs(scope: string, pubkey: string) {
-    for (const listener of this.firstAgentListeners) listener(scope, pubkey);
+    let kept = true;
+    for (const listener of this.firstAgentListeners)
+      if (listener(scope, pubkey) === false) kept = false;
+    return kept;
+  }
+  private greetingSaved(scope: string, pubkey: string) {
+    if (!this.firstAgentIs(scope, pubkey))
+      throw new Error(
+        "This agent's greeting couldn't be saved here. Try again, or finish setup.",
+      );
   }
   /** Sets up the unfinished agent. A `resumed` one is first asked about
    * again at its provider, which may by now name another agent for it, or
@@ -3917,10 +3931,11 @@ export class AgentsService extends Service implements Agents {
             "Your agent from another device isn’t available yet. Try again.",
           );
       }
+      // Before the lost setup goes, so a failure leaves it to finish again.
+      if (setup?.firstAgent) this.greetingSaved(binding.scope, winner.pubkey);
       await this.writeUnfinished(
         this.unfinished.filter((entry) => entry.pubkey !== lost),
       );
-      if (setup?.firstAgent) this.firstAgentIs(binding.scope, winner.pubkey);
       throw winner;
     };
     const replay = async () => {
@@ -3977,9 +3992,10 @@ export class AgentsService extends Service implements Agents {
       await attest();
     }
     const live = setup;
-    // Recorded before the setup shows as finished or its record goes, so a
-    // failure or exit from here on can't lose the greeting it is owed.
-    if (live.firstAgent) this.firstAgentIs(binding.scope, live.pubkey);
+    // Saved before the setup shows as finished or its record goes, so a
+    // failure or exit from here on can't lose the greeting it is owed. The
+    // agent is made and activated: only finishing it waits for a retry.
+    if (live.firstAgent) this.greetingSaved(binding.scope, live.pubkey);
     // Live at its provider, it no longer offers what a failed Delete did.
     this.strand(binding.scope, live.pubkey);
     const { picture } = live;

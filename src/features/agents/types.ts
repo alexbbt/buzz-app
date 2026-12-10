@@ -2051,8 +2051,11 @@ export type Agents = {
   finish(pubkey: string, replaced?: (pubkey: string) => void): Promise<Agent>;
   /** Hears the owner's first agent in the community with view `scope`, once
    * a setup made as their first ends on it: the agent it set up, or another
-   * device's it adopted. */
-  onFirstAgent(listener: (scope: string, pubkey: string) => void): () => void;
+   * device's it adopted. A listener answers false when it could not keep what
+   * it needs of that, which leaves the setup to finish again. */
+  onFirstAgent(
+    listener: (scope: string, pubkey: string) => boolean | undefined,
+  ): () => void;
   /** Identities earlier agent systems saved on this machine that are not
    * Agents yet, old Buzz's teams with all their members, and which of those
    * members are already in Yours. */

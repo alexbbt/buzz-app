@@ -127,6 +127,8 @@ import {
 import { saveOwnerSections } from "./prompt-sections";
 import { startingFolder } from "./conversation-folders";
 import { memoryStorage } from "./test-fakes";
+import { rememberFirstAgent } from "../../bundled/bestie/FirstAgentWelcome";
+import { readView } from "../../shared/view-state";
 import { SyncedTeams } from "./team-config";
 import { TEAM_MOVES_KEY, TeamMoves } from "./team-migration";
 import { NoTeamChannel, type TeamSent } from "./team-ops";
@@ -30785,4 +30787,175 @@ it("gives channel templates saved teams on a host without native agents", async 
   });
   await service.removeTeam("crew");
   expect(service.local()).toMatchObject({ status: "unavailable", teams: [] });
+});
+
+describe("a first agent's greeting marker, saved by the Bestie listener", () => {
+  const winner = "9".repeat(64);
+  const scope = `https://relay.example.test:${viewer}`;
+  const markers = ["bestie-first-agent.v1", "bestie-provider-welcome.v1"];
+  const unfinishedEntries = (storage: ReturnType<typeof memoryStorage>) =>
+    JSON.parse(storage.getItem("buzz.agents.unfinished.v1") ?? "{}").agents;
+  const browserStorage = () => {
+    const saved = new Map<string, string>();
+    const failing: string[] = [];
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (failing.some((part) => key.includes(part)))
+          throw new Error("quota");
+        saved.set(key, value);
+      },
+      removeItem: (key: string) => saved.delete(key),
+      key: (index: number) => [...saved.keys()][index] ?? null,
+      get length() {
+        return saved.size;
+      },
+    });
+    return failing;
+  };
+  afterEach(() => vi.unstubAllGlobals());
+  const process = async (storage: ReturnType<typeof memoryStorage>) => {
+    const h = await setup({ storage });
+    const hosted = cloud();
+    h.plugin.agents.register(hosted.type);
+    h.service.onFirstAgent(rememberFirstAgent);
+    return { ...h, ...hosted };
+  };
+  const greets = (agent: string) =>
+    readView(scope, `bestie-provider-welcome.v1:${agent}`, false);
+  const receipt = (agent: string) =>
+    readView(scope, `bestie-first-agent.v1:${agent}`, null);
+
+  it.each(markers)(
+    "keeps a first agent's setup to finish, without registering again, when its %s marker can't be saved",
+    async (marker) => {
+      const failing = browserStorage();
+      failing.push(marker);
+      const storage = memoryStorage();
+      const before = await process(storage);
+      await expect(
+        before.service.create({
+          type: "example/cloud",
+          name: "My agent",
+          firstAgent: true,
+        }),
+      ).rejects.toThrow("greeting");
+      expect(before.remote.provision).toHaveBeenCalledOnce();
+      expect(before.remote.activate).toHaveBeenCalledOnce();
+      expect(records.publish).not.toHaveBeenCalled();
+      expect(unfinishedEntries(storage)).toEqual([
+        expect.objectContaining({ pubkey: hostedKey, firstAgent: true }),
+      ]);
+
+      failing.length = 0;
+      const after = await process(storage);
+      after.remote.reregister.mockResolvedValue({ pubkey: hostedKey });
+      await vi.waitFor(() =>
+        expect(after.service.find(hostedKey)?.unfinished).toBe(true),
+      );
+      const agent = await after.service.finish(hostedKey);
+      expect(agent.pubkey).toBe(hostedKey);
+      expect(after.remote.provision).not.toHaveBeenCalled();
+      expect(greets(hostedKey)).toBe(true);
+      expect(receipt(hostedKey)).not.toBeNull();
+      expect(unfinishedEntries(storage)).toEqual([]);
+    },
+  );
+
+  it.each(markers)(
+    "keeps a setup that lost the reservation to finish, without registering again, when the winner's %s marker can't be saved",
+    async (marker) => {
+      const failing = browserStorage();
+      const storage = memoryStorage();
+      const before = await process(storage);
+      before.remote.activate.mockRejectedValueOnce(new Error("offline"));
+      await expect(
+        before.service.create({
+          type: "example/cloud",
+          name: "My agent",
+          firstAgent: true,
+        }),
+      ).rejects.toThrow("offline");
+
+      failing.push(marker);
+      const during = await process(storage);
+      during.choosable.push(winner);
+      during.remote.reregister.mockRejectedValue(
+        new AdoptExistingAgent(winner),
+      );
+      await vi.waitFor(() =>
+        expect(during.service.find(hostedKey)?.unfinished).toBe(true),
+      );
+      await expect(during.service.finish(hostedKey)).rejects.toThrow(
+        "greeting",
+      );
+      expect(unfinishedEntries(storage)).toEqual([
+        expect.objectContaining({ pubkey: hostedKey }),
+      ]);
+
+      failing.length = 0;
+      const after = await process(storage);
+      after.choosable.push(winner);
+      after.remote.reregister.mockRejectedValue(new AdoptExistingAgent(winner));
+      await vi.waitFor(() =>
+        expect(after.service.find(hostedKey)?.unfinished).toBe(true),
+      );
+      await expect(after.service.finish(hostedKey)).rejects.toMatchObject({
+        pubkey: winner,
+      });
+      expect(greets(winner)).toBe(true);
+      expect(receipt(winner)).not.toBeNull();
+      expect(unfinishedEntries(storage)).toEqual([]);
+      for (const h of [during, after])
+        expect(h.remote.provision).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(markers)(
+    "has the provider's winner adopted only once its %s marker is saved, on a retry after a restart",
+    async (marker) => {
+      const failing = browserStorage();
+      failing.push(marker);
+      const storage = memoryStorage();
+      const before = await process(storage);
+      before.remote.provision.mockRejectedValueOnce(
+        new AdoptExistingAgent(winner),
+      );
+      await expect(
+        before.service.create({
+          type: "example/cloud",
+          name: "My agent",
+          firstAgent: true,
+        }),
+      ).rejects.toThrow("greeting");
+
+      failing.length = 0;
+      const after = await process(storage);
+      after.remote.provision.mockRejectedValueOnce(
+        new AdoptExistingAgent(winner),
+      );
+      await expect(
+        after.service.create({
+          type: "example/cloud",
+          name: "My agent",
+          firstAgent: true,
+        }),
+      ).rejects.toMatchObject({ pubkey: winner });
+      expect(greets(winner)).toBe(true);
+      expect(receipt(winner)).not.toBeNull();
+    },
+  );
+
+  it("completes a first agent's setup where no Bestie listener is registered", async () => {
+    const h = await setup({ storage: memoryStorage() });
+    const hosted = cloud();
+    h.plugin.agents.register(hosted.type);
+    const agent = await h.service.create({
+      type: "example/cloud",
+      name: "My agent",
+      firstAgent: true,
+    });
+    expect(agent.pubkey).toBe(hostedKey);
+    expect(agent.unfinished).toBeUndefined();
+  });
 });
