@@ -278,11 +278,21 @@ export function SidebarCardResize({
   }, [action]);
   const apply = useCallback(
     (rows: HTMLElement, size: number | undefined, glide = false) => {
+      // A hidden window (on another Space, or minimized) draws nothing and
+      // holds its transitions until it shows again, so a change made while
+      // it was away would glide in front of the person as it comes back.
+      // It lands at once instead.
+      const unseen = document.visibilityState === "hidden";
+      if (unseen) rows.style.transition = "none";
       // A glide that leaves the open conversation past the edge pins it once
       // the edge lands, then settles again.
-      const next = clip(rows, size, glide, () => {
+      const next = clip(rows, size, glide && !unseen, () => {
         if (rows.isConnected && !stop.current) apply(rows, saved.current);
       });
+      if (unseen) {
+        void rows.offsetHeight;
+        rows.style.removeProperty("transition");
+      }
       // What the default would hide, after tiles round up to fill a line.
       const ends = stops(rows);
       setTrims(ends.length - shownAt(ends, DEFAULT_SIZE));
@@ -370,6 +380,10 @@ export function SidebarCardResize({
     let frame: number | undefined;
     let pending = false;
     const schedule = () => {
+      // A hidden window draws no frames until it shows again, so what changed
+      // while it was away (unread read elsewhere, rows sorting) would only
+      // land, and glide, as it comes back. Settle now instead.
+      if (document.visibilityState === "hidden") return settleNow();
       if (pending) return;
       pending = true;
       frame = requestAnimationFrame(() => {
@@ -377,6 +391,17 @@ export function SidebarCardResize({
         update();
       });
     };
+    const settleNow = () => {
+      if (pending && frame !== undefined) cancelAnimationFrame(frame);
+      pending = false;
+      update();
+    };
+    // A frame still waiting as the window hides would only draw once it
+    // shows again.
+    const hiding = () => {
+      if (pending && document.visibilityState === "hidden") settleNow();
+    };
+    document.addEventListener("visibilitychange", hiding);
     // A row, or a row's needs-you marker, arriving or leaving.
     const matters = (node: Node) =>
       node instanceof Element &&
@@ -409,6 +434,7 @@ export function SidebarCardResize({
     update();
     return () => {
       if (pending && frame !== undefined) cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", hiding);
       added.disconnect();
       sized?.disconnect();
     };

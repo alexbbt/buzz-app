@@ -393,6 +393,34 @@ it("leaves out a conversation on its way out", async () => {
   expect(screen.queryByRole("button", { name: /unread/ })).toBeNull();
 });
 
+it("settles what changed while the window was hidden before it shows again", async () => {
+  const { rerender } = render(
+    <Card rows={7} marks={{ 4: "mention", 5: "dm", 6: "mention" }} />,
+  );
+  const list = layOut();
+  const grip = screen.getByRole("separator", { name: "Resize Work" });
+  for (const _ of [1, 2, 3]) fireEvent.keyDown(grip, { key: "ArrowUp" });
+  expect(
+    screen.getByRole("button", { name: "3 more unread in Work" }),
+  ).toBeInTheDocument();
+  // The window goes to another Space: it draws no frames until it's back.
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => {
+    frames.push(run);
+    return frames.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  // Meanwhile two of them are read elsewhere.
+  rerender(<Card rows={7} marks={{ 4: "mention" }} />);
+  await act(async () => {});
+  // The card already shows where it lands, so nothing moves as it returns.
+  expect(
+    screen.getByRole("button", { name: "1 more unread in Work" }),
+  ).toBeInTheDocument();
+  expect(list.style.maxHeight).toBe(`${4 * ROW}px`);
+});
+
 it("never counts a muted conversation past the edge", () => {
   render(<Card rows={5} marks={{ 3: "muted", 4: "dm" }} />);
   layOut();
