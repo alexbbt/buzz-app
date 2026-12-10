@@ -2088,6 +2088,7 @@ function dropFiles(
 async function mountUploadComposer(
   options: {
     threadRootId?: string;
+    allowChannelBroadcast?: boolean;
     sourceRootId?: string;
     sourceMessages?: boolean;
     sourcePrivacy?: "private" | "dm" | "solo" | "public";
@@ -2209,7 +2210,9 @@ async function mountUploadComposer(
                                     ["t", "stream"],
                                     ["t", "buzz.solo"],
                                   ]
-                                : [],
+                                : options.allowChannelBroadcast
+                                  ? [["t", "stream"]]
+                                  : [],
                         ),
                   ]
                 : [],
@@ -2260,6 +2263,7 @@ async function mountUploadComposer(
         mediaTargetUrl={options.mediaTargetUrl}
         defaultMention={options.defaultMention}
         requireMention={options.requireMention}
+        allowChannelBroadcast={options.allowChannelBroadcast ?? false}
         {...(options.extensions ? { extensions: options.extensions } : {})}
         {...(options.threadRootId
           ? { threadRootId: options.threadRootId }
@@ -3374,6 +3378,135 @@ it("does not overwrite a later local edit when a background upload fails", async
   ).toBeNull();
   expect(h.publish).not.toHaveBeenCalled();
 });
+
+const uploadThreadRoot = "b".repeat(64);
+const uploadBroadcastChoice = () =>
+  screen.getByRole("checkbox", { name: "Also send to #General" });
+
+async function startThreadUpload(broadcast: boolean) {
+  const h = await mountUploadComposer({
+    threadRootId: uploadThreadRoot,
+    allowChannelBroadcast: true,
+  });
+  attachByPaste(h.input(), attachmentFile("original.txt"));
+  await userEvent.type(h.input(), "original caption");
+  if (broadcast) await userEvent.click(uploadBroadcastChoice());
+  fireEvent.click(h.send());
+  await waitFor(() => expect(h.uploadCalls).toHaveLength(1));
+  expect(h.input()).toHaveValue("");
+  expect(h.sign).not.toHaveBeenCalled();
+  return h;
+}
+
+it.each([false, true])(
+  "keeps the follow-up's own channel choice (%s) when the first thread upload fails",
+  async (broadcast) => {
+    const h = await startThreadUpload(true);
+    await userEvent.type(h.input(), "later work");
+    if (broadcast) await userEvent.click(uploadBroadcastChoice());
+    await act(async () =>
+      h.uploadCalls[0]?.result.reject(new Error("offline")),
+    );
+    expect(h.input()).toHaveValue("later work");
+    expect(
+      await screen.findByRole("button", { name: "Retry failed send recovery" }),
+    ).toBeVisible();
+    expect(h.publish).not.toHaveBeenCalled();
+    fireEvent.click(h.send());
+    await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
+    const sent = h.publish.mock.calls[0]?.[0];
+    expect(sent?.content).toBe("later work");
+    expect(sent?.tags).toContainEqual(["e", uploadThreadRoot, "", "reply"]);
+    expect(sent?.tags.filter(([name]) => name === "broadcast")).toEqual(
+      broadcast ? [["broadcast", "1"]] : [],
+    );
+  },
+);
+
+it("keeps a new checkmark when the first thread upload publishes", async () => {
+  const h = await startThreadUpload(true);
+  expect(uploadBroadcastChoice()).not.toBeChecked();
+  expect(uploadBroadcastChoice()).toBeEnabled();
+  await userEvent.type(h.input(), "later work");
+  await userEvent.click(uploadBroadcastChoice());
+  expect(uploadBroadcastChoice()).toBeChecked();
+  expect(h.send()).toBeDisabled();
+
+  await act(async () =>
+    h.uploadCalls[0]?.result.resolve(uploadDescriptor("original.txt")),
+  );
+  await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
+  await waitFor(() => expect(h.send()).toBeEnabled());
+  expect(h.input()).toHaveValue("later work");
+  expect(uploadBroadcastChoice()).toBeChecked();
+  fireEvent.click(h.send());
+  await waitFor(() => expect(h.publish).toHaveBeenCalledTimes(2));
+  const [first, second] = h.publish.mock.calls.map(([event]) => event);
+  expect(first?.content).toContain("original caption\n\n[original.txt]");
+  expect(second?.content).toBe("later work");
+  expect(first?.id).not.toBe(second?.id);
+  for (const event of [first, second]) {
+    expect(event?.tags).toContainEqual(["e", uploadThreadRoot, "", "reply"]);
+    expect(event?.tags).toContainEqual(["broadcast", "1"]);
+  }
+});
+
+it.each([
+  { broadcast: true, view: "mounted" },
+  { broadcast: true, view: "hidden" },
+  { broadcast: true, view: "remounted" },
+  { broadcast: false, view: "mounted" },
+])(
+  "restores a thread upload's channel choice on file Retry ($broadcast, $view)",
+  async ({ broadcast, view }) => {
+    const h = await startThreadUpload(broadcast);
+    const composer = () => (
+      <MessageComposer
+        session={h.owner.session}
+        scope={h.scope}
+        channelId="channel"
+        channelName="General"
+        threadRootId={uploadThreadRoot}
+        allowChannelBroadcast
+      />
+    );
+    if (view === "remounted") h.rerender(null);
+    if (view === "hidden") h.present(false);
+    await act(async () =>
+      h.uploadCalls[0]?.result.reject(new Error("offline")),
+    );
+    if (view === "remounted") h.rerender(composer());
+    if (view === "hidden") h.present(true);
+    await waitFor(() => expect(h.input()).toHaveValue("original caption"));
+    const retry = await screen.findByRole("button", {
+      name: "Retry original.txt",
+    });
+    expect(h.sign).not.toHaveBeenCalled();
+    await userEvent.click(retry);
+    await waitFor(() => expect(h.uploadCalls).toHaveLength(2));
+    const uploaded = uploadDescriptor("original.txt");
+    await act(async () => h.uploadCalls[1]?.result.resolve(uploaded));
+    await waitFor(() => expect(h.send()).toBeEnabled());
+    fireEvent.click(h.send());
+    await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
+    const sent = h.publish.mock.calls[0]?.[0];
+    expect(sent?.content).toBe(
+      `original caption\n\n[original.txt](<${uploaded.url}>)`,
+    );
+    expect(sent?.tags).toContainEqual(["e", uploadThreadRoot, "", "reply"]);
+    expect(sent?.tags).toContainEqual([
+      "imeta",
+      `url ${uploaded.url}`,
+      "m text/plain",
+      "size 5",
+      `x ${uploaded.sha256}`,
+      "filename original.txt",
+    ]);
+    expect(sent?.tags.filter(([name]) => name === "broadcast")).toEqual(
+      broadcast ? [["broadcast", "1"]] : [],
+    );
+  },
+);
 
 it("reconciles failed-cleanup recovery after remount before stale cleanup can overwrite the caption", async () => {
   const h = await mountUploadComposer();

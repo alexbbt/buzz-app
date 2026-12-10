@@ -313,6 +313,7 @@ const acceptedDrafts = new WeakMap<
 type RecoveredSend = {
   draft: MentionDraft;
   picks?: DraftPicks;
+  broadcast: boolean;
   preparationError?: unknown;
 };
 const recoveryListeners = new WeakMap<
@@ -320,7 +321,7 @@ const recoveryListeners = new WeakMap<
   Map<string, Set<(recovered: RecoveredSend) => void>>
 >();
 // A recovery that no mounted composer consumed replays on remount. Only the
-// unpersisted parts need it: the pick snapshot and a preparation failure. The
+// unpersisted parts need it: the picks, destination and preparation failure. The
 // saved draft and attachment store remain the owners of the recovered content.
 const missedRecovery = new WeakMap<
   ComposerSession,
@@ -2263,19 +2264,18 @@ function Composer({
     broadcastChannel && `Also send to #${broadcastChannel}`;
   // A marked reply to another reply has depth > 1 and won't appear in the
   // relay's channel window even with the broadcast tag.
-  const canBroadcastReply =
+  const broadcastEligible =
     !!broadcastChannel &&
     !!threadRootId &&
     (!replyParentId || replyParentId === threadRootId) &&
-    active &&
-    shown &&
     !disabled &&
     !replyHeld &&
     !!outbox?.supports(9);
+  const canBroadcastReply = broadcastEligible && active && shown;
   const [alsoSendToChannel, setAlsoSendToChannel] = useState(false);
   useEffect(() => {
-    if (!canBroadcastReply) setAlsoSendToChannel(false);
-  }, [canBroadcastReply]);
+    if (!broadcastEligible) setAlsoSendToChannel(false);
+  }, [broadcastEligible]);
   const emojiCatalog = useSyncExternalStore(
     session.emoji.subscribe,
     session.emoji.snapshot,
@@ -2338,12 +2338,15 @@ function Composer({
       (raw === removed || draftWasRetired(scope, draftKey, raw, cursor))
     );
   }
-  // Message-local picks return with their recovered draft. Solo preferences
-  // remain the chat's current choices, including edits made during an upload.
+  function restoreRecoveredOptions(recovered: RecoveredSend) {
+    // Message-local options return with their recovered draft. Solo picks
+    // remain the chat's current choices, including edits made during an upload.
+    if (!stickyPicks) setPicks(recovered.picks ?? {});
+    setAlsoSendToChannel(broadcastEligible && recovered.broadcast);
+  }
   const reconcileDraft = useEffectEvent(
     (
-      restored?: MentionDraft,
-      recoveredPicks?: DraftPicks,
+      recovered?: RecoveredSend,
       deletedRevision?: string,
       // The draft was hidden until now, behind a message edit.
       hidden = false,
@@ -2370,24 +2373,25 @@ function Composer({
         if (current !== undefined) {
           setAccepted(undefined);
           loadSaved(current);
-          if (!stickyPicks && restored && current === JSON.stringify(restored))
-            setPicks(recoveredPicks ?? {});
+          if (recovered && current === JSON.stringify(recovered.draft))
+            restoreRecoveredOptions(recovered);
         }
         return;
       }
       const current = viewRevision(scope, draftKey);
       if (current === undefined) return;
+      const recovering =
+        recovered && current === JSON.stringify(recovered.draft);
       if (visibleDraftWasRetired(current, deletedRevision)) {
         loadSaved(current);
+        if (recovering) restoreRecoveredOptions(recovered);
         return;
       }
       diagnose("reconcile", revision.current, current);
-      const recovering = !!restored && current === JSON.stringify(restored);
       if (current === revision.current) {
         // The storage listener usually loads the recovered revision before
         // its notification arrives.
-        if (!stickyPicks && recovering && !dirty.current)
-          setPicks(recoveredPicks ?? {});
+        if (recovering && !dirty.current) restoreRecoveredOptions(recovered);
         return;
       }
       const empty =
@@ -2427,7 +2431,7 @@ function Composer({
         }
         return;
       } else loadSaved(current);
-      if (!stickyPicks && recovering) setPicks(recoveredPicks ?? {});
+      if (recovering) restoreRecoveredOptions(recovered);
     },
   );
   const editingDraft = !!editing.target || !!replacing;
@@ -2440,7 +2444,6 @@ function Composer({
       (_key, removed) =>
         reconcileDraft(
           undefined,
-          undefined,
           removed?.find(({ key }) => key === draftKey)?.revision,
         ),
       draftKey,
@@ -2449,8 +2452,7 @@ function Composer({
     // The draft restored on leaving an edit was hidden throughout it, so a
     // fully saved one follows wherever focus lands afterwards.
     reconcileDraft(
-      deferredRecovery.current?.draft,
-      deferredRecovery.current?.picks,
+      deferredRecovery.current,
       undefined,
       wasEditing.current && !editingDraft,
     );
@@ -2465,7 +2467,7 @@ function Composer({
   const receiveRecovery = useEffectEvent((recovered: RecoveredSend) => {
     const hidden = editing.target || replacingRef.current;
     if (hidden) deferredRecovery.current = recovered;
-    reconcileDraft(recovered.draft, recovered.picks);
+    reconcileDraft(recovered);
     if (!hidden) {
       takeMissedRecovery(session, recoveryKey);
       setError(errorForRecovery(recovered.preparationError));
@@ -4578,7 +4580,6 @@ function Composer({
             // Report a synchronous publication before the new row can render.
             const result = publish(uploaded);
             const sent = typeof result === "string" ? result : await result;
-            if (broadcast && live.current) setAlsoSendToChannel(false);
             if (sent) answered(sent);
             if (sent && live.current) onSend?.(sent);
           },
@@ -4660,6 +4661,7 @@ function Composer({
             notifyRecovered(session, recoveryKey, {
               draft: captured,
               picks: capturedPicks,
+              broadcast,
               preparationError,
             });
             return true;
@@ -4704,7 +4706,7 @@ function Composer({
       )
         layerAddress?.dismiss(details);
       sendingStore.clear();
-      if (broadcast && !handedOff) setAlsoSendToChannel(false);
+      if (broadcast) setAlsoSendToChannel(false);
       completion.invalidate();
       clearMediaTime?.();
       const changed =
@@ -5595,7 +5597,7 @@ function Composer({
                 label={broadcastLabel}
                 aria-label={broadcastLabel}
                 checked={alsoSendToChannel}
-                disabled={editingDisabled || sendPending}
+                disabled={editingDisabled}
                 onCheckedChange={setAlsoSendToChannel}
               />
             )}
