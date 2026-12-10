@@ -234,7 +234,7 @@ export function AgentsPage({
   const [replaced, setReplaced] = useState<{ from: string; to: string }>();
   // Finish setup's failures, kept past its panel: a late one can land after
   // the owner chose another agent.
-  const [setupFailures, setSetupFailures] = useState<Record<string, string>>(
+  const [setupFailures, setSetupFailures] = useState<Record<string, unknown>>(
     {},
   );
   const [creating, setCreating] = useState(false);
@@ -779,11 +779,11 @@ export function AgentsPage({
           moved(from, to);
         }}
         onFinished={moved}
-        failure={setupFailures[panelKey(selected)] ?? ""}
-        onFailure={(text) =>
+        failure={setupFailures[panelKey(selected)]}
+        onFailure={(reason) =>
           setSetupFailures((prior) => ({
             ...prior,
-            [panelKey(selected)]: text,
+            [panelKey(selected)]: reason,
           }))
         }
         openSettings={openSettings}
@@ -1728,8 +1728,8 @@ function AgentPeek({
    * owner's first agent from another device. */
   onFinished(from: string, to: string): void;
   /** Finish setup's last failure, which outlives this panel. */
-  failure: string;
-  onFailure(text: string): void;
+  failure: unknown;
+  onFailure(reason: unknown): void;
   openSettings: ((section: string) => void) | undefined;
 }) {
   const [finishing, setFinishing] = useState(false);
@@ -1746,10 +1746,11 @@ function AgentPeek({
     } catch (reason) {
       if (reason instanceof AdoptExistingAgent)
         onFinished(current, reason.pubkey);
-      else onFailure(message(reason));
+      else onFailure(reason);
     }
     setFinishing(false);
   };
+  const SetupErrorAction = type?.SetupErrorAction;
   return (
     <div className={styles.sideBody}>
       <PeekIdentity
@@ -1786,9 +1787,15 @@ function AgentPeek({
           >
             Finish setup
           </Button>
-          {failure && (
+          {!!failure && (
             <p role="alert" className="m-0 text-body-sm text-danger">
-              {failure}
+              {message(failure)}
+              {SetupErrorAction && (
+                <>
+                  {" "}
+                  <SetupErrorAction error={failure} />
+                </>
+              )}
             </p>
           )}
           <AgentDelete agents={agents} agent={agent} onRemoved={onRemoved} />

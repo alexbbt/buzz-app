@@ -200,6 +200,7 @@ function setup(
       communities?: CommunityReader;
     },
     teams = [] as AgentsSnapshot["teams"],
+    setupErrorAction = undefined as RegisteredAgentType["SetupErrorAction"],
     linkTab = false,
   } = {},
 ) {
@@ -332,6 +333,7 @@ function setup(
           </>
         )
       : undefined,
+    SetupErrorAction: setupErrorAction,
     provider: echoProvider.contribution,
     tabs,
     Create: ({
@@ -3648,7 +3650,17 @@ it("shows an agent on another device read-only, and offers only Finish setup and
     unfinished: true,
     attention: {},
   };
-  const { agents } = setup([far, sky]);
+  const failure = new Error("Setup was refused");
+  const recover = vi.fn();
+  const { agents } = setup([far, sky], {
+    setupErrorAction: ({ error }) =>
+      error === failure ? (
+        <button type="button" onClick={recover}>
+          Manage credentials
+        </button>
+      ) : null,
+  });
+  vi.mocked(agents.finish).mockRejectedValueOnce(failure);
   const grid = screen.getByRole("grid", { name: "Agents" });
   expect(within(grid).getByText("On another device")).toBeInTheDocument();
   expect(within(grid).getByText("Setup unfinished")).toBeInTheDocument();
@@ -3671,6 +3683,12 @@ it("shows an agent on another device read-only, and offers only Finish setup and
   ).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Finish setup" }));
   expect(agents.finish).toHaveBeenCalledWith(sky.pubkey, expect.any(Function));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Setup was refused");
+  await user.click(
+    within(alert).getByRole("button", { name: "Manage credentials" }),
+  );
+  expect(recover).toHaveBeenCalledOnce();
   await user.dblClick(within(grid).getByText("Sky"));
   expect(screen.getByRole("grid")).toBeInTheDocument();
 });
