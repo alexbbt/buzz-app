@@ -902,6 +902,31 @@ it("gives up a welcome lookup the provider never answers once its signal aborts"
   expect(await outcome(lookup)).toBe("TimeoutError");
   expect(await outcome(enqueue)).toBe("TimeoutError");
 });
+it("keeps an aborted profile save pending until its HTTP write settles", async () => {
+  const h = await fixture();
+  let answer!: (value: HostResponse) => void;
+  vi.mocked(h.host.request).mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  const controller = new AbortController();
+  let settled = false;
+  const save = h.client
+    .updateProfile(
+      { pubkey: row.agent_pubkey, community: "wss://a", name: "Juniper" },
+      controller.signal,
+    )
+    .finally(() => {
+      settled = true;
+    });
+  await vi.waitFor(() => expect(h.host.request).toHaveBeenCalledOnce());
+  controller.abort();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(settled).toBe(false);
+  answer(response({}));
+  await expect(save).rejects.toThrow();
+});
 it("enqueues the owner's welcome and returns the claim the provider kept", async () => {
   const h = await fixture();
   const kept = {

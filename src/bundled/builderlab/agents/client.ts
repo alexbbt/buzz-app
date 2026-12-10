@@ -223,10 +223,14 @@ export function createAgentClient(
     if (response.status !== 401) return;
     throw Object.assign(new Error(UNAUTHORIZED), { status: 401 });
   }
+  /** Posts to Beekeeper. Only a request safe to repeat may `abandon` its
+   * answer when `signal` aborts; any other keeps its caller until the native
+   * write settles, so writes stay in order. */
   async function request(
     path: string,
     body: unknown,
     signal: AbortSignal,
+    abandon = false,
   ): Promise<Record<string, unknown>> {
     signal.throwIfAborted();
     const credential = await remoteCredential(
@@ -235,18 +239,16 @@ export function createAgentClient(
     );
     let response: HostResponse;
     try {
-      response = await abortable(
-        session.request(credential, {
-          path: `/v3/beekeeper/${path}`,
-          method: "POST",
-          headers: {
-            Accept: "application/json",
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(body),
-        }),
-        signal,
-      );
+      const sent = session.request(credential, {
+        path: `/v3/beekeeper/${path}`,
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+      response = await (abandon ? abortable(sent, signal) : sent);
     } catch {
       check(credential, signal);
       throw new BuilderlabUnavailable("Could not reach Builderlab. Try again.");
@@ -288,7 +290,7 @@ export function createAgentClient(
     return retryRead(
       (signal) => {
         check(credential, signal);
-        return request(path, body, signal);
+        return request(path, body, signal, true);
       },
       signal,
       isRetryableAgentRead,
@@ -707,6 +709,7 @@ export function createAgentClient(
           channel_id: welcome.channel,
         },
         signal,
+        true,
       );
       if (result.use_existing === true) throw existingAgent(result);
       return ownerWelcome(result);
