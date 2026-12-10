@@ -183,6 +183,7 @@ async function fixture({
   function dm(
     agent: string,
     id = agent === pollen ? pollenDM : agent === fizz ? fizzDM : libraryDM,
+    tags: readonly string[][] = [],
   ) {
     discovery.set(id, [
       metadata(
@@ -190,7 +191,7 @@ async function fixture({
         id,
         agent === pollen ? "Pollen" : agent === fizz ? "Fizz" : "Library only",
         undefined,
-        [["t", "dm"]],
+        [["t", "dm"], ...tags],
       ),
       roster(relayKey, id, [viewer.pubkey, badRoster ? libraryOnly : agent]),
     ]);
@@ -444,6 +445,7 @@ async function fixture({
   } as unknown as Agents;
   return {
     enqueue,
+    addDM: dm,
     setChannelList(next: ReturnType<typeof owner.session.channels.list>) {
       channelListOverride = next;
     },
@@ -615,6 +617,7 @@ it("shows the local welcome only at known history start and keeps real history i
 });
 
 describe("a first hosted agent", () => {
+  const welcomed = `bestie-owner-welcome.v1:${pollen}`;
   async function hostedFirst() {
     const f = await fixture({ hosted: true });
     rememberFirstAgent(f.scope, pollen);
@@ -650,6 +653,72 @@ describe("a first hosted agent", () => {
     await screen.findByRole("textbox", { name: "Message Pollen" });
     expect(f.enqueue).toHaveBeenCalledOnce();
   });
+
+  it("shows the older DM its provider claimed for this agent once it verifies", async () => {
+    const f = await hostedFirst();
+    const greetedDM = "44444444-4444-4444-8444-444444444444";
+    f.addDM(pollen, greetedDM, [["created_at", "1600000000"]]);
+    f.addDM(pollen, pollenDM, [["created_at", "1700000000"]]);
+    f.enqueue.mockResolvedValue({
+      agent: pollen,
+      channel: greetedDM,
+      state: "sent",
+    });
+    const user = userEvent.setup();
+    f.mount();
+    await waitFor(() =>
+      expect(f.enqueue).toHaveBeenCalledWith(
+        expect.objectContaining({ pubkey: pollen, channel: pollenDM }),
+      ),
+    );
+    await waitFor(() =>
+      expect(readView(f.scope, welcomed, null)).toBe(greetedDM),
+    );
+    await user.type(
+      await screen.findByRole("textbox", { name: "Message Pollen" }),
+      "Morning",
+    );
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() =>
+      expect(f.send).toHaveBeenCalledWith(greetedDM, "Morning", [], []),
+    );
+    cleanup();
+    f.mount();
+    await screen.findByRole("textbox", { name: "Message Pollen" });
+    expect(f.enqueue).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["archived", [["archived", "true"]]],
+    ["not verified here", undefined],
+  ])(
+    "keeps the current DM and asks again on a later visit while the claimed DM is %s",
+    async (_, tags) => {
+      const f = await hostedFirst();
+      const greetedDM = "44444444-4444-4444-8444-444444444444";
+      if (tags) f.addDM(pollen, greetedDM, tags);
+      f.enqueue.mockResolvedValue({
+        agent: pollen,
+        channel: greetedDM,
+        state: "sent",
+      });
+      const user = userEvent.setup();
+      f.mount();
+      await waitFor(() => expect(f.enqueue).toHaveBeenCalledOnce());
+      await user.type(
+        await screen.findByRole("textbox", { name: "Message Pollen" }),
+        "Morning",
+      );
+      await user.click(screen.getByRole("button", { name: "Send message" }));
+      await waitFor(() =>
+        expect(f.send).toHaveBeenCalledWith(pollenDM, "Morning", [], []),
+      );
+      expect(readView(f.scope, welcomed, null)).toBeNull();
+      cleanup();
+      f.mount();
+      await waitFor(() => expect(f.enqueue).toHaveBeenCalledTimes(2));
+    },
+  );
 
   it("moves to the agent another device already claimed", async () => {
     const f = await hostedFirst();

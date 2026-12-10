@@ -24,7 +24,7 @@ import {
   PanelHeader,
   PanelHeaderLabel,
 } from "../../shared/design-system/ui/PanelHeader";
-import { bestieChat } from "./chat";
+import { bestieChat, useWelcomedChat } from "./chat";
 import { BestieChooser } from "./BestieChooser";
 import { BestieConversation } from "./BestieConversation";
 
@@ -59,13 +59,14 @@ export function PinnedBestie({
     ? choices.selectable.find((choice) => choice.pubkey === saved)
     : undefined;
   const channels = useChannelRoster(session.channels);
+  const welcomed = useWelcomedChat(scope, saved);
   // Match promotion: incomplete discovery cannot strand a verified existing DM.
   // Only a selectable agent below may open a conversation that is missing.
   const channel =
     saved &&
     !choices.archives.archived.includes(saved) &&
     (agent || choices.status !== "ready" || !choices.complete)
-      ? bestieChat(channels.channels, viewer, saved)
+      ? bestieChat(channels.channels, viewer, saved, welcomed)
       : undefined;
   const identity = agent ?? known;
   const name = identity ? (identity.managedName ?? identity.name) : "Bestie";

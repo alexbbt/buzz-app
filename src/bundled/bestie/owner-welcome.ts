@@ -8,7 +8,7 @@ import {
   chooseDefaultAgent,
   savedAgentStore,
 } from "../../features/solo/default-agent";
-import { readView, writeView } from "../../shared/view-state";
+import { bestieChat, rememberWelcomedChat, welcomedChat } from "./chat";
 import { rememberFirstAgent } from "./FirstAgentWelcome";
 
 export type OwnerWelcome = NonNullable<RemoteAgentType["welcome"]>;
@@ -18,7 +18,6 @@ export const WELCOME_TIMEOUT_MS = 10_000;
 
 const REFRESH_ATTEMPTS = 3;
 const REFRESH_DELAY_MS = 1_000;
-const receiptKey = (agent: string) => `bestie-owner-welcome.v1:${agent}`;
 const attempted = new Set<string>();
 
 /** Whether `agent` is selectable after a fresh read of the account's agents,
@@ -59,9 +58,10 @@ export function holdBestie(
 
 /** Once the first hosted agent's verified DM `channel` is open, asks its
  * provider to greet the owner there, until this device has converged: the
- * claim names this agent, or names another, or the provider names the owner's
- * first agent from another device, and that agent is saved as Bestie instead. A
- * failure, or a claimed agent not yet available, is retried on a later visit. */
+ * claim names this agent in a DM verified here, which Bestie then shows, or
+ * names another agent, or the provider names the owner's first agent from
+ * another device, and that agent is saved as Bestie instead. A failure, or a
+ * claimed agent or DM not yet available, is retried on a later visit. */
 export function useOwnerWelcome({
   session,
   scope,
@@ -81,17 +81,13 @@ export function useOwnerWelcome({
   useEffect(() => {
     if (!welcome || !channel || !community) return;
     const id = JSON.stringify([scope, agent, channel]);
-    if (
-      attempted.has(id) ||
-      readView(scope, receiptKey(agent), null) === channel
-    )
-      return;
+    if (attempted.has(id) || welcomedChat(scope, agent) === channel) return;
     attempted.add(id);
     // A greeting can arrive even when its answer is lost, and rename it.
     followProviderName(scope, agent);
     const unchanged = holdBestie(session, scope, agent);
     void (async () => {
-      const { claimed, unclaimed } = await welcome
+      const { claimed, greeted, unclaimed } = await welcome
         .enqueue({
           pubkey: agent,
           community: wssOrigin(community),
@@ -99,16 +95,34 @@ export function useOwnerWelcome({
           signal: AbortSignal.timeout(WELCOME_TIMEOUT_MS),
         })
         .then(
-          (claim) => ({ claimed: claim.agent, unclaimed: false }),
+          (claim) => ({
+            claimed: claim.agent,
+            greeted: claim.agent === agent ? claim.channel : channel,
+            unclaimed: false,
+          }),
           (reason: unknown) => {
             const adopted = adoption(reason);
             if (!adopted) throw reason;
-            return { claimed: adopted.pubkey, unclaimed: true };
+            return {
+              claimed: adopted.pubkey,
+              greeted: channel,
+              unclaimed: true,
+            };
           },
         );
-      // Done once this device converged on the claimed or first agent.
+      // Done once this device converged on the claimed DM or first agent.
       // Otherwise a later visit asks again: the provider keeps one claim, so
       // repeating is safe.
+      if (
+        greeted !== channel &&
+        bestieChat(
+          session.channels.list().channels,
+          session.viewer,
+          agent,
+          greeted,
+        )?.id !== greeted
+      )
+        throw new Error("The greeted DM isn't available here yet.");
       if (claimed !== agent) {
         followProviderName(scope, claimed);
         if (!(await selectableAfterRefresh(session, claimed)))
@@ -119,7 +133,7 @@ export function useOwnerWelcome({
         if (unclaimed) rememberFirstAgent(scope, claimed);
         await chooseDefaultAgent(session, scope, claimed);
       }
-      writeView(scope, receiptKey(agent), channel);
+      rememberWelcomedChat(scope, agent, greeted);
     })().catch(() => attempted.delete(id));
   }, [session, scope, community, agent, channel, welcome]);
 }
