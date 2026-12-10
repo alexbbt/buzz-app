@@ -188,7 +188,9 @@ export function ProfileButton({
     roster?.state === "verified" &&
     (liveStatus === "connected" || liveStatus === "unavailable");
   const readFederated = () => session?.live.snapshot()?.federated === true;
-  const federated = useSyncExternalStore(
+  // Re-renders when the socket's admission changes; each check reads it live,
+  // so a renewal that clears it stops a write already queued.
+  useSyncExternalStore(
     session?.live.subscribe ?? noSubscription,
     readFederated,
     readFederated,
@@ -201,7 +203,7 @@ export function ProfileButton({
     if (
       !viewer ||
       !selected ||
-      !federated ||
+      !readFederated() ||
       !profiles?.verifiedEvidence?.()?.checked.has(viewer)
     )
       return undefined;

@@ -864,7 +864,15 @@ it("refreshes the viewer through the real session after roster setup, not a stal
   };
   const inspect = vi
     .spyOn(communityApi, "inspectProfile")
-    .mockResolvedValue(strong);
+    .mockResolvedValueOnce(strong)
+    // The write landed: the relay's head now carries the zone.
+    .mockResolvedValue({
+      ...strong,
+      existing: {
+        ...strong.existing,
+        tz: new Intl.DateTimeFormat().resolvedOptions().timeZone,
+      },
+    });
   const connection = {
     viewer: viewer.pubkey,
     status: "ready",
@@ -982,7 +990,9 @@ it("refreshes the viewer through the real session after roster setup, not a stal
         false,
       ),
     );
-    expect(inspect).toHaveBeenCalledExactlyOnceWith(
+    // A strong read before the write, and one confirming what landed.
+    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(inspect).toHaveBeenCalledWith(
       "https://community.test",
       connection.session,
     );

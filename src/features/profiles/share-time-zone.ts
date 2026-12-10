@@ -277,6 +277,10 @@ async function attemptReconcile(
     );
     trackBackgroundProfileWrite(communities, write);
     await write;
+    // An accepted duplicate may be a write that lost: settle only what landed.
+    const landed = await inspect();
+    if (synced && !carriesVerifiedName(landed.existing, synced)) return false;
+    if (next.tz && landed.existing.tz !== zone) return false;
     if (synced) renamed.add(key);
     if (next.tz) {
       pairs.add(key);

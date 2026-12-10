@@ -41,11 +41,32 @@ function share(
     strong?: () => Promise<EventData[]>;
   } = {},
 ) {
-  const publish = vi.fn(async () => {});
+  // The relay's head after a write: what the writer would sign.
+  let landed: EventData | undefined;
+  const publish = vi.fn(
+    async (
+      written: PersonalProfile,
+      existing: Record<string, unknown>,
+      handle?: string,
+      after?: number,
+    ) => {
+      landed = profile(
+        viewer,
+        {
+          ...existing,
+          name: handle ?? written.name,
+          display_name: written.name,
+        },
+        signedAfter(after),
+      );
+    },
+  );
   const { strong = () => events, ...rest } = options;
   const inspect = vi.fn(async () =>
     profileFromEvent(
-      (await strong()).reduce<EventData | undefined>(newer, undefined),
+      [...(await strong()), ...(landed ? [landed] : [])].reduce<
+        EventData | undefined
+      >(newer, undefined),
     ),
   );
   return {
@@ -129,7 +150,8 @@ it("publishes the strong read, not a lagging background read", async () => {
     },
   );
   expect(await shared).toBe(true);
-  expect(inspect).toHaveBeenCalledOnce();
+  // Once before the write and once to confirm it landed.
+  expect(inspect).toHaveBeenCalledTimes(2);
   expect(publish).toHaveBeenCalledWith(
     { name: "Mic", picture: "", about: "New bio" },
     {
@@ -239,7 +261,11 @@ it("lets a save wait for a write it has handed to the writer", async () => {
     Promise.resolve([profile(viewer, { name: "Mic" })]),
     { communities },
   );
-  publish.mockImplementation(() => held);
+  const write = publish.getMockImplementation();
+  publish.mockImplementation(async (...args) => {
+    await held;
+    return write?.(...args);
+  });
   await vi.waitFor(() => expect(publish).toHaveBeenCalled());
   let settled = false;
   void backgroundProfileWrites(communities)?.then(() => (settled = true));
@@ -248,6 +274,15 @@ it("lets a save wait for a write it has handed to the writer", async () => {
   release();
   expect(await shared).toBe(true);
   await vi.waitFor(() => expect(settled).toBe(true));
+});
+
+it("leaves the zone unsettled when an accepted write did not land", async () => {
+  // An accepted duplicate can be a write that lost to a newer head.
+  const lost = share(Promise.resolve([profile(viewer, { name: "Mic" })]));
+  lost.publish.mockImplementation(async () => {});
+  expect(await lost.shared).toBe(false);
+  const next = share(Promise.resolve([profile(viewer, { name: "Mic" })]));
+  expect(await next.shared).toBe(true);
 });
 
 it("never creates a profile", async () => {
