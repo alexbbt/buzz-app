@@ -3463,7 +3463,21 @@ class Tools {
                 strongest(candidate) < NAME_WEIGHT.displayName,
             )
           : matches[0];
-        return { name, found: name ? bestNamed(byName.get(name)) : [] };
+        const found = name ? bestNamed(byName.get(name)) : [];
+        // A longer name someone gave themselves must not take a verified
+        // display or full name that also reads here: whoever wrote it most
+        // likely meant the verified person.
+        const captured =
+          name && strongest(name) >= NAME_WEIGHT.displayName
+            ? matches.find(
+                (candidate) =>
+                  strongest(candidate) < NAME_WEIGHT.displayName &&
+                  bestNamed(byName.get(candidate)).some(
+                    (key) => !found.includes(key),
+                  ),
+              )
+            : undefined;
+        return { name, found, captured };
       };
       for (const start of tags) {
         const at = start + 1;
@@ -3478,7 +3492,17 @@ class Tools {
           named.set(key, `@${prose.slice(at, at + qualified[0].length)}`);
           continue;
         }
-        const { name, found } = resolve(rest);
+        const { name, found, captured } = resolve(rest);
+        if (captured) {
+          const written = prose.slice(at, at + captured.length);
+          throw new Error(
+            `${quoted(`@${prose.slice(at, at + (name ?? "").length)}`)} would tag a name someone gave themselves, not the verified ${quoted(written)}. ${bestNamed(
+              byName.get(captured),
+            )
+              .map((key) => `Write @${written} (${key}) to tag them`)
+              .join("; ")}. Nothing was posted.`,
+          );
+        }
         if (found.length === 1) {
           keys.add(found[0] as string);
           named.set(

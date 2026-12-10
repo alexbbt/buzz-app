@@ -894,6 +894,53 @@ it("tags a verified handle over a longer name someone gave themselves", async ()
   expect(tags).not.toContainEqual(["p", mallory]);
 });
 
+it.each(["Kai Rivers,", "Kai Rivers Jr"])(
+  "refuses a longer name %s that would take a verified display name",
+  async (captor) => {
+    const relay = keypair();
+    const [kai, mallory] = [keypair().pubkey, keypair().pubkey];
+    const { client, published } = fake([
+      event({
+        kind: 39002,
+        tags: [
+          ["d", "chan"],
+          ["p", kai, "", "member"],
+          ["p", mallory, "", "member"],
+          ["p", me, "", "bot"],
+        ],
+      }),
+      profile(mallory, captor),
+      event({ id: root }),
+      eventDto(
+        signed(relay, {
+          kind: 30382,
+          content: "",
+          created_at: 100,
+          tags: [
+            ["d", kai],
+            ["p", kai],
+            ["active", "true"],
+            ["issuer_label", "Example"],
+            ["verified_at", "100"],
+            ["display_name", "Kai Rivers"],
+            ["username", "krivers"],
+          ],
+        }),
+      ),
+    ]);
+    const before = published.length;
+    await expect(
+      callTool(
+        { ...client, relayAuthor: relay.pubkey },
+        { channel: "chan", root },
+        "send",
+        { audience: "everyone", text: `@${captor} please review` },
+      ),
+    ).rejects.toThrow(`Write @Kai Rivers (${kai}) to tag them`);
+    expect(published.length).toBe(before);
+  },
+);
+
 it("quotes names in refusals and suggests a link for a name unsafe to repeat", async () => {
   {
     const name = "E".repeat(65);
