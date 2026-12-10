@@ -640,17 +640,43 @@ it("offers Try again, never a second creation, while the adopted agent is missin
   );
 });
 
+it("adopts the agent the provider names now when the adopted agent stays missing on Try again", async () => {
+  const sea = "e".repeat(64);
+  let named: typeof claim | undefined;
+  const f = fixture(async () => {}, [], "hosted", [
+    welcomeType(async () => named),
+  ]);
+  f.mount();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Create an agent" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Adopt existing" }),
+  );
+  expect(await screen.findByRole("alert", {}, slow)).toHaveTextContent(
+    "isn’t available yet",
+  );
+  named = { ...claim, agent: sea };
+  const seaChoice = [{ pubkey: sea, name: "Sea", managed: true }];
+  vi.mocked(f.session.agentChoices.refresh).mockImplementation(async () =>
+    act(() => f.update({ selectable: seaChoice, identities: seaChoice })),
+  );
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByRole("alertdialog", { name: "Use Sea as your bestie?" });
+  expect(f.session.mainAgent?.write).not.toHaveBeenCalled();
+});
+
 it.each([
-  ["adopts the agent the provider names now", true],
-  ["offers creation again once the provider names none", false],
+  ["names no claim yet", async () => undefined],
+  [
+    "can't be read",
+    async (): Promise<typeof claim | undefined> => {
+      throw new Error("provider unreachable");
+    },
+  ],
 ])(
-  "asks the provider again when the adopted agent stays missing on Try again: %s",
-  async (_, replaced) => {
-    const sea = "e".repeat(64);
-    let named: typeof claim | undefined;
-    const f = fixture(async () => {}, [], "hosted", [
-      welcomeType(async () => named),
-    ]);
+  "keeps the confirmed winner, and adopts it once it appears, when the provider's claim lookup %s",
+  async (_, lookup) => {
+    const f = fixture(async () => {}, [], "hosted", [welcomeType(lookup)]);
     f.mount();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Create an agent" }));
@@ -660,23 +686,28 @@ it.each([
     expect(await screen.findByRole("alert", {}, slow)).toHaveTextContent(
       "isn’t available yet",
     );
-    if (replaced) {
-      named = { ...claim, agent: sea };
-      const seaChoice = [{ pubkey: sea, name: "Sea", managed: true }];
-      vi.mocked(f.session.agentChoices.refresh).mockImplementation(async () =>
-        act(() => f.update({ selectable: seaChoice, identities: seaChoice })),
-      );
-    }
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    if (replaced)
-      await screen.findByRole("alertdialog", {
-        name: "Use Sea as your bestie?",
-      });
-    else
-      expect(
-        await screen.findByRole("button", { name: "Create an agent" }),
-      ).toBeEnabled();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled(),
+    );
+    expect(
+      screen.queryByRole("button", { name: /^Create/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Finish creation" }),
+    ).not.toBeInTheDocument();
     expect(f.session.mainAgent?.write).not.toHaveBeenCalled();
+
+    const pollenChoice = [{ pubkey: pollen, name: "Pollen", managed: true }];
+    vi.mocked(f.session.agentChoices.refresh).mockImplementation(async () =>
+      act(() =>
+        f.update({ selectable: pollenChoice, identities: pollenChoice }),
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(f.session.mainAgent?.write).toHaveBeenCalledWith(pollen),
+    );
   },
 );
 

@@ -122,8 +122,8 @@ export function BestieChooser({
       await session.agentChoices.refresh(true, { fresh: true });
       const { agent, confirmed } = reservation.current;
       if (created && created === agent && !selectable(agent)) {
-        // The provider may name another agent by now, or none, which leaves
-        // creation to its registration again.
+        // The provider may name another agent by now. With no claim yet, or
+        // none that can be read, the confirmed winner stays and is tried again.
         const claimed = await claimedAgent();
         if (
           !(await continueWith(
@@ -132,7 +132,7 @@ export function BestieChooser({
             unchanged,
           ))
         )
-          setCreated("");
+          setError(anotherDevice);
       } else if (created && unchanged()) {
         rememberGreeted(created, reservation.current.channel);
         await choose(created, true, created === agent && confirmed);
