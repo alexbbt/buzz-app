@@ -122,7 +122,7 @@ import {
   readInterrupted,
   writeInterrupted,
 } from "./interrupted";
-import { AUTO_RESUME_KEY } from "./auto-resume";
+import { AUTO_RESUME_KEY, AUTO_RESUMED_KEY } from "./auto-resume";
 import { saveOwnerSections } from "./prompt-sections";
 import { startingFolder } from "./conversation-folders";
 import { memoryStorage } from "./test-fakes";
@@ -12041,6 +12041,153 @@ describe("a turn closing or reloading the app stopped", () => {
       // The owner can still resume it.
       app.service.resumeInterrupted();
       await vi.waitFor(() => expect(app.run).toHaveBeenCalledOnce());
+    });
+
+    it("keeps asking about agents it already asked about when the owner turns it on", async () => {
+      const asked = mention();
+      const app = await setup({
+        storage: await stopped(asked),
+        identities: [echo],
+        resumes: true,
+        history: [asked],
+      });
+      await settle();
+      expect(names(app.service.snapshot().interrupted)).toEqual(["Echo"]);
+      await app.storage.set(AUTO_RESUME_KEY, "on");
+      // Any later update, such as the community reconnecting.
+      app.connect(false);
+      app.connect(true);
+      await settle();
+      expect(names(app.service.snapshot().interrupted)).toEqual(["Echo"]);
+      expect(app.run).not.toHaveBeenCalled();
+    });
+
+    it("asks only, when an agent resumes one turn and asks about another", async () => {
+      const fresh = mention();
+      const old = ownerMessage(
+        channel,
+        "Echo, and this",
+        nowSeconds() - 25 * 60 * 60,
+        [["p", bot]],
+      );
+      const storage = auto(memoryStorage());
+      await writeInterrupted(storage, bot, {
+        [fresh.id]: channel,
+        [old.id]: channel,
+      });
+      const app = await setup({
+        storage,
+        identities: [echo],
+        resumes: true,
+        history: [fresh, old],
+        answer: ({ workingUntil }) => workingUntil(working()),
+      });
+      await vi.waitFor(() => expect(app.run).toHaveBeenCalledOnce());
+      await vi.waitFor(() =>
+        expect(names(app.service.snapshot().interrupted)).toEqual(["Echo"]),
+      );
+      expect(resumedOf(app.run)).toEqual(["Echo, go on (resumed)"]);
+      expect(app.service.snapshot().resumedAutomatically ?? []).toEqual([]);
+    });
+
+    it("asks when another copy finished the turn after this one started", async () => {
+      const asked = mention();
+      const local = auto(await stopped(asked));
+      // What another program saved since: it resumed the turn and finished.
+      const saved = reopen(local);
+      saved.removeItem(`${INTERRUPTED_PREFIX}${bot}`);
+      const storage: AgentStore = {
+        keys: local.keys,
+        get: local.get,
+        set: local.set,
+        add: local.add,
+        read: saved.read,
+        scan: saved.scan,
+      };
+      const app = await setup({
+        storage,
+        identities: [echo],
+        resumes: true,
+        history: [asked],
+      });
+      await vi.waitFor(() =>
+        expect(names(app.service.snapshot().interrupted)).toEqual(["Echo"]),
+      );
+      await settle();
+      expect(app.run).not.toHaveBeenCalled();
+    });
+
+    it("keeps a turn whose channel it could not confirm yet, rather than forget it", async () => {
+      const asked = ownerMessage("saved", "Echo, go on", nowSeconds(), [
+        ["p", bot],
+      ]);
+      const storage = auto(memoryStorage());
+      await writeInterrupted(storage, bot, { [asked.id]: "saved" });
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const app = await setup({
+          storage,
+          identities: [echo],
+          resumes: true,
+          // Not found, as when the session drops a channel it does not know.
+          history: [],
+          extend: ({ session }) => {
+            const resolve = session.channels.resolve;
+            if (!resolve) throw new Error("No channel resolve");
+            vi.mocked(resolve).mockRejectedValueOnce(
+              new Error("Relay unavailable"),
+            );
+          },
+        });
+        await vi.waitFor(() =>
+          expect(app.session.channels.resolve).toHaveBeenCalledWith(
+            ["saved"],
+            expect.objectContaining({ viewerLookup: false }),
+          ),
+        );
+        await settle();
+        expect(app.run).not.toHaveBeenCalled();
+        expect(readInterrupted(app.storage)).toEqual({
+          [bot]: { [asked.id]: "saved" },
+        });
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it("holds follow-ups for an agent that asks, while another in the chat resumes", async () => {
+      const asked = mention();
+      const other = ownerMessage(channel, "Birch, go on", nowSeconds(), [
+        ["p", sibling],
+      ]);
+      const storage = auto(memoryStorage());
+      await writeInterrupted(storage, bot, { [asked.id]: channel });
+      await writeInterrupted(storage, sibling, { [other.id]: channel });
+      // Birch's turn was resumed this way before, and the app stopped again.
+      storage.setItem(AUTO_RESUMED_KEY, JSON.stringify([other.id]));
+      const birch = { ...echo, pubkey: sibling, name: "Birch" };
+      let resume!: MockInstance<
+        ReturnType<typeof followUpQueue>["resumeAfter"]
+      >;
+      const app = await setup({
+        storage,
+        identities: [echo, birch],
+        resumes: true,
+        history: [asked, other],
+        answer: ({ workingUntil }) => workingUntil(working()),
+        extend: ({ session }) => {
+          resume = vi.spyOn(followUpQueue(session), "resumeAfter");
+        },
+      });
+      await vi.waitFor(() => expect(app.run).toHaveBeenCalledOnce());
+      expect(resumedOf(app.run)).toEqual(["Echo, go on (resumed)"]);
+      expect(names(app.service.snapshot().interrupted)).toEqual(["Birch"]);
+      expect(resume).toHaveBeenCalledWith(
+        sibling,
+        { [other.id]: channel },
+        expect.any(Function),
+      );
+      resume.mockRestore();
     });
   });
 

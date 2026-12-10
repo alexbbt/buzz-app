@@ -452,7 +452,8 @@ if that desktop app is up and running.
   interrupted agents automatically** (off by default, this device) resumes them
   without asking and shows which did. It still asks about a request older than
   a day, one from someone who can no longer direct the agent, and one it
-  already resumed this way that was interrupted again.
+  already resumed this way that was interrupted again. Turning it on does not
+  answer a question Buzz is already asking.
 - **Settings → Agent setup → Base instructions** shows the instructions Buzz
   gives agents on this device. Open a section to read it. For editable
   sections, use **Save** or **Cancel**. **Options** lets you disable or enable

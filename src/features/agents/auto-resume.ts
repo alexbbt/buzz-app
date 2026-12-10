@@ -20,10 +20,14 @@ export const autoResumes = (storage: AgentStore) =>
 export const setAutoResumes = (storage: AgentStore, on: boolean) =>
   storage.set(AUTO_RESUME_KEY, on ? "on" : null);
 
-/** The mentions this device last resumed without asking. */
-export function autoResumed(storage: AgentStore): ReadonlySet<string> {
+/** The mentions this device last resumed without asking, as saved now, also
+ * by another program sharing agent storage. */
+export const readAutoResumed = async (storage: AgentStore) =>
+  autoResumedOf(await storage.read(AUTO_RESUMED_KEY));
+
+function autoResumedOf(text: string | null): ReadonlySet<string> {
   try {
-    const saved: unknown = JSON.parse(storage.get(AUTO_RESUMED_KEY) ?? "[]");
+    const saved: unknown = JSON.parse(text ?? "[]");
     return new Set(
       Array.isArray(saved)
         ? saved.filter(

@@ -684,6 +684,13 @@ export type RunnerHost = RunnerHandleHost & {
   community(agent: Agent): LiveCommunity | undefined;
   /** Arms saved composer follow-ups behind these exact interrupted requests. */
   resumeFollowUps?(agent: Agent, turns: Readonly<Record<string, string>>): void;
+  /** Settles once the agent's session discovered its channels and confirmed
+   * `channels`: false when one could not be confirmed. */
+  confirmChannels?(
+    agent: Agent,
+    channels: readonly string[],
+    signal: AbortSignal,
+  ): Promise<boolean>;
   abandonFollowUps?(
     agent: Agent,
     turns: Readonly<Record<string, string>>,
@@ -976,18 +983,22 @@ export class AgentRunners {
   resumeInterrupted(keys: readonly AgentKey[], automatic = false) {
     for (const key of keys) {
       this.resuming.add(key);
-      // Its follow-ups wait to learn which turns resume.
-      if (automatic) {
-        this.automatic.add(key);
-        continue;
-      }
-      this.automatic.delete(key);
+      if (automatic) this.automatic.add(key);
+      else this.automatic.delete(key);
+    }
+    this.holdFollowUps(keys);
+    for (const runner of this.runners.values()) this.resumeTurns(runner);
+  }
+  /** Follow-ups queued in the chats of `keys`' stopped turns wait for those
+   * turns, until each settles or is forgotten: seeded for every agent of one
+   * decision before any reads. */
+  holdFollowUps(keys: readonly AgentKey[]) {
+    for (const key of keys) {
       const agent = this.host.agent(key);
       const turns = this.left[key];
       if (agent && turns && this.runners.get(key)?.type?.resumes)
         this.host.resumeFollowUps?.(agent, interruptedChannels(turns));
     }
-    for (const runner of this.runners.values()) this.resumeTurns(runner);
   }
   /** Forgets the turns the app left `keys` working on last time. */
   dismissInterrupted(keys: readonly AgentKey[]) {
@@ -2190,7 +2201,7 @@ export class AgentRunners {
       return this.unmark(runner.key, ids);
     }
     const automatic = this.automatic.has(runner.key);
-    if (!automatic) this.host.resumeFollowUps?.(agent, channels);
+    this.host.resumeFollowUps?.(agent, channels);
     const { signal } = community.controller;
     const { connection } = community;
     const { epoch } = connection;
@@ -2199,6 +2210,16 @@ export class AgentRunners {
       // Each read failing leaves its turns for the next try; the other still
       // resumes what it finds.
       let retry: readonly string[] = [];
+      // Without the owner's click it may run before the session discovered
+      // its channels: a turn not found then may only be hidden, so it stays.
+      const confirmed =
+        !automatic ||
+        !this.host.confirmChannels ||
+        (await this.host.confirmChannels(
+          agent,
+          [...new Set(Object.values(channels))].filter(Boolean),
+          signal,
+        ));
       const owned = await community.session
         .readRemote([{ ids, limit: ids.length }], { signal, fresh: true })
         .catch((error) => {
@@ -2228,6 +2249,7 @@ export class AgentRunners {
       const recovered = new Set(
         (agents ?? []).filter(hasEventProof).map(({ id }) => id),
       );
+      if (!confirmed) retry = hidden;
       return {
         events: [...owned, ...(agents ?? [])],
         retry: retry.filter((id) => !recovered.has(id)),
@@ -2287,13 +2309,6 @@ export class AgentRunners {
         const resumed = proven.filter(
           ({ id }) => channels[id] !== undefined && !asks.has(id),
         );
-        if (automatic)
-          this.host.resumeFollowUps?.(
-            agent,
-            Object.fromEntries(
-              resumed.map(({ id }) => [id, channels[id] ?? ""]),
-            ),
-          );
         // A turn's own run forgets it when it settles.
         const kept = new Set<string>();
         for (const event of resumed) {
@@ -2312,7 +2327,9 @@ export class AgentRunners {
           });
           if (queued) kept.add(event.id);
         }
-        if (automatic && kept.size) this.host.interrupted.resumed?.(runner.key);
+        // One that still asks shows only in that notice.
+        if (automatic && kept.size && !asks.size)
+          this.host.interrupted.resumed?.(runner.key);
         const forgotten = Object.fromEntries(
           Object.entries(channels).filter(
             ([id]) => !kept.has(id) && !back.includes(id),
