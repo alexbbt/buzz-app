@@ -465,6 +465,7 @@ export function ProfileSettings({
                                 : latest.existing,
                             handle,
                             latest.signedAt,
+                            !!checkedName || latest.protected === true,
                           );
                           // Once dispatched, finish on this session even if Settings closes.
                           const confirmed = await inspect(community.id);

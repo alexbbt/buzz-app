@@ -3349,7 +3349,7 @@ export function relayBrokerPlugin({
               {
                 kind: 0,
                 content: JSON.stringify(content),
-                tags: [],
+                tags: filters.protected === true ? [["-"]] : [],
                 // Just after the kind:0 it replaces, so it never ties and loses.
                 created_at: Number.isSafeInteger(filters.after)
                   ? Math.max(Math.floor(Date.now() / 1000), filters.after + 1)

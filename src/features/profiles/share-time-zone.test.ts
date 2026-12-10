@@ -92,6 +92,7 @@ it("adds the device zone to an existing profile that never had one, keeping its 
     },
     "Mic",
     2,
+    false,
   );
   // Once per launch: a later fresh read in the same community publishes nothing.
   const again = share(Promise.resolve([profile(viewer, { name: "Mic" }, 3)]));
@@ -139,6 +140,7 @@ it("publishes the strong read, not a lagging background read", async () => {
     },
     "Mic",
     2,
+    false,
   );
 });
 
@@ -454,6 +456,7 @@ function reconcile(
       existing: Record<string, unknown>,
       handle?: string,
       after?: number,
+      _protect?: boolean,
     ) => {
       const name = written.name.trim();
       event = relayKeeps(
@@ -616,8 +619,10 @@ it("hands the writer the head's signing time, so its write can't tie and lose", 
     { names: verified },
   );
   expect(await run()).toBe(true);
-  const [, , , after] = publish.mock.calls[0] ?? [];
+  const [, , , after, protect] = publish.mock.calls[0] ?? [];
   expect(after).toBe(1);
+  // A synced name stays in this community: NIP-70 protected.
+  expect(protect).toBe(true);
   expect(content()).toMatchObject({ name: "rvale" });
 });
 
@@ -634,6 +639,7 @@ it("shares the zone without touching the names after a refused sync", async () =
     expect.objectContaining({ tz: zone }),
     "rvale",
     1,
+    false,
   );
   expect(content()).toMatchObject({ name: "rvale", display_name: "Rowan V" });
 });
@@ -662,6 +668,7 @@ it("never interleaves a name sync with a time zone update", async () => {
       existing: Record<string, unknown>,
       handle?: string,
       after?: number,
+      _protect?: boolean,
     ) => {
       await held;
       const name = written.name.trim();

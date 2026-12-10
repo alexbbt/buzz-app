@@ -198,6 +198,7 @@ async function attemptReconcile(
       existing: Record<string, unknown>,
       handle?: string,
       after?: number,
+      protect?: boolean,
     ): Promise<void>;
     signal?: AbortSignal;
     /** This device's zone, from `deviceTimeZone()`. */
@@ -268,6 +269,9 @@ async function attemptReconcile(
       next.tz ? withDeviceTimeZone(current.existing, zone) : current.existing,
       synced ? synced.username : keptHandle(current.existing),
       current.signedAt,
+      // A synced name is this community's binding: keep it here, as any
+      // later write keeps a protected head protected.
+      !!synced || current.protected === true,
     );
     trackBackgroundProfileWrite(communities, write);
     await write;
@@ -319,6 +323,7 @@ async function attemptUpdate({
     existing: Record<string, unknown>,
     handle?: string,
     after?: number,
+    protect?: boolean,
   ): Promise<void>;
 }): Promise<boolean> {
   // A background write already handed to the writer would land after this.
@@ -334,6 +339,7 @@ async function attemptUpdate({
     { ...current.existing, tz: zone },
     keptHandle(current.existing),
     current.signedAt,
+    current.protected === true,
   );
   trackBackgroundProfileWrite(communities, write);
   await write;

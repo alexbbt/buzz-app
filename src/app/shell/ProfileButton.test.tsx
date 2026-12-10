@@ -979,6 +979,7 @@ it("refreshes the viewer through the real session after roster setup, not a stal
         // A zone-only write hands kind:0's own name back unchanged.
         "Current community name",
         undefined,
+        false,
       ),
     );
     expect(inspect).toHaveBeenCalledExactlyOnceWith(
@@ -1408,6 +1409,7 @@ it.each([
           held,
           "vperson",
           1_700_000_001,
+          true,
         );
       for (let round = 0; round < 2; round += 1) await answer();
       expect(publish).toHaveBeenCalledTimes(renames);

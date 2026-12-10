@@ -189,6 +189,7 @@ export async function nativeCommunityRequest(
       existing?: Record<string, unknown>;
       handle?: unknown;
       after?: unknown;
+      protected?: unknown;
     };
     if (
       !profile ||
@@ -224,7 +225,7 @@ export async function nativeCommunityRequest(
     const event = await nativeRelaySigner(community).signEvent({
       kind: 0,
       created_at: signedAfter(profile.after),
-      tags: [],
+      tags: profile.protected === true ? [["-"]] : [],
       content,
     });
     const response = await nativeRelayRequest(

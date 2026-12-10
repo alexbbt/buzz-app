@@ -121,6 +121,7 @@ it("loads and publishes the selected community profile before updating the local
       { website: "https://example.test", name: "legacy", tz: device },
       undefined,
       undefined,
+      false,
     ),
   );
   expect(service.saveProfile).toHaveBeenCalledWith({
@@ -217,6 +218,7 @@ it("shows the checked verified name read-only and saves it", async () => {
       { tz: device },
       "verified",
       undefined,
+      true,
     ),
   );
 });
@@ -238,6 +240,7 @@ it("saves the checked verified name on a time zone change alone", async () => {
       { tz: "" },
       "verified",
       undefined,
+      true,
     ),
   );
 });
@@ -280,6 +283,7 @@ it("keeps the signed name when verification arrives after a name edit", async ()
       { tz: device },
       undefined,
       undefined,
+      false,
     ),
   );
 });
@@ -303,6 +307,7 @@ it("locks an empty signed name under a checked verified name and saves it", asyn
       { tz: device },
       "verified",
       undefined,
+      true,
     ),
   );
 });
@@ -331,6 +336,7 @@ it("keeps kind:0's own handle when saving under a cached verified name", async (
       { name: "signed", display_name: "Signed name", tz: device },
       "signed",
       undefined,
+      false,
     ),
   );
 });
@@ -1212,6 +1218,7 @@ it("keeps a shared time zone through an unrelated save", async () => {
       { tz: "Asia/Kolkata" },
       undefined,
       undefined,
+      false,
     ),
   );
 });
@@ -1252,6 +1259,7 @@ it("records clearing a shared time zone as an opt-out", async () => {
       { website: "https://example.test", tz: "" },
       undefined,
       undefined,
+      false,
     ),
   );
   expect(await screen.findByText("Profile updated")).toBeVisible();
@@ -1312,6 +1320,7 @@ it("saves after a background write already handed to the writer, from what it pu
       { website: "https://example.test", tz: "" },
       undefined,
       undefined,
+      false,
     ),
   );
   expect(await screen.findByText("Profile updated")).toBeVisible();
@@ -1396,6 +1405,7 @@ it("a time zone only save keeps fields another client changed since Settings ope
       { ...newer, tz: "" },
       undefined,
       undefined,
+      false,
     ),
   );
   await waitFor(() =>

@@ -312,7 +312,30 @@ it("restores a signed community profile and preserves extra fields when publishi
   );
   expect(requests.find((r) => r.path === "/events")?.body).toMatchObject({
     created_at: 4_000_000_001,
+    tags: [],
   });
+  // A protected write carries NIP-70's tag, so it stays in this community.
+  requests.length = 0;
+  await publishProfile(
+    community,
+    found.profile,
+    found.existing,
+    undefined,
+    undefined,
+    true,
+  );
+  expect(requests.find((r) => r.path === "/events")?.body).toMatchObject({
+    tags: [["-"]],
+  });
+  // A protected head reads back as protected, so later writes keep it.
+  expect(found.protected).toBeUndefined();
+  const head = signed(key, { kind: 0, tags: [["-"]], content: "{}" });
+  respond = () => ({ body: [head] });
+  expect((await inspectProfile(community)).protected).toBe(true);
+  respond = (path, body) =>
+    path === "/query"
+      ? { body: [event] }
+      : { body: { accepted: true, event_id: (body as { id: string }).id } };
   for (const handle of ["", "  ", "x".repeat(101)])
     await expect(
       publishProfile(community, found.profile, found.existing, handle),

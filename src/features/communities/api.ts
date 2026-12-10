@@ -110,8 +110,11 @@ export function profileFromEvent(
     exists: boolean;
     /** When it was signed: a replacement signs later, so it never ties. */
     signedAt?: number;
+    /** It carries NIP-70's `["-"]`, so only its author may republish it. */
+    protected?: true;
   } = { existing, profile, exists: !!event };
   if (event?.created_at !== undefined) read.signedAt = event.created_at;
+  if (event?.tags?.some(([name]) => name === "-")) read.protected = true;
   return read;
 }
 export async function publishProfile(
@@ -122,6 +125,8 @@ export async function publishProfile(
   handle?: string,
   /** When the kind:0 this replaces was signed. */
   after?: number,
+  /** Sign it NIP-70 protected, so it stays in this community. */
+  protect?: boolean,
 ) {
   const receipt = await communityRequest<{
     accepted: boolean;
@@ -132,6 +137,7 @@ export async function publishProfile(
     existing,
     ...(handle === undefined ? {} : { handle }),
     ...(after === undefined ? {} : { after }),
+    ...(protect ? { protected: true } : {}),
   });
   if (!receipt.accepted || !receipt.event_id)
     throw new RefusalError(
