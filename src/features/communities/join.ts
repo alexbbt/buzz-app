@@ -111,7 +111,7 @@ export async function admitCommunity({
 
 /**
  * The dialog's profile step: with `publish`, journal the draft, read the
- * profile afresh (native only; the browser path keeps the admission's read),
+ * profile afresh so a concurrent protect or rename is kept,
  * publish only when it differs, read it back to confirm the accepted event is
  * current, then save the membership last and clear the journal. Without
  * `publish` there is no remote write to confirm, so the membership is saved
@@ -141,7 +141,7 @@ export async function completeJoin({
   let next: PersonalProfile;
   if (publish) {
     transaction = journal?.begin(community, publish);
-    const read = journal ? await inspectProfile(community) : found;
+    const read = await inspectProfile(community);
     if (!current(transaction)) return false;
     next =
       read.exists && profilesEqual(publish, read.profile)
