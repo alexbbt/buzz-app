@@ -5,6 +5,7 @@
  */
 
 import { freezeArray } from "../../shared/freeze-array.ts";
+import type { FailureReason } from "./http-admission.ts";
 
 /** The only contract this client speaks. Another version shows no relay read
  * state, as the contract asks. */
@@ -103,8 +104,10 @@ function rowIdentity(raw: Record<string, unknown>): RowIdentity | undefined {
 }
 
 /** Whether a row that failed to parse was one this client should have read:
- * a non-record, or a record of a known kind. Only unknown kinds are skipped. */
-const readable = (value: unknown) => !record(value) || !!rowKind(value.kind);
+ * anything but a record whose `kind` is a string this client doesn't know.
+ * Only well-formed rows of unknown kinds are skipped, as `removedEntry` does. */
+const readable = (value: unknown) =>
+  !record(value) || typeof value.kind !== "string" || !!rowKind(value.kind);
 const rowKind = (value: unknown) =>
   typeof value === "string" && ROW_KINDS.has(value)
     ? (value as ActivityRowKind)
@@ -333,6 +336,59 @@ export function parseIntentResponse(
     ),
     rows: parseRows(body.rows, "skip"),
   });
+}
+
+/** The relay's `/buzz/v1` error codes (block/buzz `api/buzz_v1/auth.rs`). */
+const ERROR_CODES = new Set<unknown>([
+  "invalid_request",
+  "unauthorized",
+  "forbidden",
+  "not_found",
+  "rate_limited",
+  "unavailable",
+]);
+const REQUEST_ID = /^[0-9A-Za-z-]{1,64}$/;
+/** The relay's own denials: its code agrees with the status. */
+const DENIALS: Readonly<Record<number, string>> = {
+  401: "unauthorized",
+  403: "forbidden",
+};
+/** The relay sends `Retry-After: 60` with every 429; a missing or unreadable
+ * one waits the same, and none waits past a day. */
+const RATE_LIMIT_SECONDS = 60;
+function rateLimitPauseMs(headers: Headers) {
+  const value = headers.get("retry-after") ?? "";
+  const seconds = /^[0-9]{1,6}$/.test(value)
+    ? Number(value)
+    : RATE_LIMIT_SECONDS;
+  return (Math.min(seconds, 86400) + 1) * 1000;
+}
+
+/** Both hosts' reading of a `/buzz/v1` error, `{"error":{"code","request_id"}}`:
+ * the bounded code and its request id kept, an `unauthorized` 401 or a
+ * `forbidden` 403 the relay's own denial, and a `rate_limited` 429 a pause of
+ * the shared API lane, since `/buzz/v1` spends the bridge's shared API rate
+ * limit (block/buzz `rate_limit_and_replay`). Any other
+ * body, such as an edge proxy's page, keeps the generic reading. */
+export function activityFailure(
+  body: unknown,
+  status: number,
+  headers: Headers,
+): Exclude<ReturnType<FailureReason>, string | undefined> | undefined {
+  const error = record(body) ? body.error : undefined;
+  if (!record(error) || !ERROR_CODES.has(error.code)) return;
+  const code = error.code as string;
+  return {
+    error: code,
+    code,
+    ...(matches(error.request_id, REQUEST_ID)
+      ? { requestId: error.request_id }
+      : {}),
+    ...(DENIALS[status] === code ? { denied: true as const } : {}),
+    ...(status === 429 && code === "rate_limited"
+      ? { quota: "api" as const, retryAfterMs: rateLimitPauseMs(headers) }
+      : {}),
+  };
 }
 
 /** The query of one list read. */
