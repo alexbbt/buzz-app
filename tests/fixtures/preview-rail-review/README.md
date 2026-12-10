@@ -13,6 +13,14 @@ Filter with `?show=unavailable|crop|alignment|discoverability|links|video|mixed`
 and `&theme=dark`. The config serves `/api/relay/media` with a tone, so voice
 notes draw their real player.
 
+For a static copy that serves from any subpath, entered at `index.html`:
+
+```sh
+bin/pnpm exec vite build --config tests/fixtures/preview-rail-review/vite.config.mjs --outDir /tmp/preview-rail-review-dist --emptyOutDir
+```
+
+Without the dev server, voice notes and audio clips draw the plain audio card.
+
 - `shoot.mjs <dir>` screenshots each section and reports console errors.
 - `shoot-decide.mjs <dir>` screenshots the default view as `decide.png`.
 - `shoot-scenarios.mjs <dir>` screenshots each photos-and-links scenario

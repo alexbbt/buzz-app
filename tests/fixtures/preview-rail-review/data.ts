@@ -226,10 +226,18 @@ export const files = {
   ),
 };
 
+/** The dev server's relay stand-in, where the row draws its real player. A
+ * static build has no server, so it plays a bundled file and the row draws
+ * its plain audio card. */
+const audioSource = (url: string) =>
+  import.meta.env.DEV
+    ? `/api/relay/media?url=${encodeURIComponent(url)}`
+    : "./tone.wav";
+
 // The fixture server answers /api/relay/media with a short tone, so the row
 // draws its real player, as it does for a relay's media.
 const voiceUrl = `https://media.example.org/media/${"b".repeat(64)}.wav`;
-sources.set(voiceUrl, `/api/relay/media?url=${encodeURIComponent(voiceUrl)}`);
+sources.set(voiceUrl, audioSource(voiceUrl));
 export const voice: Attachment = {
   url: voiceUrl,
   name: "Voice note.wav",
@@ -242,7 +250,7 @@ export const voice: Attachment = {
 
 /** An audio clip that isn't a voice note: the row's plain audio card. */
 const clipUrl = `https://media.example.org/media/${"c".repeat(64)}.wav`;
-sources.set(clipUrl, `/api/relay/media?url=${encodeURIComponent(clipUrl)}`);
+sources.set(clipUrl, audioSource(clipUrl));
 export const audioClip: Attachment = {
   url: clipUrl,
   name: "Harbour ambience.wav",

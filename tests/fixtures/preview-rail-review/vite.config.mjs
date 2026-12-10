@@ -25,8 +25,13 @@ function tone() {
   return wav;
 }
 
-export default {
-  root: fileURLToPath(new URL("../../../", import.meta.url)),
+// `vite build` makes a static copy, entered at index.html, with relative
+// paths so it can be served from any subpath.
+export default ({ command }) => ({
+  root: fileURLToPath(
+    new URL(command === "build" ? "./" : "../../../", import.meta.url),
+  ),
+  base: "./",
   configFile: false,
   envDir: false,
   resolve: { alias: diffHighlighterAliases },
@@ -43,7 +48,10 @@ export default {
           res.end(body);
         });
       },
+      generateBundle() {
+        this.emitFile({ type: "asset", fileName: "tone.wav", source: tone() });
+      },
     },
   ],
   server: { host: "127.0.0.1", port: 1447, strictPort: true },
-};
+});
