@@ -49,6 +49,8 @@ function renderer(
     owned.includes(pubkey) ? OWNER : undefined;
   apply({
     conversation: { registerMessage },
+    panels: { register: vi.fn() },
+    host: {},
     relay: {
       snapshot: () => ({
         status: "ready",

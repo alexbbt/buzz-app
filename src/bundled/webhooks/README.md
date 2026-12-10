@@ -14,3 +14,9 @@ Other integrations can post their own cards by describing a layout of headers, t
 Only a message signed by an integration source: a profile that carries the `buzz:integration-source` tag and has a verified owner. The same data from anyone else, and any forwarded message, is shown as an ordinary message.
 
 Cards read the message's signed `message-data` tag. Text is shown as text, and links must be `https` without embedded credentials.
+
+## Channel subscriptions
+
+Where the community runs a webhook gateway, a channel's header has a Webhooks button. It lists the integrations that post into the channel and lets a channel manager subscribe one, filter what it posts, or remove it.
+
+A PagerDuty integration can be filtered by event, service, urgency and priority. Any integration can be filtered with a custom expression.

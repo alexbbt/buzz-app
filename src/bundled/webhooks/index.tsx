@@ -1,11 +1,12 @@
 import type { Context } from "@deepseek-ai/cordis";
 import { parseCardLayout } from "./card-layout";
+import { channelSubscriptions } from "./ChannelSubscriptions";
 import { DatadogMessage, LayoutMessage, PagerDutyMessage } from "./Cards";
 import { parseMonitorMessage } from "./datadog";
 import { fromIntegrationSource } from "./message-data";
 import { parseIncidentMessage } from "./pagerduty";
 
-export const inject = ["conversation", "relay"];
+export const inject = ["conversation", "relay", "panels", "host"];
 export function apply(ctx: Context) {
   const trusted = fromIntegrationSource(ctx.relay);
   ctx.conversation.registerMessage({
@@ -25,5 +26,17 @@ export function apply(ctx: Context) {
     title: "Integration card",
     matches: (message) => !!parseCardLayout(message) && trusted(message),
     component: LayoutMessage,
+  });
+  const subscriptions = channelSubscriptions({
+    relay: ctx.relay,
+    host: ctx.host,
+  });
+  ctx.panels.register({
+    id: "webhook-subscriptions",
+    title: "Webhooks",
+    matches: () => false,
+    channelLauncher: subscriptions.Launcher,
+    channelPlacement: "side",
+    component: subscriptions.Panel,
   });
 }
