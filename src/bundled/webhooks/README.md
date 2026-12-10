@@ -1,0 +1,16 @@
+# Webhooks
+
+Shows messages posted by a community's integrations as cards, so an incident or alert is easy to scan.
+
+## Getting started
+
+1. When an integration posts a PagerDuty incident or a Datadog monitor alert, it appears as a card with its status, title and details.
+2. Choose the card's title or one of its actions to open it at the source. Hover to see the destination.
+
+Other integrations can post their own cards by describing a layout of headers, text, fields and actions.
+
+## Which messages become cards
+
+Only a message signed by an integration source: a profile that carries the `buzz:integration-source` tag and has a verified owner. The same data from anyone else, and any forwarded message, is shown as an ordinary message.
+
+Cards read the message's signed `message-data` tag. Text is shown as text, and links must be `https` without embedded credentials.

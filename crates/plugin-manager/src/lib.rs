@@ -782,6 +782,8 @@ fn bundled_manifests_for(gateway: Option<&gateway::Native>) -> Vec<Manifest> {
             .expect("valid pairing manifest"),
         serde_json::from_str(include_str!("../../../src/bundled/diffs/manifest.json"))
             .expect("bundled diffs manifest"),
+        serde_json::from_str(include_str!("../../../src/bundled/webhooks/manifest.json"))
+            .expect("webhooks manifest"),
         serde_json::from_str(include_str!("../../../src/bundled/mermaid/manifest.json"))
             .expect("bundled mermaid manifest"),
         serde_json::from_str(include_str!("../../../src/bundled/charts/manifest.json"))
@@ -902,6 +904,7 @@ fn enabled_by_default(id: &str) -> bool {
         "buzz.channels"
             | "buzz.feedback"
             | "buzz.diffs"
+            | "buzz.webhooks"
             | "buzz.mermaid"
             | "buzz.identity-naming"
             | "buzz.agent-activity"

@@ -1,0 +1,10 @@
+{
+  "id": "buzz.webhooks",
+  "name": "Webhooks",
+  "apiVersion": 1,
+  "description": "Read PagerDuty incidents, Datadog monitor alerts and other integration messages as cards.",
+  "discovery": {
+    "category": "developer-tools-and-integrations",
+    "tags": ["PagerDuty", "Datadog", "Webhooks"]
+  }
+}
