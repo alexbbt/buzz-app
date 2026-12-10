@@ -199,6 +199,24 @@ impl Drop for Releasing {
 }
 
 impl CredentialService {
+    #[cfg(test)]
+    pub(crate) fn test_fixture(identity: IdentityHost, session: FederatedIdentity) -> Self {
+        let agents = AppAgentHost::new(
+            Err("No agent storage".into()),
+            Err("No previous agent storage".into()),
+            false,
+            crate::federated_identity::agent::AgentTokens::in_memory(session.clone()),
+        );
+        Self::new(
+            agents,
+            "xyz.buzz.test".into(),
+            identity,
+            session,
+            Arc::new(Arc::new(keychain::Memory::default())),
+            Arc::new(|_| {}),
+        )
+    }
+
     pub(crate) fn new(
         agents: AppAgentHost,
         instance: String,

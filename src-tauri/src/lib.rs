@@ -1627,10 +1627,17 @@ mod tests {
     #[test]
     fn git_checks_never_acquire_or_replace_the_import_slot() {
         use tauri::Manager as _;
+        let identity = super::IdentityHost::default();
+        let session = super::federated_identity::FederatedIdentity::unconfigured();
+        let credentials = super::credential_service::CredentialService::test_fixture(
+            identity.clone(),
+            session.clone(),
+        );
         let app = tauri::test::mock_builder()
             .manage(super::Imports::default())
-            .manage(super::IdentityHost::default())
-            .manage(super::federated_identity::FederatedIdentity::new().unwrap())
+            .manage(identity)
+            .manage(session)
+            .manage(credentials)
             .manage(super::PluginManager(Err("No plugin storage".into())))
             .build(super::app_context())
             .unwrap();
@@ -1643,6 +1650,7 @@ mod tests {
         // Invalid references fail before network access, after reaching Git validation.
         let check = |check_only| {
             tauri::async_runtime::block_on(super::plugin_import_git(
+                app.state(),
                 app.state(),
                 app.state(),
                 app.state(),
@@ -1667,6 +1675,7 @@ mod tests {
                 app.state(),
                 app.state(),
                 app.state(),
+                app.state(),
                 "https://example.invalid/plugins".into(),
                 "main".into(),
                 None,
@@ -1679,6 +1688,7 @@ mod tests {
         };
         let folder = |path: &str, check_only| {
             tauri::async_runtime::block_on(super::plugin_import_git(
+                app.state(),
                 app.state(),
                 app.state(),
                 app.state(),
