@@ -179,19 +179,20 @@ function readyMutes(source: CarryoverSource, store: ActivityStore) {
 const CARRY_BACKOFF_MS = 2000;
 const CARRY_BACKOFF_MAX_MS = 5 * 60_000;
 /** How many attempts in a row the move waits for evidence before carrying
- * what it shows: with the backoff, about 13 minutes of attempts, counted
- * as attempts so a sleep or an offline stretch counts once. Until it
- * settles every mark is held, so evidence that cannot recover (a repair
- * past its capacity stays stale until a manual refresh) must not hold them
- * for good. */
+ * what it shows. They back off on their own count, apart from failed
+ * writes, so the wait is about 7 to 13 minutes with jitter; counted as
+ * attempts, a sleep or an offline stretch counts once. Until it settles
+ * every mark is held, so evidence that cannot recover (a repair past its
+ * capacity stays stale until a manual refresh) must not hold them for
+ * good. */
 const CARRY_EVIDENCE_ATTEMPTS = 10;
 
 /** True when every mute and carry outcome is known and both are settled,
  * or when the move waits for a trigger (the roster, NIP-RS or the mutes).
- * False backs off: an outcome stayed unknown, or the repair ended without
- * sampling what the carryover needs. Once `proceed` says evidence has been
- * unready for `CARRY_EVIDENCE_ATTEMPTS` in a row, it carries what evidence
- * shows. */
+ * False backs off: an outcome stayed unknown. "evidence" backs off too: the
+ * repair has not sampled what the carryover needs. Once `proceed` says
+ * evidence has been unready for `CARRY_EVIDENCE_ATTEMPTS` in a row, it
+ * carries what evidence shows. */
 async function move(
   source: CarryoverSource,
   store: ActivityStore,
@@ -205,7 +206,7 @@ async function move(
     store.settleMutes();
   }
   if (!source.confirmed()) return true;
-  if (!proceed(evidenceReady(source, store))) return false;
+  if (!proceed(evidenceReady(source, store))) return "evidence";
   if (!(await settle(store, carryIntents(source, store)))) return false;
   store.settleCarryover();
   return true;
@@ -224,9 +225,13 @@ function carryBackoff(failures: number, random: () => number) {
  * unready for `CARRY_EVIDENCE_ATTEMPTS` attempts in a row. */
 function evidenceWait() {
   let unready = 0;
-  return (ready: boolean) => {
-    unready = ready ? 0 : unready + 1;
-    return ready || unready >= CARRY_EVIDENCE_ATTEMPTS;
+  return {
+    proceed(ready: boolean) {
+      unready = ready ? 0 : unready + 1;
+      return ready || unready >= CARRY_EVIDENCE_ATTEMPTS;
+    },
+    /** Unready attempts in a row so far. */
+    unready: () => unready,
   };
 }
 
@@ -245,15 +250,19 @@ export function createCarryover(
   let failures = 0;
   let waiting: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
-  const proceed = evidenceWait();
-  const backoff = () => carryBackoff(failures++, random);
+  const evidence = evidenceWait();
+  const backoff = (moved: false | "evidence") =>
+    moved === "evidence"
+      ? carryBackoff(evidence.unready() - 1, random)
+      : carryBackoff(failures++, random);
   async function attempt() {
     if (store.snapshot().carried || !readyMutes(source, store)) return;
-    if ((await move(source, store, proceed)) || closed) return;
+    const moved = await move(source, store, evidence.proceed);
+    if (moved === true || closed) return;
     waiting = setTimeout(() => {
       waiting = undefined;
       void carryover.run();
-    }, backoff());
+    }, backoff(moved));
   }
   const carryover = {
     run() {

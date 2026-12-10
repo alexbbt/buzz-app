@@ -3085,22 +3085,6 @@ export function createUnread({
    * message or a reply in another thread): one frontier cannot skip that
    * message, so the thread's later replies stay unread too. Per-message unread
    * intent never stops it, since an advance leaves that message unread. */
-  /** The `ids` a DM read covered: verified, and at or before its cut. */
-  function dmCovered(
-    channelId: string,
-    rootId: string | undefined,
-    ids: readonly string[],
-  ) {
-    const cut = dmCut(channelId, rootId);
-    return ids.filter((id) => {
-      try {
-        const target = { kind: "message" as const, channelId, messageId: id };
-        return requireMessage(target, id).created_at <= cut;
-      } catch {
-        return false;
-      }
-    });
-  }
   function dmCut(channelId: string, rootId: string | undefined) {
     indexEvidence();
     const rows = byChannel.get(channelId) ?? [];
@@ -3118,6 +3102,17 @@ export function createUnread({
           : cut,
       rows.reduce((newest, row) => Math.max(newest, row.event.created_at), -1),
     );
+  }
+  /** The `ids` a DM read covered: verified, and at or before its `cut`. */
+  function dmCovered(channelId: string, ids: readonly string[], cut: number) {
+    return ids.filter((id) => {
+      try {
+        const target = { kind: "message" as const, channelId, messageId: id };
+        return requireMessage(target, id).created_at <= cut;
+      } catch {
+        return false;
+      }
+    });
   }
   // Capture evidence and time once per click, including every channel in a sweep.
   function channelReadIntent(
@@ -3328,6 +3323,7 @@ export function createUnread({
       // and observe share the first cutoff: a message arriving between them
       // waits for the next dwell. Returns undefined outside DMs.
       let dmRead: Promise<unknown> | undefined;
+      let dmReadCut = -1;
       const readDm = (
         witnesses: readonly Readonly<{ target: ReadTarget; id: string }>[],
       ) => {
@@ -3355,6 +3351,7 @@ export function createUnread({
             .filter(
               (local) => reads.localUnread(local) && !shields(local, stay),
             );
+          dmReadCut = cut;
           dmRead =
             (ownValue(reads.state().frontiers, channelId) ?? -1) < cut ||
             manual(channelId) ||
@@ -3500,7 +3497,7 @@ export function createUnread({
           if (dm === null) return [];
           if (dm) {
             await dm;
-            return dmCovered(channelId, rootId, ids);
+            return dmCovered(channelId, ids, dmReadCut);
           }
           const read: string[] = [];
           for (const id of ids) {

@@ -5001,6 +5001,11 @@ it("a DM reading lease reports nothing read for a message it never retained", as
   expect(await lease.observe([shown.id, missing.id])).toEqual([shown.id]);
   expect(h.journal()?.state.frontiers.dm).toBe(20);
   expect(await lease.catchUp(shown.id)).toBe(true);
+  // One lease shares its first cutoff: a later message is not reported.
+  const later = message(h.alice, "dm", "Later", 30);
+  h.emit([later]);
+  expect(await lease.observe([later.id])).toEqual([]);
+  expect(h.journal()?.state.frontiers.dm).toBe(20);
   lease.dispose();
 });
 

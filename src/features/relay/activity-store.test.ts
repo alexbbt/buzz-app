@@ -576,6 +576,26 @@ test("an unknown mark gives way to a later one for its scope applied in the same
   });
 });
 
+test("reading a message drops an unknown Mark as unread from it", async () => {
+  const { relay, store } = loaded();
+  await store.sync();
+  store.settleCarryover();
+  const target = { channelId: CHANNEL };
+  relay.write({
+    outcomes: [{ status: "unknown", retryable: true }, "applied"],
+  });
+  relay.write(applied(1));
+  await store.send([
+    { type: "mark_unread", target, messageId: hex("a") },
+    { type: "mark_read", target, messageId: hex("a") },
+  ]);
+  await store.send([{ type: "mark_unread", target: { channelId: DM } }]);
+  expect(relay.writes()).toHaveLength(2);
+  expect(relay.writes()[1]?.body).toMatchObject({
+    intents: [{ type: "mark_unread", target: { channel_id: DM } }],
+  });
+});
+
 test("an unknown mark stays owed when a later one for its scope does not cover it", async () => {
   const { relay, store } = loaded();
   await store.sync();
@@ -597,6 +617,18 @@ test("an unknown mark stays owed when a later one for its scope does not cover i
     { type: "mark_through", target, messageId: hex("d") },
     { type: "mark_through", target, messageId: hex("e") },
   ]);
+  // The owed catch-up no longer shows over the row: a newer message is
+  // unread at once.
+  store.observe({
+    channelId: CHANNEL,
+    id: hex("f"),
+    pubkey: OTHER,
+    createdAt: 1796743000,
+    broadcast: false,
+    agents: false,
+    own: false,
+  });
+  expect(store.snapshot().rows.get(`channel:${CHANNEL}`)?.unread).toBe(true);
   await vi.waitFor(() => expect(relay.writes()).toHaveLength(2));
   expect(relay.writes()[1]?.body).toMatchObject({
     intents: [

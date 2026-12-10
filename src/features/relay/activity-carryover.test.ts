@@ -367,7 +367,7 @@ test("evidence that stays stale holds the carryover only for the wait", async ()
     () => 1,
   );
   await carryover.run();
-  // Nine attempts over the backoff's first eight and a half minutes.
+  // Its tenth attempt comes 13.5 minutes in, without jitter.
   await vi.advanceTimersByTimeAsync(9 * 60_000);
   expect(relay.writes()).toEqual([]);
   expect(store.snapshot().carried).toBe(false);
@@ -405,6 +405,35 @@ test("evidence ready on one attempt starts the wait over", async () => {
   await vi.advanceTimersByTimeAsync(5 * 60_000);
   expect(relay.writes()).toHaveLength(tried);
   expect(store.snapshot().carried).toBe(false);
+  carryover.dispose();
+});
+
+test("failed writes before it do not stretch the evidence wait", async () => {
+  vi.useFakeTimers();
+  const { relay, store } = await loadedStore(rows);
+  const base = nipRs(
+    { [CHANNEL]: true },
+    {},
+    { evidence: { [DM]: { freshness: "stale" } } },
+  );
+  for (let read = 0; read < 40; read++)
+    relay.read({ rows: [], totals: null, marker: "1.0" });
+  const carryover = createCarryover(
+    source(base, stored, new Set([CHANNEL])),
+    store,
+    () => 1,
+  );
+  // The mute's writes go unanswered for six attempts (about two minutes).
+  await carryover.run();
+  await vi.advanceTimersByTimeAsync(62_000);
+  expect(store.snapshot().mutesMoved).toBe(false);
+  relay.write(applied(1));
+  await vi.advanceTimersByTimeAsync(64_000);
+  expect(store.snapshot().mutesMoved).toBe(true);
+  // The evidence wait still starts from its first step.
+  relay.write(applied(1));
+  await vi.advanceTimersByTimeAsync(14 * 60_000);
+  expect(store.snapshot().carried).toBe(true);
   carryover.dispose();
 });
 
