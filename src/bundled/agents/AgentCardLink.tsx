@@ -8,7 +8,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
-  agentCardShares,
+  addToBuzzLink,
+  agentCardLinkId,
   fetchAgentCard,
   type AgentCardDraft,
 } from "../../features/agents/agent-card";
@@ -17,33 +18,12 @@ import {
   LinkLabelContext,
   LinkPreviewContext,
 } from "../../features/conversation/LinkLabelContext";
-import { AGENT_CARD_ID } from "../../features/navigation/buzz-links";
 import { Avatar } from "../../shared/design-system/ui/Avatar";
 import { Button } from "../../shared/design-system/ui/Button";
 import { LinkLabel } from "../links/InlineLink";
 import styles from "./AgentCardLink.module.css";
 
-/** The card id of a share link of this build's Builderlab, such as
- * `https://app.builderlab.xyz/a/av_…` or `https://builderlab.xyz/agents/tinker`.
- * Another environment's share link stays a web link: Add to Buzz reads this
- * build's cards only. */
-export function agentCardLinkId(href: string, shares = agentCardShares()) {
-  try {
-    const url = new URL(href);
-    const [, section, id, ...rest] = url.pathname.split("/");
-    return url.protocol === "https:" &&
-      !url.port &&
-      Object.hasOwn(shares, url.hostname) &&
-      shares[url.hostname] === section &&
-      id &&
-      AGENT_CARD_ID.test(id) &&
-      (rest.length === 0 || (rest.length === 1 && rest[0] === ""))
-      ? id
-      : null;
-  } catch {
-    return null;
-  }
-}
+export { addToBuzzLink, agentCardLinkId };
 
 /** What a link shows of its card. */
 type Card = Readonly<{ name: string; picture: string }>;
@@ -114,10 +94,6 @@ export function createAgentCardReads(
 }
 
 export type AgentCardReads = ReturnType<typeof createAgentCardReads>;
-
-/** Opens Create agent from the card, as the share page's Add to Buzz does. */
-export const addToBuzzLink = (id: string) =>
-  `buzz://agent/new?card=${encodeURIComponent(id)}`;
 
 export function AgentCardLink({
   url,

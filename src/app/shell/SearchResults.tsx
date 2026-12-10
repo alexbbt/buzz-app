@@ -5,9 +5,8 @@ import {
 } from "../../features/identity-names/react";
 import { npubEncode } from "nostr-tools/nip19";
 import { publicKeyLabels } from "../../shared/identity/public-key";
-import { parseSearchBuzzLink } from "../../features/navigation/buzz-links";
 import { useChannelReference } from "../../features/conversation/channel-reference";
-import { buildBuzzLinkGroup } from "./buzz-link-search";
+import { buildBuzzLinkGroup, parseSearchLink } from "./buzz-link-search";
 import {
   type ReactNode,
   useEffect,
@@ -464,7 +463,7 @@ export function SearchResults({
   // takes over; quoting the URL or scoping to a conversation falls back to
   // search. Reject plugin links hitting the 256-char input cap so truncated
   // route parameters are never opened.
-  const parsedBuzzLink = useMemo(() => parseSearchBuzzLink(query), [query]);
+  const parsedBuzzLink = useMemo(() => parseSearchLink(query), [query]);
   const buzzLink =
     openLink &&
     !asking &&

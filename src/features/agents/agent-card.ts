@@ -42,6 +42,32 @@ export const agentCardCdn = (build = BUILD) => environment(build).cdn;
 /** The Builderlab share pages of this build's cards, whose ids it can read. */
 export const agentCardShares = (build = BUILD) => environment(build).shares;
 
+/** The card id of a share link of this build's Builderlab, such as
+ * `https://app.builderlab.xyz/a/av_…` or `https://builderlab.xyz/agents/tinker`.
+ * Another environment's share link stays a web link: Add to Buzz reads this
+ * build's cards only. */
+export function agentCardLinkId(href: string, shares = agentCardShares()) {
+  try {
+    const url = new URL(href);
+    const [, section, id, ...rest] = url.pathname.split("/");
+    return url.protocol === "https:" &&
+      !url.port &&
+      Object.hasOwn(shares, url.hostname) &&
+      shares[url.hostname] === section &&
+      id &&
+      AGENT_CARD_ID.test(id) &&
+      (rest.length === 0 || (rest.length === 1 && rest[0] === ""))
+      ? id
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Opens Create agent from the card, as the share page's Add to Buzz does. */
+export const addToBuzzLink = (id: string) =>
+  `buzz://agent/new?card=${encodeURIComponent(id)}`;
+
 /** Far above any real card. */
 const MAX_BYTES = 2 * 1024 * 1024;
 

@@ -286,7 +286,8 @@ if that desktop app is up and running.
   `"exact phrase"` and `-word`; type `?` for the full list. `ask:`
   sends the query to your default agent as a new chat. Pasting a `buzz://`
   navigation link (message, thread, channel, DM, plugin, Settings or agent
-  card) jumps straight to it, with a message preview before you press Enter.
+  card) or a Builderlab agent-card share link jumps straight to it, with a
+  message preview before you press Enter.
   Search also finds
   messages this device already received from any letters you remember
   (`dplyrlbk` finds "deploy rollback"), as you type, before the community's

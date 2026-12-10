@@ -4,10 +4,17 @@ import type {
   Profile,
 } from "../../features/relay/contracts";
 import type { RelaySession } from "../../features/relay/session";
-import type { SearchBuzzLink } from "../../features/navigation/buzz-links";
+import {
+  parseSearchBuzzLink,
+  type SearchBuzzLink,
+} from "../../features/navigation/buzz-links";
 import { namedChannel } from "../../features/conversation/channel-reference";
 import { channelIcon } from "../../features/channels/channel-icon";
 import { directMessageWith } from "../../features/direct-messages/message-person";
+import {
+  addToBuzzLink,
+  agentCardLinkId,
+} from "../../features/agents/agent-card";
 import { knownAgentPubkeys } from "../../features/agents/known";
 import { avatarMedia } from "../../shared/avatar-source";
 import { formatPublicKey } from "../../shared/identity/public-key";
@@ -21,6 +28,20 @@ import {
   UserIcon,
 } from "../../shared/design-system/icons/index";
 import type { SearchDestination, SearchGroup } from "./SearchChoices";
+
+/** Parse a pasted `buzz://` navigation link or Builderlab agent-card share
+ * link (`https://app.builderlab.xyz/a/<id>`, `https://builderlab.xyz/agents/<id>`)
+ * that search can jump straight to. */
+export function parseSearchLink(
+  input: string,
+): Readonly<{ href: string; link: SearchBuzzLink }> | null {
+  const direct = parseSearchBuzzLink(input);
+  if (direct) return direct;
+  const card = agentCardLinkId(input.trim());
+  return card
+    ? { href: addToBuzzLink(card), link: { format: "agent-card", card } }
+    : null;
+}
 
 /** Build the single direct-jump SearchGroup for a pasted `buzz://` link.
  * Bypasses `choose()` intentionally so raw `buzz://` URLs aren't stored in

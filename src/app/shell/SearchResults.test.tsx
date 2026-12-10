@@ -14049,17 +14049,34 @@ it("offers direct jump rows for other buzz:// link types, opens existing DMs dir
     expect(openConversation).toHaveBeenLastCalledWith("dm-alex");
     expect(openLink).not.toHaveBeenCalledWith(existingDmHref);
 
-    for (const [href, expected] of [
-      ["buzz://plugin?id=com.example.catalog&page=detail", "Catalog"],
-      ["buzz://settings?section=appearance", "Settings"],
-      ["buzz://agent/new?card=tinker", "New agent"],
+    for (const [href, expected, openedHref] of [
+      [
+        "buzz://plugin?id=com.example.catalog&page=detail",
+        "Catalog",
+        "buzz://plugin?id=com.example.catalog&page=detail",
+      ],
+      [
+        "buzz://settings?section=appearance",
+        "Settings",
+        "buzz://settings?section=appearance",
+      ],
+      [
+        "buzz://agent/new?card=tinker",
+        "New agent",
+        "buzz://agent/new?card=tinker",
+      ],
+      [
+        "https://app.builderlab.xyz/a/av_scout",
+        "New agent",
+        "buzz://agent/new?card=av_scout",
+      ],
     ] as const) {
       view.rerender(<SearchResults {...baseProps} query={href} />);
       const group = await screen.findByRole("group", { name: "Link" });
       const option = within(group).getByRole("option");
       await waitFor(() => expect(option).toHaveTextContent(expected));
       fireEvent.click(option);
-      expect(openLink).toHaveBeenLastCalledWith(href);
+      expect(openLink).toHaveBeenLastCalledWith(openedHref);
     }
 
     // Conversation-scoped search (Cmd+F) keeps normal message search.
