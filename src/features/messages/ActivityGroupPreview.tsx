@@ -176,6 +176,14 @@ export function ActivityGroupPreview({
           />
         </>
       }
+      timestamp={
+        !expanded && (
+          <span className={showTime ? undefined : "sr-only select-none"}>
+            <span className="sr-only select-none">Activity started </span>
+            <MessageTimestamp createdAt={first.createdAt} visible={showTime} />
+          </span>
+        )
+      }
       participants={participants.map((id) => ({
         id,
         name: named(id),
@@ -191,18 +199,6 @@ export function ActivityGroupPreview({
         expanded={expanded}
         onToggle={onToggle}
         label={`${expanded ? "Collapse" : "Show"} activity history: ${summaryLabel}`}
-        timestamp={
-          <span
-            className={
-              showTime
-                ? "shrink-0 whitespace-nowrap text-caption text-subtle"
-                : "sr-only select-none"
-            }
-          >
-            <span className="sr-only select-none">Activity started </span>
-            <MessageTimestamp createdAt={first.createdAt} visible={showTime} />
-          </span>
-        }
         icon={
           <>
             <RemoteWorkIcon
