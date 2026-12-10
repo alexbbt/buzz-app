@@ -1,4 +1,8 @@
-import { AdoptExistingAgent } from "../../features/agents/adopt-existing-agent";
+import {
+  AdoptExistingAgent,
+  pendingAdoption,
+  rememberAdoption,
+} from "../../features/agents/adopt-existing-agent";
 import { ProfilePanel } from "../profiles/ProfilePanel";
 import { createAgentMemories } from "../../features/agents/memory";
 import {
@@ -6979,6 +6983,81 @@ it("opens Create agent from an agent card's link and retires the link's visits w
     expect(
       matches({ ...routed, route: { version: 1, params: { card: "occam" } } }),
     ).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps an adoption pending through an agent card's creation until the agent from another device is opened", async () => {
+  const user = userEvent.setup();
+  const base = {
+    version: 1,
+    kind: "page",
+    pluginId: "buzz.agents",
+    pageId: "agents",
+    scope: null,
+  } as const;
+  const routed = {
+    ...base,
+    route: { version: 1, params: { card: "tinker" } },
+  } as const;
+  const navigator = {
+    snapshot: () => ({ entry: { id: "card", target: routed } }),
+    open: vi.fn(),
+    dismiss: vi.fn(),
+  } as unknown as Navigation;
+  const navigation: PageNavigation = {
+    entryId: "card",
+    openingId: "card",
+    target: routed,
+    signal: new AbortController().signal,
+    focus: "content",
+    position: () => undefined,
+    savePosition() {},
+    passThrough: () => () => {},
+    forSession: () => navigation,
+    resolve: () => true,
+    complete: () => true,
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        id: "tinker",
+        name: "Tinker",
+        avatarUrl: "https://cdn.example/tinker/avatar.png",
+        instructions: "You are Tinker.",
+      }),
+    ),
+  );
+  try {
+    const far: Agent = {
+      ...agent("Far", 3),
+      place: "elsewhere",
+      attention: {},
+    };
+    const { agents, appear } = setup([agent("Ada", 1)], {
+      later: far,
+      page: { navigator, navigation },
+    });
+    const winner = new AdoptExistingAgent(far.pubkey, "request-1");
+    const pending = ["target", "subject", "Tinker", "wss://c.example"] as const;
+    rememberAdoption(pending, winner.pubkey, "request-1");
+    agents.create.mockRejectedValue(winner);
+    const dialog = await screen.findByRole("dialog", { name: "Create agent" });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Create agent" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "isn't available here yet",
+    );
+    expect(pendingAdoption(pending)).toMatchObject({ pubkey: far.pubkey });
+    appear();
+    await user.click(
+      within(dialog).getByRole("button", { name: "Create agent" }),
+    );
+    expect(await screen.findByText(/another of your devices/)).toBeVisible();
+    expect(pendingAdoption(pending)).toBeUndefined();
   } finally {
     vi.unstubAllGlobals();
   }

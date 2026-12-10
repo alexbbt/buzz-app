@@ -395,6 +395,23 @@ export function AgentsPage({
     return true;
   };
   const build = (pubkey: string) => browse(pubkey);
+  /** Opens the agent another device made once it is listed here, and only
+   * then ends the pending adoption that keeps the same name from making
+   * another. */
+  const adoptFromAnotherDevice = async (
+    adopted: AdoptExistingAgent,
+    close: () => void,
+  ) => {
+    await agents.refresh({ fresh: true });
+    if (!agents.find(adopted.pubkey))
+      throw new Error(
+        "Your agent from another device isn't available here yet. Try again.",
+      );
+    completeAdoption(adopted);
+    close();
+    changeTab("yours");
+    build(adopted.pubkey);
+  };
   // Removing an agent closes only its own panel, without asking.
   const removed = (pubkey: string) =>
     setSelectedKey((key) => (key === pubkey ? undefined : key));
@@ -1105,18 +1122,9 @@ export function AgentsPage({
             changeTab("yours");
             build(agent.pubkey);
           }}
-          onAdopted={async (adopted) => {
-            const { pubkey } = adopted;
-            await agents.refresh({ fresh: true });
-            if (!agents.find(pubkey))
-              throw new Error(
-                "Your agent from another device isn't available here yet. Try again.",
-              );
-            completeAdoption(adopted);
-            setCreating(false);
-            changeTab("yours");
-            build(pubkey);
-          }}
+          onAdopted={(adopted) =>
+            adoptFromAnotherDevice(adopted, () => setCreating(false))
+          }
           openSettings={openSettings}
         />
       )}
@@ -1135,6 +1143,7 @@ export function AgentsPage({
             changeTab("yours");
             build(agent.pubkey);
           }}
+          onAdopted={(adopted) => adoptFromAnotherDevice(adopted, closeCard)}
         />
       )}
       {providerKey && (

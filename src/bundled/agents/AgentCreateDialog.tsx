@@ -48,10 +48,7 @@ import type {
   AgentUpdateRequest,
 } from "../../features/agents/service";
 import { compactAt } from "../../features/agents/compact-at";
-import {
-  AdoptExistingAgent,
-  completeAdoption,
-} from "../../features/agents/adopt-existing-agent";
+import { AdoptExistingAgent } from "../../features/agents/adopt-existing-agent";
 import { AgentSaveFooter } from "../../features/agents/AgentSaveButton";
 import {
   applySettingsProposal,
@@ -776,7 +773,6 @@ export function AgentCreateDialog({
             return;
           }
         }
-        completeAdoption(reason);
         setExisting(true);
       }
       if (settings) throw reason;
