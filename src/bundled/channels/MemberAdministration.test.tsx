@@ -393,6 +393,8 @@ it.each([
   ["admin", "guest", false],
   ["admin", "member", false],
   ["admin", "admin", false],
+  ["owner", "writer", true],
+  ["admin", "writer", false],
 ] as const)(
   "lets an %s add someone directly as %s from the split menu (Agent: %s)",
   async (actor, role, agent) => {
@@ -408,7 +410,9 @@ it.each([
             ? "View only Read messages and threads."
             : role === "member"
               ? "Participate Send messages, reply, and react."
-              : "Admin Manage this channel and its members.",
+              : role === "writer"
+                ? "Post only Send messages, reply, and react. Can't read the channel."
+                : "Admin Manage this channel and its members.",
       }),
     );
     const dialog = await screen.findByRole("dialog", { name: "Add member?" });
@@ -420,7 +424,9 @@ it.each([
           ? "Add with view-only access"
           : role === "member"
             ? "Add to participate"
-            : "Add as admin",
+            : role === "writer"
+              ? "Add with post-only access"
+              : "Add as admin",
     });
     await vi.waitFor(() => expect(add).toHaveFocus());
     await t.user.click(add);
@@ -450,11 +456,39 @@ it.each([
         ).not.toBeInTheDocument();
       else
         expect(row).toHaveTextContent(
-          role === "guest" ? "Viewing only" : "Admin",
+          role === "guest"
+            ? "Viewing only"
+            : role === "writer"
+              ? "Posting only"
+              : "Admin",
         );
     });
   },
 );
+
+it("leaves post only out of the split menu in an open channel", async () => {
+  const t = await setup(
+    "owner",
+    "absent",
+    true,
+    undefined,
+    false,
+    undefined,
+    false,
+    true,
+    undefined,
+    undefined,
+    "public",
+  );
+  await t.user.type(screen.getByRole("searchbox"), "Morgan");
+  await t.user.click(
+    await screen.findByRole("button", { name: /^Add Morgan .* as$/ }),
+  );
+  await screen.findByRole("menuitem", { name: /^View only/ });
+  expect(
+    screen.queryByRole("menuitem", { name: /^Post only/ }),
+  ).not.toBeInTheDocument();
+});
 
 it("cancels an addition from the split menu and retains the search and keyboard focus", async () => {
   const t = await setup("owner", "absent");
@@ -1299,6 +1333,39 @@ it("confirms removal and removes only the confirmed roster entry", async () => {
   ).not.toBeInTheDocument();
   expect(t.session.channels.get?.(id)?.members).not.toContain(t.target.pubkey);
 });
+it.each([
+  ["an admin of a private channel", "admin", "private", true],
+  ["the owner of an open channel", "owner", "public", false],
+  ["a member of a private channel", "member", "private", false],
+] as const)(
+  "offers posting only to %s: %s",
+  async (_, actor, visibility, offered) => {
+    const t = await setup(
+      actor,
+      "member",
+      true,
+      undefined,
+      false,
+      undefined,
+      false,
+      true,
+      undefined,
+      undefined,
+      visibility,
+    );
+    const row = required(screen.getByText("Morgan").closest("li"));
+    const actions = within(row).queryByRole("button", {
+      name: "Actions for Morgan",
+    });
+    if (actions) {
+      await t.user.click(actions);
+      await screen.findByRole("menu");
+    }
+    expect(
+      screen.queryByRole("menuitemradio", { name: "Posting only" }) !== null,
+    ).toBe(offered);
+  },
+);
 it.each(["member", "guest"])(
   "keeps the %s member directory usable without admin controls",
   async (actor) => {
@@ -1310,7 +1377,7 @@ it.each(["member", "guest"])(
     );
   },
 );
-it.each(["member", "bot", "admin", "guest"] as const)(
+it.each(["member", "bot", "admin", "guest", "writer"] as const)(
   "labels only exceptions in the %s row while retaining its checked role-menu choice",
   async (role) => {
     const t = await setup("owner", role, true, undefined, role === "bot");
@@ -1320,7 +1387,9 @@ it.each(["member", "bot", "admin", "guest"] as const)(
         ? "Participating"
         : role === "guest"
           ? "Viewing only"
-          : "Admin";
+          : role === "writer"
+            ? "Posting only"
+            : "Admin";
     const actions = within(row).getByRole("button", {
       name: "Actions for Morgan",
     });
@@ -1338,7 +1407,7 @@ it.each(["member", "bot", "admin", "guest"] as const)(
     await screen.findByRole("menuitem", { name: "Remove from channel" });
     expect(
       screen.getAllByRole("menuitemradio").map((item) => item.textContent),
-    ).toEqual(["Admin", "Participating", "Viewing only"]);
+    ).toEqual(["Admin", "Participating", "Viewing only", "Posting only"]);
     expect(
       screen.getByRole("menuitemradio", { name: caption }),
     ).toHaveAttribute("aria-checked", "true");

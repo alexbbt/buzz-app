@@ -10,7 +10,12 @@ import {
   lifecycleRecord,
 } from "../relay/channel-lifecycle-protocol.ts";
 
-export const editableMemberRoles = ["admin", "member", "guest"] as const;
+export const editableMemberRoles = [
+  "admin",
+  "member",
+  "guest",
+  "writer",
+] as const;
 export const SOLO_MEMBER_ROLE_KIND = 9050;
 export type EditableMemberRole = (typeof editableMemberRoles)[number];
 export type MemberRole = EditableMemberRole | "owner" | "bot" | "unknown";
@@ -32,6 +37,12 @@ export type MemberAuthority = Readonly<{
   canRemoveDmAgent: boolean;
   /** A NIP-CL system channel, where administration may also add members. */
   system: boolean;
+  /**
+   * Only an owner or admin grants `writer`, and only a private stream gives it
+   * meaning: an open channel's writer still reads what anyone reads, and a
+   * writer cannot post in a forum.
+   */
+  canGrantWriter: boolean;
 }>;
 const PUBKEY = /^[0-9a-f]{64}$/;
 
@@ -70,9 +81,14 @@ export function memberAuthority(
       entry.length > 4
     )
       throw new Error("Malformed channel membership state");
-    roles[key] = ["owner", "admin", "member", "guest", "bot"].includes(
-      role ?? "",
-    )
+    roles[key] = [
+      "owner",
+      "admin",
+      "member",
+      "guest",
+      "writer",
+      "bot",
+    ].includes(role ?? "")
       ? (role as MemberRole)
       : "unknown";
   }
@@ -126,6 +142,12 @@ export function memberAuthority(
       roles[viewer] !== "unknown" &&
       roles[viewer] !== "bot",
     system: type === "system",
+    canGrantWriter:
+      activeChannel &&
+      !solo &&
+      elevated.has(viewer) &&
+      type === "stream" &&
+      channelVisibility(metadata) === "private",
   });
 }
 
@@ -142,9 +164,12 @@ export function canSetMemberRole(
   agentOwner?: string,
 ) {
   if (!isRoleTarget(state, viewer, key)) return false;
+  if (next === "writer") return state.canGrantWriter;
   if (state.canManage) return true;
   if (!state.canManageSolo) return false;
   const current = state.roles[key];
+  // The Solo role command has no writer transitions.
+  if (current === "writer") return false;
   if (next === "admin") return current !== "admin" && agentOwner === viewer;
   if (next === "guest") return current !== "guest";
   return current === "admin" || (current === "guest" && !!agentOwner);
@@ -192,6 +217,15 @@ export function canTransferOwnership(
   );
 }
 
+/** Adding someone takes manage rights, and writer also takes a channel that gives it meaning. */
+function canAddAs(state: MemberAuthority, role: MemberChange["role"]) {
+  return (
+    isEditableMemberRole(role) &&
+    state.canManage &&
+    (role !== "writer" || state.canGrantWriter)
+  );
+}
+
 export function authorizeMemberChange(
   state: MemberAuthority,
   viewer: string,
@@ -207,7 +241,7 @@ export function authorizeMemberChange(
       !state.canManage ||
       change.pubkey === viewer ||
       change.pubkey in state.roles ||
-      !isEditableMemberRole(change.role)
+      !canAddAs(state, change.role)
     )
       throw new Error(
         "Membership or permissions changed. Refresh members and roles before trying again.",
@@ -216,8 +250,7 @@ export function authorizeMemberChange(
   }
   if (
     !(change.expectedRole === "absent"
-      ? isEditableMemberRole(change.role) &&
-        state.canManage &&
+      ? canAddAs(state, change.role) &&
         PUBKEY.test(change.pubkey) &&
         change.pubkey !== viewer &&
         !(change.pubkey in state.roles)
