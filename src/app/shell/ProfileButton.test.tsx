@@ -1272,6 +1272,141 @@ it.each([
   },
 );
 
+it("renames no one from a verified head restored from disk", async () => {
+  const { createRelaySession } = await import("../../features/relay/session");
+  const { eventDto } = await import("../../features/relay/events");
+  const { keypair, metadata, profile, roster, scriptedTransport, signed } =
+    await import("../../features/relay/testing");
+  const viewer = keypair();
+  const relay = keypair();
+  const head = eventDto(
+    signed(relay, {
+      kind: 30382,
+      content: "",
+      created_at: 1_700_000_002,
+      tags: [
+        ["d", viewer.pubkey],
+        ["p", viewer.pubkey],
+        ["active", "true"],
+        ["display_name", "Verified Person"],
+        ["username", "vperson"],
+        ["issuer_label", "Example"],
+        ["verified_at", "1700000002"],
+      ],
+    }),
+  );
+  const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
+  let live!: import("../../features/relay/live").LiveCallbacks;
+  const owner = createRelaySession(
+    {
+      ...wire.transport,
+      verifiedProfiles: { pubkey: relay.pubkey, multipleIssuers: false },
+      readVerifiedProfileAuthority: async () => null,
+      subscribe(callbacks) {
+        live = callbacks;
+        return {
+          update() {},
+          retry() {},
+          dispose() {},
+          syncVerifiedProfiles: () => () => {},
+        };
+      },
+    },
+    {
+      prepared: true,
+      revalidate: true,
+      persistence: {
+        read: async () => [],
+        write: async () => {},
+        remove: async () => {},
+        retain: async () => {},
+        clear: async () => {},
+        close: () => {},
+        readProfiles: async () => [structuredClone(head)],
+      },
+    },
+  );
+  live.state({ status: "connected", routes: [], federated: true });
+  owner.session.channels.ensureList();
+  const initialRoster = wire.next();
+  await owner.restore();
+  // The disk head shows, as cached, before anything checks it.
+  await waitFor(() =>
+    expect(
+      owner.session.profiles.snapshot().get(viewer.pubkey)?.verified?.status,
+    ).toBe("cached"),
+  );
+  resetSharedTimeZones();
+  const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const held = { name: "kind0-name", about: "Keep me", tz: zone };
+  const publish = vi
+    .spyOn(communityApi, "publishProfile")
+    .mockResolvedValue(undefined);
+  const inspect = vi.spyOn(communityApi, "inspectProfile").mockResolvedValue({
+    exists: true,
+    existing: held,
+    profile: { name: "kind0-name", picture: "", about: "Keep me" },
+    signedAt: 1_700_000_001,
+  });
+  const subscribe = () => () => {};
+  const presence = { status: "online", preference: "auto", error: null };
+  const snapshot = {
+    viewer: viewer.pubkey,
+    selected: "https://community.test",
+    profile: { name: "Local only", picture: "" },
+  };
+  const connection = {
+    viewer: viewer.pubkey,
+    status: "ready",
+    session: owner.session,
+  };
+  const communities = {
+    subscribe,
+    snapshot: () => snapshot,
+    presence: { subscribe, snapshot: () => presence },
+    relay: { subscribe, snapshot: () => connection },
+  } as unknown as Communities;
+  const actions: readonly [] = [];
+  const view = render(
+    <ProfileButton
+      communities={communities}
+      accountActions={
+        {
+          subscribe,
+          snapshot: () => actions,
+        } as unknown as AccountActionsService
+      }
+      appearance={testAppearance}
+      settingsSelected={false}
+      onSettings={() => {}}
+    />,
+  );
+  try {
+    await act(async () => {
+      initialRoster.respond([
+        roster(relay, "a", [viewer.pubkey]),
+        metadata(relay, "a", "A"),
+      ]);
+    });
+    for (let round = 0; round < 6; round += 1)
+      await act(async () => {
+        for (const request of wire.pending.splice(0))
+          request.respond(
+            request.filters[0]?.kinds?.[0] === 0
+              ? [profile(viewer, held, 1_700_000_001)]
+              : [],
+          );
+      });
+    expect(owner.session.live.snapshot().roster.state).toBe("verified");
+    expect(publish).not.toHaveBeenCalled();
+  } finally {
+    publish.mockRestore();
+    inspect.mockRestore();
+    view.unmount();
+    owner.dispose();
+  }
+});
+
 it.each([
   ["admitted this device through its federated authorization", true, 1],
   ["only let this device in", false, 0],
