@@ -476,6 +476,9 @@ export function AgentCreateDialog({
   const [pending, setPending] = useState(false);
   const [showRemoteIntro, setShowRemoteIntro] = useState(false);
   const [error, setError] = useState("");
+  // The provider named an agent from another device and no one took it on, so
+  // creating again would only make a second agent.
+  const [existing, setExisting] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [configurationReady, setConfigurationReady] = useState(false);
   const avatarRef = useRef<AvatarPrepare>(null);
@@ -529,6 +532,7 @@ export function AgentCreateDialog({
   const [settingUp, setSettingUp] = useState(false);
   const setUpButton = useRef<HTMLButtonElement>(null);
   const canCreate =
+    !existing &&
     admission.state === "open" &&
     (!Configuration || configurationReady || picked);
   const close = () => setOpen(false);
@@ -712,8 +716,10 @@ export function AgentCreateDialog({
         );
     } catch (reason) {
       setPending(false);
-      if (reason instanceof AdoptExistingAgent && onAdopted)
-        return onAdopted(reason.pubkey);
+      if (reason instanceof AdoptExistingAgent) {
+        if (onAdopted) return onAdopted(reason.pubkey);
+        setExisting(true);
+      }
       if (settings) throw reason;
       setError(message(reason));
     }

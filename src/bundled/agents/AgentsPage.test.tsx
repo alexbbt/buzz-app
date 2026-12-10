@@ -1345,6 +1345,22 @@ it("makes a new agent in the create dialog and goes straight to building it", as
   expect(screen.getByRole("heading", { name: "Nova" })).toBeInTheDocument();
 });
 
+it("opens the agent from another device instead of making one when the provider names it", async () => {
+  const user = userEvent.setup();
+  const far: Agent = { ...agent("Far", 3), place: "elsewhere", attention: {} };
+  const { agents } = setup([agent("Ada", 1), far]);
+  agents.create.mockRejectedValueOnce(new AdoptExistingAgent(far.pubkey));
+  await user.click(screen.getByRole("button", { name: "New agent" }));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Create a new agent" }),
+  );
+  await user.type(screen.getByLabelText("Name"), "Nova");
+  await user.click(screen.getByRole("button", { name: "Create agent" }));
+  expect(await screen.findByText(/another of your devices/)).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "Create agent" })).toBeNull();
+  expect(agents.create).toHaveBeenCalledTimes(1);
+});
+
 it("stays on the grid when the new agent belongs to a community no longer shown", async () => {
   const user = userEvent.setup();
   const { agents } = setup([agent("Ada", 1)], { shown: false });

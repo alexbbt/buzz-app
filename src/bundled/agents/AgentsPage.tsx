@@ -1093,6 +1093,11 @@ export function AgentsPage({
             changeTab("yours");
             build(agent.pubkey);
           }}
+          onAdopted={(pubkey) => {
+            setCreating(false);
+            changeTab("yours");
+            build(pubkey);
+          }}
           openSettings={openSettings}
         />
       )}

@@ -2358,6 +2358,21 @@ it("marks only a hosted creation as the first agent, and hands an adopted agent 
   );
 });
 
+it("won't make another agent when an ordinary creation is told another device's agent exists", async () => {
+  const localType = carrying("test/local", "Local", false);
+  const { agents, onCreated, dialog, user } = setup([localType], async () => {
+    throw new AdoptExistingAgent("9".repeat(64));
+  });
+  await user.type(within(dialog).getByLabelText("Name"), "Nova");
+  await user.click(createButton());
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+    "another device",
+  );
+  await user.click(createButton());
+  expect(agents.create).toHaveBeenCalledTimes(1);
+  expect(onCreated).not.toHaveBeenCalled();
+});
+
 it("preserves the existing avatar and requested name when saving a proposed update", async () => {
   const agents = { ...noAvatarSources, create: vi.fn() } as unknown as Agents;
   const onSave = vi.fn().mockResolvedValue(undefined);
