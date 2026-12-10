@@ -17,6 +17,8 @@ import {
   releaseBestie,
   rememberFirstAgent,
   welcomeStart,
+  greetsFirstAgent,
+  recordWelcomeStart,
 } from "./FirstAgentWelcome";
 
 export type OwnerWelcome = NonNullable<RemoteAgentType["welcome"]>;
@@ -64,6 +66,24 @@ export function holdBestie(
     !bestie.saving();
 }
 
+/** Records where the welcome of `agent`, just made the Bestie, starts, once
+ * the account has saved it. A choice made after that is then known to be the
+ * owner's, however its protection fares. A welcome with no start recorded
+ * keeps the Bestie it finds, as no choice can be ruled out. */
+export async function startWelcome(
+  session: RelaySession,
+  scope: string,
+  agent: string,
+) {
+  const version = session.mainAgent?.version;
+  if (!version || !greetsFirstAgent(scope, agent)) return;
+  try {
+    recordWelcomeStart(scope, agent, (await version()) ?? 0);
+  } catch {
+    // Left unrecorded, the welcome keeps whatever Bestie it finds.
+  }
+}
+
 /** Once the first hosted agent's verified DM `channel` is open, asks its
  * provider to greet the owner there, whichever DM Bestie shows meanwhile, until
  * this device has converged (the greeted DM saved, which later visits then
@@ -105,14 +125,7 @@ export function useOwnerWelcome({
       if (!settled && !unchanged()) keepBestie(scope, agent, channel);
     };
     const stop = store.subscribe(protect);
-    const version = session.mainAgent?.version;
     void (async () => {
-      const start = version
-        ? await version().then(
-            (current) => welcomeStart(scope, agent, current ?? 0),
-            () => undefined,
-          )
-        : undefined;
       const { claimed, claimedChat, unclaimed } = await welcome
         .enqueue({
           pubkey: agent,
@@ -162,12 +175,13 @@ export function useOwnerWelcome({
         throw new Error("The claimed agent isn't available yet.");
       // A Bestie chosen or removed meanwhile is newer, and stays, on this
       // visit and every later one, until this welcome settles.
-      let kept = bestieKept(scope, agent) || !unchanged();
-      if (version && !kept) {
-        if (start === undefined)
-          throw new Error("The Bestie's choice couldn't be ruled out.");
-        kept = ((await version()) ?? 0) > start;
-      }
+      const version = session.mainAgent?.version;
+      const start = welcomeStart(scope, agent);
+      const kept =
+        bestieKept(scope, agent) ||
+        !unchanged() ||
+        (!!version &&
+          (start === undefined || ((await version()) ?? 0) > start));
       if (
         kept ? !keepBestie(scope, agent, channel) : !canKeepBestie(scope, agent)
       )
@@ -177,7 +191,10 @@ export function useOwnerWelcome({
       if (claimedChat && !rememberWelcomedChat(scope, claimed, claimedChat))
         throw new Error("The greeted DM couldn't be saved.");
       settled = true;
-      if (!kept) await chooseDefaultAgent(session, scope, claimed);
+      if (!kept) {
+        await chooseDefaultAgent(session, scope, claimed);
+        if (unclaimed) void startWelcome(session, scope, claimed);
+      }
       forgetFirstAgent(scope, agent);
     })()
       .catch(() => attempted.delete(id))

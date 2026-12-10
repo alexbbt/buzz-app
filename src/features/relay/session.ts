@@ -2220,8 +2220,8 @@ export function createRelaySession(
     return read && write
       ? Object.freeze({
           read: () => read(bounded(10_000)),
-          write: (agent: string | null) =>
-            queue(() => write(agent, bounded(20_000))),
+          write: (agent: string | null, republish?: boolean) =>
+            queue(() => write(agent, bounded(20_000), republish)),
           ...(version ? { version: () => version(bounded(10_000)) } : {}),
           ...(clear
             ? {

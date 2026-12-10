@@ -251,6 +251,19 @@ it("versions the account's main agent record by each choice saved to it", async 
   );
 });
 
+it("signs a main agent choice that is already saved again only when asked", async () => {
+  const transport = await connectNativeTransport(community);
+  await transport.writeMainAgent?.("a".repeat(64), signal);
+  const saved = await transport.readMainAgentVersion?.(signal);
+  await transport.writeMainAgent?.("a".repeat(64), signal);
+  expect(await transport.readMainAgentVersion?.(signal)).toBe(saved);
+  await transport.writeMainAgent?.("a".repeat(64), signal, true);
+  expect(await transport.readMainAgentVersion?.(signal)).toBeGreaterThan(
+    saved ?? 0,
+  );
+  expect(await transport.readMainAgent?.(signal)).toBe("a".repeat(64));
+});
+
 it("saves and reads back the account's main agent", async () => {
   const transport = await connectNativeTransport(community);
   expect(await transport.readMainAgent?.(signal)).toBeUndefined();

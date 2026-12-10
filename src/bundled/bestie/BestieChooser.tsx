@@ -23,6 +23,7 @@ import { FIRST_AGENT_NAME, ONBOARDING_INSTRUCTIONS } from "./onboarding";
 import {
   holdBestie,
   selectableAfterRefresh,
+  startWelcome,
   WELCOME_TIMEOUT_MS,
 } from "./owner-welcome";
 import { rememberWelcomedChat } from "./chat";
@@ -103,7 +104,10 @@ export function BestieChooser({
     setSaving(true);
     setError("");
     try {
-      await chooseDefaultAgent(session, scope, pubkey);
+      await chooseDefaultAgent(session, scope, pubkey, {
+        republish: !keepsCreated,
+      });
+      if (keepsCreated) void startWelcome(session, scope, pubkey);
       setCreated("");
       setRemote(undefined);
     } catch (reason) {

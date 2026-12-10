@@ -47,8 +47,8 @@ import { setThreadPlacementPreference } from "../../features/messages/thread-pre
 import { readView, writeView } from "../../shared/view-state";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { providerNamed } from "../../features/agents/provider-name";
-import { releaseBestie, rememberFirstAgent } from "./FirstAgentWelcome";
-import type { OwnerWelcome } from "./owner-welcome";
+import { rememberFirstAgent } from "./FirstAgentWelcome";
+import { startWelcome, type OwnerWelcome } from "./owner-welcome";
 import { PinnedBestie } from "./PinnedBestie";
 import { bestieInlineTarget, bestieRoute, bestieThreadTarget } from "./routes";
 import { BestieNavigationProvider } from "../../app/shell/BestieNavigation";
@@ -162,7 +162,8 @@ async function fixture({
   hosted?: boolean;
   account?: {
     read(): Promise<string | null>;
-    write(agent: string | null): Promise<void>;
+    write(agent: string | null, republish?: boolean): Promise<void>;
+    version?(): Promise<number | undefined>;
   };
 } = {}) {
   // jsdom has no native scrolling; thread reveals still use this DOM boundary.
@@ -290,7 +291,12 @@ async function fixture({
       openDirectMessage: open,
       ...(account && {
         readMainAgent: account.read,
-        writeMainAgent: account.write,
+        writeMainAgent: (
+          agent: string | null,
+          _signal: AbortSignal,
+          republish?: boolean,
+        ) => account.write(agent, republish),
+        ...(account.version && { readMainAgentVersion: account.version }),
       }),
       writer: {
         kinds: [9, 9000],
@@ -1090,8 +1096,8 @@ describe("a first hosted agent", () => {
     const record = { value: null as string | null, version: 0 };
     const account = {
       read: async () => record.value,
-      write: async (agent: string | null) => {
-        if (record.value === agent) return;
+      write: async (agent: string | null, republish?: boolean) => {
+        if (record.value === agent && !republish) return;
         record.value = agent;
         record.version++;
       },
@@ -1103,11 +1109,11 @@ describe("a first hosted agent", () => {
       const f = await fixture({ hosted: true, account });
       rememberFirstAgent(f.scope, pollen);
       await chooseDefaultAgent(f.session, f.scope, pollen);
+      await startWelcome(f.session, f.scope, pollen);
       return f;
     };
     const restart = (f: Awaited<ReturnType<typeof start>>) => {
       cleanup();
-      releaseBestie(f.scope, pollen);
       return fixture({ hosted: true, account, identity: f.identity });
     };
     const reselect = async (f: Awaited<ReturnType<typeof start>>) => {
@@ -1286,51 +1292,6 @@ describe("a first hosted agent", () => {
         readView(f.scope, `bestie-welcome-kept.v1:${pollen}`, null),
       ).toBeNull();
       expect(f.open.mock.calls.map(([keys]) => keys[0])).not.toContain(fizz);
-    });
-
-    it("keeps an explicit choice whose protection could not be saved across a restart, and settles once storage works", async () => {
-      const f = await start();
-      const set = Storage.prototype.setItem;
-      const blocked = vi
-        .spyOn(Storage.prototype, "setItem")
-        .mockImplementation(function (this: Storage, key, value) {
-          if (key.includes("bestie-welcome-")) throw new Error("full");
-          return set.call(this, key, value);
-        });
-      const answer = await reselect(f);
-      await act(async () => answer.reject(new Error("offline")));
-      await act(async () => new Promise((r) => setTimeout(r, 20)));
-      expect(
-        readView(f.scope, `bestie-welcome-kept.v1:${pollen}`, null),
-      ).toBeNull();
-
-      const g = await restart(f);
-      g.enqueue.mockResolvedValue(winner);
-      g.mount();
-      await waitFor(() => expect(g.enqueue).toHaveBeenCalledOnce());
-      await act(async () => new Promise((r) => setTimeout(r, 50)));
-      expect(record.value).toBe(pollen);
-      expect(readView(g.scope, "solo:default-agent", null)).toBe(pollen);
-      expect(g.open.mock.calls.map(([keys]) => keys[0])).not.toContain(fizz);
-
-      blocked.mockRestore();
-      cleanup();
-      g.enqueue.mockResolvedValue({
-        agent: pollen,
-        channel: pollenDM,
-        state: "sent",
-      });
-      g.mount();
-      await waitFor(() => expect(g.enqueue).toHaveBeenCalledTimes(2));
-      await act(async () => new Promise((r) => setTimeout(r, 50)));
-      expect(record.value).toBe(pollen);
-      expect(
-        readView(g.scope, `bestie-welcome-kept.v1:${pollen}`, null),
-      ).toBeNull();
-      cleanup();
-      g.mount();
-      await act(async () => new Promise((r) => setTimeout(r, 50)));
-      expect(g.enqueue).toHaveBeenCalledTimes(2);
     });
 
     it("still adopts the provider's winner after a restart when storage works and no choice was made", async () => {

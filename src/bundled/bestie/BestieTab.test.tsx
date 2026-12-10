@@ -153,7 +153,7 @@ it("shows on the saved Bestie only, and moves when Change picks another", async 
   await user.click(
     within(confirmation).getByRole("button", { name: "Switch to Bea" }),
   );
-  expect(mainAgent.write).toHaveBeenCalledWith(bea.pubkey);
+  expect(mainAgent.write).toHaveBeenCalledWith(bea.pubkey, true);
   await vi.waitFor(() => expect(tab.when?.(bea)).toBe(true));
   expect(tab.when?.(ada)).toBe(false);
   // The host is told, so the tab moves without a reload.
@@ -330,7 +330,7 @@ it("offers a remote agent in Change, and says what it can't do before switching"
   await user.click(
     within(confirmation).getByRole("button", { name: "Switch to Cara" }),
   );
-  expect(mainAgent.write).toHaveBeenCalledWith(cara.pubkey);
+  expect(mainAgent.write).toHaveBeenCalledWith(cara.pubkey, true);
 });
 
 it("says nothing of remote agents when switching to one on this device", async () => {
@@ -562,7 +562,7 @@ it("asks before making a remote former Bestie your Bestie again, and Cancel chan
       }),
     ).getByRole("button", { name: "Use as bestie" }),
   );
-  expect(mainAgent.write).toHaveBeenCalledWith(ada.pubkey);
+  expect(mainAgent.write).toHaveBeenCalledWith(ada.pubkey, true);
   await vi.waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
 });
 
@@ -1002,7 +1002,7 @@ it("shows a Former Bestie tab while a former Bestie has a setting on, with a way
   await user.click(
     within(confirmation).getByRole("button", { name: "Switch to Ada" }),
   );
-  expect(mainAgent.write).toHaveBeenCalledWith(ada.pubkey);
+  expect(mainAgent.write).toHaveBeenCalledWith(ada.pubkey, true);
   // This device made it Bestie, so the plugin hears of it.
   await vi.waitFor(() => expect(made).toHaveBeenCalledWith(ada.pubkey));
   await vi.waitFor(() => expect(tab.when?.(remembering)).toBe(false));

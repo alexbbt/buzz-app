@@ -73,16 +73,27 @@ export function canKeepBestie(scope: string, agent: string) {
   return saved;
 }
 
-/** The version of the account's saved Bestie record when `agent`'s welcome
- * first started, saved the first time and read back after that; undefined when
- * it can't be saved or read. Choices saved to the account afterwards, on any
- * device, move that version on, so they stay known after a restart even if
- * their protection could not be saved. */
-export function welcomeStart(scope: string, agent: string, version: number) {
-  if (viewRevision(scope, startKey(agent)) === undefined) return undefined;
-  const earlier = readView<unknown>(scope, startKey(agent), null);
-  if (typeof earlier === "number") return earlier;
-  return writeView(scope, startKey(agent), version) ? version : undefined;
+/** Records the version of the account's saved Bestie record as `agent`
+ * became the Bestie, which is when its welcome starts: what no choice is
+ * known to have followed. Whether it was saved is returned. */
+export function recordWelcomeStart(
+  scope: string,
+  agent: string,
+  version: number,
+) {
+  return writeView(scope, startKey(agent), version);
+}
+
+/** The version recorded for `agent`'s welcome; undefined when none was, or it
+ * can't be read, so a choice since then can't be ruled out. */
+export function welcomeStart(scope: string, agent: string) {
+  const start = readView<unknown>(scope, startKey(agent), null);
+  return typeof start === "number" ? start : undefined;
+}
+
+/** Whether `agent` is one whose provider welcomes the owner. */
+export function greetsFirstAgent(scope: string, agent: string) {
+  return viewRevision(scope, greetingKey(agent)) === "true";
 }
 
 /** Ends the protection and start record of a welcome that has settled. */

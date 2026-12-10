@@ -16,8 +16,8 @@ let relay: Relay;
 
 const account = {
   read: async () => relay.agent,
-  write: async (agent: string | null) => {
-    if (relay.agent === agent) return;
+  write: async (agent: string | null, republish?: boolean) => {
+    if (relay.agent === agent && !republish) return;
     relay.agent = agent;
     relay.version++;
   },
@@ -68,9 +68,10 @@ async function boot() {
       }),
     );
   };
-  const choose = (agent: string) =>
-    act(() => solo.chooseDefaultAgent(session, scope, agent));
-  return { enqueue, run, choose, saved, chat };
+  const choose = (agent: string, republish = false) =>
+    act(() => solo.chooseDefaultAgent(session, scope, agent, { republish }));
+  const start = () => act(() => welcome.startWelcome(session, scope, first));
+  return { enqueue, run, choose, start, saved, chat };
 }
 
 const failWrites = (...parts: string[]) => {
@@ -87,7 +88,7 @@ const failWrites = (...parts: string[]) => {
 const failWelcomeWrites = () => failWrites("bestie-welcome-kept");
 
 async function firstRun(
-  choice: "during" | "after" | "never",
+  choice: "during" | "after" | "same" | "never",
   failing = ["bestie-welcome-kept"],
 ) {
   relay = { agent: undefined, version: 0 };
@@ -95,6 +96,7 @@ async function firstRun(
   const unsaved = failWrites(...failing);
   p.saved.rememberFirstAgent(scope, first);
   await p.choose(first);
+  await p.start();
   let fail!: (reason: unknown) => void;
   p.enqueue.mockImplementation(
     () => new Promise((_, reject) => (fail = reject)),
@@ -102,10 +104,11 @@ async function firstRun(
   const view = await p.run();
   await waitFor(() => expect(p.enqueue).toHaveBeenCalledOnce());
   const reselect = async () => {
-    await p.choose(other);
-    await p.choose(first);
+    if (choice === "same") return p.choose(first, true);
+    await p.choose(other, true);
+    await p.choose(first, true);
   };
-  if (choice === "during") await reselect();
+  if (choice === "during" || choice === "same") await reselect();
   await act(async () => fail(new Error("offline")));
   await act(async () => new Promise((r) => setTimeout(r, 20)));
   if (choice === "after") await reselect();
@@ -205,6 +208,61 @@ describe("a welcome recovered after a restart", () => {
       expect(p.chat.welcomedChat(scope, winner)).toBe(winnerDM),
     );
     expect(relay.agent).toBe(first);
+  });
+
+  it("keeps an explicit choice of the agent that was already the Bestie", async () => {
+    await firstRun("same");
+
+    const p = await boot();
+    p.enqueue.mockResolvedValue({
+      agent: winner,
+      channel: winnerDM,
+      state: "sent",
+    });
+    await p.run();
+    await waitFor(() =>
+      expect(p.chat.welcomedChat(scope, winner)).toBe(winnerDM),
+    );
+    expect(relay.agent).toBe(first);
+  });
+
+  describe("with no start recorded", () => {
+    const noStart = () => firstRun("never", ["bestie-welcome-"]);
+
+    it("keeps the Bestie and settles when its own agent greets", async () => {
+      await noStart();
+
+      const p = await boot();
+      p.enqueue.mockResolvedValue({
+        agent: first,
+        channel: firstDM,
+        state: "sent",
+      });
+      await p.run();
+      await waitFor(() =>
+        expect(p.chat.welcomedChat(scope, first)).toBe(firstDM),
+      );
+      expect(relay.agent).toBe(first);
+    });
+
+    it("keeps the Bestie when the provider names another agent, which the owner can still choose", async () => {
+      await noStart();
+
+      const p = await boot();
+      p.enqueue.mockResolvedValue({
+        agent: winner,
+        channel: winnerDM,
+        state: "sent",
+      });
+      await p.run();
+      await waitFor(() =>
+        expect(p.chat.welcomedChat(scope, winner)).toBe(winnerDM),
+      );
+      expect(relay.agent).toBe(first);
+
+      await p.choose(winner, true);
+      expect(relay.agent).toBe(winner);
+    });
   });
 
   it("still adopts the provider's winner when no choice was made since it started", async () => {

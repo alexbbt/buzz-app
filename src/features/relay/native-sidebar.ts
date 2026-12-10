@@ -203,6 +203,8 @@ export function nativeSidebar(transport: ReadTransport) {
       /** Write a record even where none exists and `next` matches the empty
        * value, as saving none does. */
       record?: boolean;
+      /** Sign it again even when it matches what is saved. */
+      republish?: boolean;
     },
     confirms: (current: Record<string, unknown>) => boolean,
     conflict: string,
@@ -227,7 +229,9 @@ export function nativeSidebar(transport: ReadTransport) {
     const payload = withLegacy(base);
     const draft = prepare(payload, base.createdAt);
     const unchanged =
-      same(payload, draft.next) && (current.createdAt > 0 || !draft.record);
+      !draft.republish &&
+      same(payload, draft.next) &&
+      (current.createdAt > 0 || !draft.record);
     if (unchanged) return draft.result;
     // Reject unsupported/over-budget writes at the existing projection boundary.
     if (coordinate === "main-agent") mainAgent(draft.next);
@@ -266,7 +270,11 @@ export function nativeSidebar(transport: ReadTransport) {
     async readMainAgentVersion(signal: AbortSignal) {
       return (await head("main-agent", signal)).createdAt || undefined;
     },
-    async writeMainAgent(agent: string | null, signal: AbortSignal) {
+    async writeMainAgent(
+      agent: string | null,
+      signal: AbortSignal,
+      republish = false,
+    ) {
       if (agent !== null && !agentKey.test(agent))
         throw new Error("Invalid main agent intent");
       await mutate(
@@ -278,6 +286,7 @@ export function nativeSidebar(transport: ReadTransport) {
           next: { version: 1, agent },
           result: undefined,
           record: true,
+          republish,
         }),
         (value) => value.agent === agent,
         "The main agent changed on another device; reload and try again",

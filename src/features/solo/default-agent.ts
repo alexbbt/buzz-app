@@ -49,11 +49,11 @@ function remember(account: Account, agent: string | undefined) {
   notifySaved();
 }
 /** Saves `agent`, or none, to the account; its choice is known once saved. */
-async function save(account: Account, agent: string | null) {
+async function save(account: Account, agent: string | null, republish = false) {
   saving.set(account, (saving.get(account) ?? 0) + 1);
   for (const listener of listeners) listener();
   try {
-    await account.write(agent);
+    await (republish ? account.write(agent, true) : account.write(agent));
     // Known with its value, before it stops counting as pending.
     saved.set(account, agent ?? undefined);
     // A failed choice after this falls back to it, not to an older read.
@@ -96,11 +96,14 @@ export function restoreDefaultAgent(
   return setDefaultAgent(scope, previous);
 }
 
-/** The viewer's own choice: saved here, then to their account. */
+/** The viewer's own choice: saved here, then to their account. Choosing the
+ * agent already saved there signs it again only with `republish`, so the
+ * account's record shows a choice made after the one it already held. */
 export async function chooseDefaultAgent(
   session: RelaySession,
   scope: string,
   pubkey: string,
+  { republish = false }: { republish?: boolean } = {},
 ) {
   const account = session.mainAgent;
   if (account) {
@@ -112,7 +115,7 @@ export async function chooseDefaultAgent(
   if (!account) return;
   const attempt = advance(account);
   try {
-    await save(account, pubkey);
+    await save(account, pubkey, republish);
   } catch {
     // Initial-read recovery must not replace an already settled account choice.
     if (revision(account) === attempt && !saved.has(account)) {
