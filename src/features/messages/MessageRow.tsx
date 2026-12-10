@@ -132,8 +132,6 @@ import styles from "./Messages.module.css";
 import { LinkPreviews } from "./LinkPreviews";
 import { LinkDismissalScope } from "./LinkDismissalScope";
 import { previewCards } from "./preview-links";
-import { linkMediaRatio, railSize } from "./rail-size";
-import { resolveMatch } from "../../plugins/contributions";
 import { usesLargeEmojiPresentation } from "./emoji-size";
 import { MessageReactionControls, MessageReactions } from "./MessageReactions";
 
@@ -901,11 +899,6 @@ function MessageRowContent({
       row.attachments,
     ],
   );
-  const linkRenderers = useSyncExternalStore(
-    linkPreviewRegistry?.subscribe ?? noSubscribe,
-    linkPreviewRegistry?.snapshot ?? (() => none),
-    linkPreviewRegistry?.snapshot ?? (() => none),
-  );
   const claimed = (attachment: ChannelMessage["attachments"][number]) => {
     try {
       return !!claims?.call(messageRenderer, row, attachment);
@@ -959,14 +952,6 @@ function MessageRowContent({
   };
   const copiedCards = railCards(true);
   const cards = railCards();
-  const large =
-    railSize({
-      attachments: copiedGroups(false).flat(),
-      links: previewed.flatMap(({ url }) => {
-        const renderer = resolveMatch(linkRenderers, url);
-        return renderer ? [linkMediaRatio(renderer, url)] : [];
-      }),
-    }) === "large";
   const attachmentContent = (copied = false) =>
     copiedGroups(copied).some((group) => !inRail(group)) && (
       <MessageAttachments
@@ -1875,7 +1860,6 @@ function MessageRowContent({
                 <LinkDismissalScope row={shown} session={session}>
                   <LinkPreviews
                     {...railProps}
-                    size={large ? "large" : "small"}
                     links={previewed}
                     registry={linkPreviewRegistry}
                     settings={extensions?.settings}
