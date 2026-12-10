@@ -67,8 +67,10 @@ export interface Notifications {
   /** Bundled, non-silent names accepted by soundSelector and previewSound. */
   soundNames(): readonly AudibleSound[];
   /** Select audio only, after OS acceptance and all existing eligibility and
-   * sound checks. First valid choice in contribution-key order wins. Removing
-   * or disabling selectors restores category defaults, including in-flight alerts. */
+   * sound checks. First valid choice in code-unit contribution-key order wins.
+   * Selectors can observe targets/categories beyond their plugin's own alerts;
+   * purity is an author contract, not a sandbox. Removing or disabling selectors
+   * restores category defaults, including in-flight alerts. */
   soundSelector(selector: SoundSelector): () => void;
   /** User-initiated preview. Obeys master alerts/Sound, stops on account changes
    * and plugin disposal; return value stops it on UI dismissal or replacement. */
@@ -481,7 +483,7 @@ export class NotificationsService extends Service implements Notifications {
   }
   private selectedSound(item: Candidate): SoundName {
     for (const selector of [...this.soundSelectors.snapshot()].sort((a, b) =>
-      a.key.localeCompare(b.key),
+      a.key < b.key ? -1 : a.key > b.key ? 1 : 0,
     )) {
       try {
         const name = selector.select(

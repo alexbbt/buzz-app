@@ -10,6 +10,18 @@ import { NotificationsService } from "../features/notifications/service.ts";
 import { createNotificationPreferences } from "../features/notifications/preferences.ts";
 import { provideNavigation } from "../features/navigation/service.ts";
 import { ConversationService } from "../features/conversation/service.tsx";
+import { provideRelay } from "../features/relay/service.ts";
+import * as readStateStorage from "../features/relay/read-state-storage.ts";
+import {
+  bindMessageNotifications,
+  notificationAuthorized,
+} from "../features/notifications/messages.ts";
+import {
+  keypair,
+  metadata,
+  message,
+  roster,
+} from "../features/relay/testing.ts";
 import { ChannelSettingsPanel } from "../bundled/channels/ChannelSettingsPanel.tsx";
 import { SettingsCardsService } from "../features/settings/service.ts";
 import { pluginUi } from "../features/plugin-ui/service.tsx";
@@ -216,6 +228,127 @@ it("runs the actual external plugin through the host: independent channel/DM cho
   expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   await t.notify("beta", "direct");
   await waitFor(() => expect(t.plays.at(-1)).toBe("unison"));
+});
+
+it("matches a choice saved in real session details to a real incoming channel notification", async () => {
+  // Keep read-state disk I/O in memory while exercising the real relay owner,
+  // unread policy, incoming producer, plugin persistence and audio decision.
+  vi.spyOn(readStateStorage, "browserReadStateStorage").mockImplementation(
+    () => {
+      let saved;
+      return {
+        capture: async () => saved,
+        async update(change) {
+          saved = change(saved);
+          return saved;
+        },
+        close() {},
+      };
+    },
+  );
+  const root = new Context();
+  roots.push(root);
+  const runtime = new PluginRuntime(root, async () => plugin);
+  root.effect(() => () => runtime.dispose());
+  root.provide("react", React);
+  root.provide("ui", pluginUi);
+  const conversation = new ConversationService(root);
+  const viewer = keypair();
+  const peer = keypair();
+  const relayKey = keypair();
+  let incoming;
+  const relay = provideRelay(root, async () => ({
+    viewer: viewer.pubkey,
+    relayAuthor: relayKey.pubkey,
+    scope: "https://community.example.org",
+    query: async () => [],
+    media: () => undefined,
+    subscribe(callbacks) {
+      incoming = callbacks;
+      return { update() {}, retry() {}, dispose() {} };
+    },
+  }));
+  await waitFor(() => expect(relay.snapshot().status).toBe("ready"));
+  // The producer normalizes the selected community independently of the
+  // relay snapshot the plugin uses to save. Never construct its target here.
+  const selected = "wss://COMMUNITY.EXAMPLE.ORG:443/";
+  const communities = {
+    relay,
+    snapshot: () => ({
+      status: "ready",
+      viewer: viewer.pubkey,
+      selected,
+      memberships: [{ id: selected, name: "Example" }],
+    }),
+    subscribe: () => () => {},
+  };
+  const plays = [];
+  const show = vi.fn(async () => {});
+  const notifications = new NotificationsService(
+    root,
+    provideNavigation(root).navigation,
+    {
+      label: "Test",
+      permission: async () => "granted",
+      requestPermission: async () => "granted",
+      show,
+      dispose() {},
+    },
+    createNotificationPreferences(window),
+    (target) => notificationAuthorized(communities, target),
+    (name) => plays.push(name),
+    () => true,
+    () => ({ stop() {}, finished: new Promise(() => {}) }),
+  );
+  root.effect(() => bindMessageNotifications(notifications, communities));
+  incoming.receive([
+    roster(relayKey, "room", [viewer.pubkey, peer.pubkey]),
+    metadata(relayKey, "room", "Room", 1_700_000_000, [["t", "stream"]]),
+  ]);
+  const session = relay.snapshot().session;
+  await waitFor(() => expect(session.channels.list().status).toBe("ready"));
+  runtime.reconcile([
+    {
+      manifest,
+      enabled: true,
+      source: "external",
+      revision: "test",
+      previous: null,
+      error: null,
+      reloadable: true,
+    },
+  ]);
+  await waitFor(() =>
+    expect(conversation.detailsRows.snapshot()).toHaveLength(1),
+  );
+  render(
+    React.createElement(ChannelSettingsPanel, {
+      scope: relay.snapshot().scope,
+      session,
+      channel: session.channels
+        .list()
+        .channels.find((row) => row.id === "room"),
+      close() {},
+      detailsRows: conversation.detailsRows,
+    }),
+  );
+  notifications.updatePreferences({ sounds: { mention: "doop" } });
+  await choose("Custom channel sound", "ping");
+  const notify = (text) =>
+    incoming.receive(
+      [
+        message(peer, "room", text, Math.floor(Date.now() / 1000), [
+          ["p", viewer.pubkey],
+        ]),
+      ],
+      { phase: "live", channelId: "room" },
+    );
+  notify("First mention");
+  await waitFor(() => expect(plays).toEqual(["ping"]));
+  await choose("Custom channel sound", "Use default");
+  notify("Next mention");
+  await waitFor(() => expect(plays).toEqual(["ping", "doop"]));
+  expect(show).toHaveBeenCalledTimes(2);
 });
 
 it("keeps an unsaved choice active, reports the failure and retries without losing another conversation", async () => {

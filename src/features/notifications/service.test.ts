@@ -1491,7 +1491,8 @@ it("selects a plugin sound deterministically, falls back on invalid choices and 
     },
   });
   t.installAll({
-    "z.later": selector(() => "bong"),
+    // Code-unit order puts '.' before '_'; locale collation can reverse them.
+    c_choice: selector(() => "bong"),
     "c.choice": selector((input) =>
       input.category === "mention" ? "ping" : undefined,
     ),
@@ -1501,7 +1502,7 @@ it("selects a plugin sound deterministically, falls back on invalid choices and 
     }),
   });
   await vi.waitFor(() =>
-    expect(t.ctx.pluginStatus.isActive("z.later", "v1")).toBe(true),
+    expect(t.ctx.pluginStatus.isActive("c_choice", "v1")).toBe(true),
   );
   await t.submit("selected");
   await flush();

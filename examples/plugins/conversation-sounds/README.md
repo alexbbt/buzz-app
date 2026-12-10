@@ -62,7 +62,10 @@ bin/pnpm test:browser conversation-sounds.spec.mjs --project chromium --project 
 ```
 
 The integration suite loads this exact plugin through the real runtime and host
-notification service. The browser journey uses sample data and controls OS
-Notification and WebAudio device boundaries. Passing it is not proof of actual
+notification service, including a signed incoming channel message through the real
+relay owner and notification producer. That case checks a choice saved in details
+against the producer's independently normalized community target, then checks
+category fallback after reset. The browser journey uses sample data and controls
+OS Notification and WebAudio device boundaries. Passing it is not proof of actual
 native banners or audible playback; those still require manual acceptance on a
 supporting build. Marketplace listing is separate from checking in this folder.
