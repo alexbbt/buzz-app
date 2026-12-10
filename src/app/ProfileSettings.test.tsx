@@ -275,30 +275,38 @@ it("keeps the device default name beside a cached lock", async () => {
   );
 });
 
-it("keeps a username kind:0 already carries on an admitted save", async () => {
-  const { publish } = verifiedProfileSettings("Signed name", "checked");
-  const user = userEvent.setup();
+it.each([
+  ["exactly", "Verified Name"],
+  ["with untrimmed names", " Verified Name "],
+])(
+  "keeps a username kind:0 already carries on an admitted save, %s",
+  async (_case, displayName) => {
+    const { publish } = verifiedProfileSettings("Signed name", "checked");
+    const user = userEvent.setup();
 
-  const about = await screen.findByLabelText("Profile description (optional)");
-  await waitFor(() => expect(about).toBeEnabled());
-  vi.mocked(communityApi.inspectProfile).mockResolvedValue({
-    exists: true,
-    existing: { name: "verified", display_name: "Verified Name" },
-    profile: { name: "Verified Name", picture: "", about: "" },
-  });
-  await user.type(about, "Bio");
-  await user.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() =>
-    expect(publish).toHaveBeenCalledWith(
-      "community-id",
-      expect.objectContaining({ name: "Verified Name", about: "Bio" }),
-      expect.anything(),
-      "verified",
-      undefined,
-      true,
-    ),
-  );
-});
+    const about = await screen.findByLabelText(
+      "Profile description (optional)",
+    );
+    await waitFor(() => expect(about).toBeEnabled());
+    vi.mocked(communityApi.inspectProfile).mockResolvedValue({
+      exists: true,
+      existing: { name: "verified", display_name: displayName },
+      profile: { name: "Verified Name", picture: "", about: "" },
+    });
+    await user.type(about, "Bio");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(publish).toHaveBeenCalledWith(
+        "community-id",
+        expect.objectContaining({ name: "Verified Name", about: "Bio" }),
+        expect.anything(),
+        "verified",
+        undefined,
+        true,
+      ),
+    );
+  },
+);
 
 it.each([
   [

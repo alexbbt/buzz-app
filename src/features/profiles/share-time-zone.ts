@@ -95,7 +95,10 @@ export const twoNameHandle = (
   { name, display_name }: Record<string, unknown>,
   verified: VerifiedNames,
 ) =>
-  name === verified.username && display_name === verifiedProfileName(verified)
+  typeof name === "string" &&
+  typeof display_name === "string" &&
+  name.trim() === verified.username &&
+  display_name.trim() === verifiedProfileName(verified)
     ? verified.username
     : undefined;
 
