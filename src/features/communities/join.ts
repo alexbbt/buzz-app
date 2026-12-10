@@ -1,3 +1,4 @@
+import { keptHandle } from "../profiles/share-time-zone";
 import { communityRequest, inspectProfile, publishProfile } from "./api";
 import {
   deviceTimeZone,
@@ -157,9 +158,18 @@ export async function completeJoin({
         deviceTimeZone(),
       );
       // Signed after the head it replaces, so a same-second write can't tie.
-      await (read.signedAt === undefined
-        ? publishProfile(community, next, existing)
-        : publishProfile(community, next, existing, undefined, read.signedAt));
+      // It keeps that head's protection, and its handle unless the join
+      // renames it.
+      await publishProfile(
+        community,
+        next,
+        existing,
+        read.exists && next.name === read.profile.name.trim()
+          ? keptHandle(read.existing ?? {})
+          : undefined,
+        read.signedAt,
+        read.protected === true,
+      );
       if (!current(transaction)) return false;
       // An accepted replaceable event may already be superseded.
       const confirmed = await inspectProfile(community);

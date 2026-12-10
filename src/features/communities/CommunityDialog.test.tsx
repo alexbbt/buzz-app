@@ -116,6 +116,10 @@ it("publishes a description-only edit to an existing community profile", async (
       about: "Before",
       tz: new Intl.DateTimeFormat().resolvedOptions().timeZone,
     },
+    // An unrenamed head keeps its handle.
+    "Fixture",
+    undefined,
+    false,
   );
   await waitFor(() => expect(communities.joined).toHaveBeenCalledOnce());
 });
@@ -366,6 +370,9 @@ it("explains an inherited invalid avatar when editing at join and recovers on re
       picture,
       tz: new Intl.DateTimeFormat().resolvedOptions().timeZone,
     },
+    undefined,
+    undefined,
+    false,
   );
   await waitFor(() => expect(communities.joined).toHaveBeenCalledOnce());
 });
