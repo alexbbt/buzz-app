@@ -535,7 +535,7 @@ it("syncs a stale name to the verified name and shares the zone in one write", a
   expect(await run()).toBe(true);
   expect(publish).toHaveBeenCalledOnce();
   expect(content()).toMatchObject({
-    name: "rvale",
+    name: "Rowan Vale",
     display_name: "Rowan Vale",
     website: "https://example.org",
     tz: zone,
@@ -545,34 +545,44 @@ it("syncs a stale name to the verified name and shares the zone in one write", a
   expect(publish).toHaveBeenCalledOnce();
 });
 
-it("leaves a profile carrying the username and the verified name alone", async () => {
-  const { publish, run } = reconcile(
-    { name: "rvale", display_name: " Rowan Vale ", tz: "" },
-    { names: verified },
-  );
+it.each([
+  [
+    "the username and the verified name",
+    { name: "rvale", display_name: " Rowan Vale " },
+  ],
+  // The form the sync writes while Stable reads `name` as the display name.
+  [
+    "the verified name in both fields",
+    { name: "Rowan Vale", display_name: "Rowan Vale" },
+  ],
+])("leaves a profile carrying %s alone", async (_case, names) => {
+  const { publish, run } = reconcile({ ...names, tz: "" }, { names: verified });
   expect(await run()).toBe(false);
   expect(publish).not.toHaveBeenCalled();
 });
 
 it.each([
-  ["a stale display name", { name: "rvale", display_name: "Rowan V", tz: "" }],
-  [
-    "the full name in both fields",
-    { name: "Rowan Vale", display_name: "Rowan Vale", tz: "" },
-  ],
-  [
-    "the username in both fields",
-    { name: "rvale", display_name: "rvale", tz: "" },
-  ],
   ["an empty name", { name: "", tz: "" }],
   ["no names", { tz: "" }],
 ])("syncs %s, keeping the zone opt-out", async (_case, content) => {
   const { run, content: saved } = reconcile(content, { names: verified });
   expect(await run()).toBe(true);
   expect(saved()).toMatchObject({
-    name: "rvale",
+    name: "Rowan Vale",
     display_name: "Rowan Vale",
     tz: "",
+  });
+});
+
+it("keeps a username kind:0 already carries when it syncs the display name", async () => {
+  const { run, content } = reconcile(
+    { name: "rvale", display_name: "Rowan V", tz: "" },
+    { names: verified },
+  );
+  expect(await run()).toBe(true);
+  expect(content()).toMatchObject({
+    name: "rvale",
+    display_name: "Rowan Vale",
   });
 });
 
@@ -590,7 +600,7 @@ it("keeps the zone unsettled for a profile the writer cannot keep until its name
   const synced = reconcile(stale, { names: verified });
   expect(await synced.run()).toBe(true);
   expect(synced.content()).toMatchObject({
-    name: "rvale",
+    name: "Rowan Vale",
     display_name: "Rowan Vale",
     tz: zone,
   });
@@ -626,7 +636,7 @@ it("renames kind:0 at most once per community this session", async () => {
   // The relay's verified name changes again: no second rename.
   const renamed = { ...verified, fullName: "Rowan Other" };
   const again = reconcile(
-    { name: "rvale", display_name: "Rowan Vale", tz: "" },
+    { name: "Rowan Vale", display_name: "Rowan Vale", tz: "" },
     { names: renamed },
   );
   expect(await again.run()).toBe(false);
@@ -645,7 +655,7 @@ it("leaves a name sync unsettled when the accepted write did not land", async ()
   expect(await run()).toBe(true);
   expect(publish).toHaveBeenCalledTimes(2);
   expect(content()).toMatchObject({
-    name: "rvale",
+    name: "Rowan Vale",
     display_name: "Rowan Vale",
   });
 });
@@ -659,12 +669,12 @@ it("tries a name sync again after it failed in transit", async () => {
   expect(await run()).toBe(false);
   expect(await run()).toBe(true);
   expect(content()).toMatchObject({
-    name: "rvale",
+    name: "Rowan Vale",
     display_name: "Rowan Vale",
   });
 });
 
-it("upgrades a kind:0 that holds the handle in both fields to the full name", async () => {
+it("upgrades a kind:0 that holds the handle in both fields to the full display name", async () => {
   const { publish, run, content } = reconcile(
     { name: "rvale", display_name: "rvale", tz: "Pacific/Honolulu" },
     { names: verified },
@@ -688,7 +698,7 @@ it("hands the writer the head's signing time, so its write can't tie and lose", 
   expect(after).toBe(1);
   // A synced name stays in this community: NIP-70 protected.
   expect(protect).toBe(true);
-  expect(content()).toMatchObject({ name: "rvale" });
+  expect(content()).toMatchObject({ name: "Rowan Vale" });
 });
 
 it("shares the zone without touching the names after a refused sync", async () => {
@@ -776,7 +786,7 @@ it("never interleaves a name sync with a time zone update", async () => {
   expect(await synced).toBe(true);
   expect(await updated).toBe(true);
   expect(JSON.parse(event.content)).toMatchObject({
-    name: "rvale",
+    name: "Rowan Vale",
     display_name: "Rowan Vale",
     tz: zone,
   });

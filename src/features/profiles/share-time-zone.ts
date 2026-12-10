@@ -73,8 +73,9 @@ export type VerifiedNames = Readonly<{
 export const verifiedProfileName = (verified: VerifiedNames) =>
   verified.fullName ?? verified.displayName;
 
-/** Whether kind:0 carries the verified username as `name` and the verified
- * name as `display_name`. */
+/** Whether kind:0 carries the verified name as `display_name`, and as `name`
+ * either the verified username or that name. Writers put the name in both
+ * until Stable keeps a distinct `name`; a username already there stays. */
 function carriesVerifiedName(
   { name, display_name }: Record<string, unknown>,
   verified: VerifiedNames,
@@ -82,7 +83,8 @@ function carriesVerifiedName(
   return (
     typeof name === "string" &&
     typeof display_name === "string" &&
-    name.trim() === verified.username &&
+    (name.trim() === verified.username ||
+      name.trim() === verifiedProfileName(verified)) &&
     display_name.trim() === verifiedProfileName(verified)
   );
 }
@@ -269,7 +271,13 @@ async function attemptReconcile(
         ? { ...current.profile, name: verifiedProfileName(synced) }
         : current.profile,
       next.tz ? withDeviceTimeZone(current.existing, zone) : current.existing,
-      synced ? synced.username : keptHandle(current.existing),
+      // Stable reads `name` as the display name: write no username, but
+      // keep one kind:0 already carries.
+      synced
+        ? keptHandle(current.existing) === synced.username
+          ? synced.username
+          : undefined
+        : keptHandle(current.existing),
       current.signedAt,
       // A synced name is this community's binding: keep it here, as any
       // later write keeps a protected head protected.

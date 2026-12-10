@@ -470,10 +470,14 @@ export function ProfileSettings({
                               name:
                                 latest.profile.name.trim() || persisted.name,
                             };
-                          // The checked username, or kind:0's own handle
-                          // while the display name stays as it is.
+                          // kind:0's own handle while the display name stays
+                          // as it is. An admitted save writes no username
+                          // until Stable keeps a distinct `name`, but keeps
+                          // one kind:0 already carries.
                           const handle = admitted
-                            ? verified?.username
+                            ? keptHandle(latest.existing) === verified?.username
+                              ? verified?.username
+                              : undefined
                             : lockedName ||
                                 next.name === latest.profile.name.trim()
                               ? keptHandle(latest.existing)

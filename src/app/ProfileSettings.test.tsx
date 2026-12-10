@@ -225,7 +225,7 @@ it("shows the checked verified name read-only and saves it", async () => {
       "community-id",
       { name: "Verified Name", picture: "", about: "Bio" },
       { tz: device },
-      "verified",
+      undefined,
       undefined,
       true,
     ),
@@ -275,6 +275,31 @@ it("keeps the device default name beside a cached lock", async () => {
   );
 });
 
+it("keeps a username kind:0 already carries on an admitted save", async () => {
+  const { publish } = verifiedProfileSettings("Signed name", "checked");
+  const user = userEvent.setup();
+
+  const about = await screen.findByLabelText("Profile description (optional)");
+  await waitFor(() => expect(about).toBeEnabled());
+  vi.mocked(communityApi.inspectProfile).mockResolvedValue({
+    exists: true,
+    existing: { name: "verified", display_name: "Verified Name" },
+    profile: { name: "Verified Name", picture: "", about: "" },
+  });
+  await user.type(about, "Bio");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(publish).toHaveBeenCalledWith(
+      "community-id",
+      expect.objectContaining({ name: "Verified Name", about: "Bio" }),
+      expect.anything(),
+      "verified",
+      undefined,
+      true,
+    ),
+  );
+});
+
 it("saves the checked verified name on a time zone change alone", async () => {
   const { publish } = verifiedProfileSettings("Signed name", "checked");
   const user = userEvent.setup();
@@ -290,7 +315,7 @@ it("saves the checked verified name on a time zone change alone", async () => {
       "community-id",
       { name: "Verified Name", picture: "", about: "" },
       { tz: "" },
-      "verified",
+      undefined,
       undefined,
       true,
     ),
@@ -476,7 +501,7 @@ it("locks an empty signed name under a checked verified name and saves it", asyn
       "community-id",
       { name: "Verified Name", picture: "", about: "Bio" },
       { tz: device },
-      "verified",
+      undefined,
       undefined,
       true,
     ),
@@ -513,24 +538,27 @@ it("keeps kind:0's own handle when saving under a cached verified name", async (
 });
 
 it("reports a save whose handle did not land as not current", async () => {
-  const { publish } = verifiedProfileSettings("Signed name", "checked");
+  const { publish } = verifiedProfileSettings("Signed name", null);
   publish.mockResolvedValue();
   const user = userEvent.setup();
 
-  await waitFor(() =>
-    expect(screen.getByLabelText("Display name")).toHaveValue("Verified Name"),
-  );
-  // The relay holds the new display name, but `name` is not the username.
-  vi.mocked(communityApi.inspectProfile).mockResolvedValue({
-    exists: true,
-    existing: { name: "Verified Name", display_name: "Verified Name" },
-    profile: { name: "Verified Name", picture: "", about: "Bio" },
-  });
-  await user.type(
-    screen.getByLabelText("Profile description (optional)"),
-    "Bio",
-  );
+  const about = await screen.findByLabelText("Profile description (optional)");
+  await waitFor(() => expect(about).toBeEnabled());
+  vi.mocked(communityApi.inspectProfile)
+    .mockResolvedValueOnce({
+      exists: true,
+      existing: { name: "srname", display_name: "Signed name" },
+      profile: { name: "Signed name", picture: "", about: "" },
+    })
+    // The relay holds the new bio, but `name` is no longer the handle.
+    .mockResolvedValue({
+      exists: true,
+      existing: { name: "Signed name", display_name: "Signed name" },
+      profile: { name: "Signed name", picture: "", about: "Bio" },
+    });
+  await user.type(about, "Bio");
   await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(publish.mock.calls[0]?.[3]).toBe("srname");
   expect(
     await screen.findByText(/Your profile change is not current/),
   ).toBeVisible();
