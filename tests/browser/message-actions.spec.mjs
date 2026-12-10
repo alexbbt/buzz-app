@@ -39,14 +39,14 @@ test("keyboard sends a channel thread reply to both views once and starts unchec
   await expect(choice).not.toBeChecked();
   await page.keyboard.press("Space");
   await page.keyboard.press("Shift+Tab");
-  await reply.press("Control+Enter");
+  await reply.press("ControlOrMeta+Enter");
   await expect(
     thread.getByText("The trail is open", { exact: true }),
   ).toBeVisible();
   await expect(choice).not.toBeChecked();
 
   await reply.fill("Bring a map");
-  await reply.press("Control+Enter");
+  await reply.press("ControlOrMeta+Enter");
   await expect(thread.getByText("Bring a map", { exact: true })).toBeVisible();
   const posts = () =>
     app.report.publications
