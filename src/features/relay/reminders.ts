@@ -415,15 +415,35 @@ export function createReminders(options: {
               content: content(current, current.status, label),
             },
       ),
-    suggest: (id, revision, { label, notBefore }) =>
-      replace(id, (current) => {
+    async suggest(id, revision, { label, notBefore }) {
+      // The user didn't start this write, so it must not replace an edit from
+      // another device that hasn't reached this one: read the relay's head
+      // for the item first.
+      const latest = await retryRead(
+        (readSignal) =>
+          options.query(
+            [
+              {
+                kinds: [REMINDER_KIND],
+                authors: [viewer],
+                "#d": [id],
+                limit: 1,
+              },
+            ],
+            readSignal,
+          ),
+        signal,
+      );
+      if (await accept(latest)) publishChange();
+      return replace(id, (current) => {
         if (current.eventId !== revision) return undefined;
         const due = current.notBefore ?? notBefore;
         return {
           ...(due !== undefined ? { notBefore: due } : {}),
           content: content(current, "pending", label),
         };
-      }),
+      });
+    },
     restore: (id) =>
       replace(id, (current) => ({
         content: content(current, "pending", current.label),

@@ -601,6 +601,9 @@ function ReminderRow({
       <span className="text-caption text-subtle">{closedLabel(reminder)}</span>
     );
   const label = labelOf(reminder);
+  // A label this build doesn't know, such as one a newer build added.
+  const labelName =
+    label?.name ?? (reminder.label !== undefined ? "Other label" : "No label");
   const snoozeItems = TIME_PRESETS.map((preset) => (
     <MenuItem
       key={preset.label}
@@ -661,7 +664,8 @@ function ReminderRow({
           {item.name}
           {item.id === label?.id && (
             <MenuTrailing>
-              <CheckIcon size={16} aria-label="Current label" />
+              <CheckIcon size={16} />
+              <span className="sr-only">Current label</span>
             </MenuTrailing>
           )}
         </MenuItem>
@@ -711,11 +715,14 @@ function ReminderRow({
               }}
             />
           ) : (
-            <CheckIcon
-              size={20}
-              aria-label="Completed"
-              className="text-subtle"
-            />
+            <>
+              {reminder.status === "done" ? (
+                <CheckIcon size={20} className="text-subtle" />
+              ) : (
+                <XIcon size={20} className="text-subtle" />
+              )}
+              <span className="sr-only">{closedLabel(reminder)}</span>
+            </>
           )}
         </span>
         {(open ?? openConversation) ? (
@@ -748,12 +755,12 @@ function ReminderRow({
                     size="sm"
                     variant="ghost"
                     disabled={busy}
-                    aria-label={`${label?.name ?? "No label"}, change label: ${sender}`}
+                    aria-label={`${labelName}, change label: ${sender}`}
                     title="Change label"
                   >
                     {label && <LabelDot label={label} />}
                     <span className="text-caption text-subtle">
-                      {label?.name ?? "No label"}
+                      {labelName}
                     </span>
                   </Button>
                 }

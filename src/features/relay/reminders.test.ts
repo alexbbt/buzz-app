@@ -259,13 +259,21 @@ describe("reminder writes and reconciliation", () => {
       notBefore: 1,
     });
     expect(h.signed).toHaveLength(4);
+    // Nor after another device's edit that only the relay has seen yet.
+    const elsewhere = await h.model.capability.create(target);
+    const asked2 = revisionOf(elsewhere);
+    h.setHistory([wire("other", 100_500, "cancelled", elsewhere)]);
+    await h.model.capability.suggest(elsewhere, asked2, { label: "reply" });
+    expect(h.signed).toHaveLength(5);
+    expect(revisionOf(elsewhere)).toBe("other");
+    h.setHistory([]);
     // A dated save keeps its own due time.
     const dated = await h.model.capability.create(target, 900);
     await h.model.capability.suggest(dated, revisionOf(dated), {
       label: "bookmark",
       notBefore: 1,
     });
-    expect(h.signed[5]).toMatchObject({
+    expect(h.signed[6]).toMatchObject({
       notBefore: 900,
       content: { label: "bookmark" },
     });

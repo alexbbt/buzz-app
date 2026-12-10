@@ -30,31 +30,35 @@ export function SaveToggle({
 }) {
   const [failed, setFailed] = useState<keyof typeof FAILED>();
   const [pending, setPending] = useState(false);
+  // What the activation meant, fixed at first run: a write whose confirmation
+  // was lost may still land, so Try again must not flip save into remove.
+  const intent = useRef<"save" | "remove">(undefined);
   const run = async () => {
     const reminders = session.reminders;
     if (!reminders) return close();
-    const saved = savedForMessages(reminders.snapshot()).get(message.id);
-    let step: keyof typeof FAILED = saved?.length
-      ? markUnread
-        ? "unread"
-        : "remove"
-      : "save";
+    const saved = () =>
+      savedForMessages(reminders.snapshot()).get(message.id) ?? [];
+    intent.current ??= saved().length && !markUnread ? "remove" : "save";
+    let step: keyof typeof FAILED = intent.current;
     setPending(true);
     try {
       if (step === "remove")
-        await Promise.all(saved?.map(({ id }) => reminders.cancel(id)) ?? []);
-      else if (step === "save") {
-        // Awaited first: an optional call skips its arguments when unset.
-        const id = await reminders.create(messageTarget(message));
-        onSaved?.(id);
+        await Promise.all(saved().map(({ id }) => reminders.cancel(id)));
+      else {
+        // Already saved, by this activation or before it, counts as done.
+        if (!saved().length) {
+          // Awaited first: an optional call skips its arguments when unset.
+          const id = await reminders.create(messageTarget(message));
+          onSaved?.(id);
+        }
         step = "unread";
+        if (markUnread)
+          await session.unread.markUnreadLocal({
+            kind: "message",
+            channelId: message.channelId,
+            messageId: message.id,
+          });
       }
-      if (markUnread && step === "unread")
-        await session.unread.markUnreadLocal({
-          kind: "message",
-          channelId: message.channelId,
-          messageId: message.id,
-        });
       close();
     } catch {
       setFailed(step);

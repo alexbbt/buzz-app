@@ -43,17 +43,21 @@ export function RemindDialog({
   const custom = parseCustomDateTime(date, time);
   const problem = custom === null ? customTimeProblem(date, time) : undefined;
   const preset = TIME_PRESETS.find((item) => item.label === when);
-  // Read once: the dialog sets a time on what was saved when it opened.
-  const [saved] = useState(() =>
-    session.reminders
-      ? savedForMessages(session.reminders.snapshot()).get(message.id)
-      : undefined,
+  // Only for the form: a note goes with a new save, so it shows when the
+  // message wasn't saved as the dialog opened. Submit reads the list again.
+  const [savedAtOpen] = useState(
+    () =>
+      !!session.reminders &&
+      savedForMessages(session.reminders.snapshot()).has(message.id),
   );
   const submit = async (notBefore: number) => {
     const reminders = session.reminders;
     if (!reminders || pending) return;
     setPending(true);
     setError(undefined);
+    // Read now: the item may have been saved, completed or dismissed since
+    // the dialog opened.
+    const saved = savedForMessages(reminders.snapshot()).get(message.id);
     try {
       // A message saved already gets the due time, not a second entry.
       if (saved?.length)
@@ -163,7 +167,7 @@ export function RemindDialog({
             )}
           </>
         )}
-        {!saved && (
+        {!savedAtOpen && (
           <Field label="Note (optional)">
             <Textarea
               placeholder="What do you want to follow up on?"

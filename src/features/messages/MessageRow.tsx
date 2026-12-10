@@ -1280,7 +1280,12 @@ function MessageRowContent({
             props={{
               message: row,
               session,
-              close: () => setOpenAction(undefined),
+              // A late close from an action the user has since replaced
+              // leaves the newer one open.
+              close: () =>
+                setOpenAction((current) =>
+                  current?.action === opened ? undefined : current,
+                ),
             }}
             registry={extensions.actions}
             entry={opened}

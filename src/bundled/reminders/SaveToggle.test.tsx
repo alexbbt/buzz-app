@@ -57,29 +57,49 @@ it("saves an unsaved message once, and removes a saved one", async () => {
   await waitFor(() => expect(cancel).toHaveBeenCalledExactlyOnceWith("r1"));
 });
 
-it("explains a failed save and saves on Try again", async () => {
+it("explains a failed save, and Try again finishes it rather than undoing it", async () => {
   const create = vi
     .fn()
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValueOnce(undefined);
+  const cancel = vi.fn();
+  let saved = false;
   const close = vi.fn();
   render(
     <SaveToggle
       message={message}
-      session={sessionWith({ create, snapshot: () => state(false) })}
+      session={sessionWith({ create, cancel, snapshot: () => state(saved) })}
       close={close}
     />,
   );
+  const user = userEvent.setup();
   expect(
     await screen.findByRole("dialog", {
       name: "The message could not be saved",
     }),
   ).toBeInTheDocument();
-  await userEvent
-    .setup()
-    .click(screen.getByRole("button", { name: "Try again" }));
+  await user.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(close).toHaveBeenCalledOnce());
   expect(create).toHaveBeenCalledTimes(2);
+  cleanup();
+  // The relay kept a save whose confirmation was lost: Try again finds it
+  // saved and leaves it, never removing it.
+  create.mockReset().mockRejectedValueOnce(new Error("lost"));
+  close.mockReset();
+  saved = false;
+  render(
+    <SaveToggle
+      message={message}
+      session={sessionWith({ create, cancel, snapshot: () => state(saved) })}
+      close={close}
+    />,
+  );
+  await screen.findByRole("dialog", { name: "The message could not be saved" });
+  saved = true;
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(create).toHaveBeenCalledOnce();
+  expect(cancel).not.toHaveBeenCalled();
 });
 
 it("saves and marks unread, keeping a message saved already", async () => {
