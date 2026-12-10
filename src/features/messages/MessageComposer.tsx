@@ -2312,8 +2312,9 @@ function Composer({
     valueRef.current = next;
     updateDraft(next);
     input.current?.reset(next);
-    // A replaced draft keeps none of the outside-mention switches.
+    // A replacement has its own recipients and destination.
     outside.reset();
+    setAlsoSendToChannel(false);
     completion.invalidate();
     setLinkEdit(null);
     restoreSelection.current = undefined;

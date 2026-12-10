@@ -2,9 +2,18 @@
 export const isThreadContent = (event: { kind: number }) =>
   [9, 40002, 40008].includes(event.kind);
 
-export const hasBroadcastTag = (event: {
-  readonly tags: readonly (readonly string[])[];
-}) => event.tags.some(([name, value]) => name === "broadcast" && value === "1");
+type ThreadReference = { rootId: string; parentId: string };
+
+/** NIP-CW surfaces only tagged replies whose parent is the thread root. */
+export function isChannelBroadcast(
+  event: Parameters<typeof threadReference>[0],
+  thread: ThreadReference,
+) {
+  return (
+    thread.rootId === thread.parentId &&
+    event.tags.some(([name, value]) => name === "broadcast" && value === "1")
+  );
+}
 
 /** NIP-10 matches relay ingest: last valid marked root/reply wins; a lone root is not a reply. */
 export function threadReference(event: {
@@ -18,7 +27,7 @@ export function threadReference(event: {
 
 const references = new WeakMap<
   readonly (readonly string[])[],
-  { rootId: string; parentId: string } | undefined
+  ThreadReference | undefined
 >();
 
 function readReference(tags: readonly (readonly string[])[]) {

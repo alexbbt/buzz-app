@@ -15056,6 +15056,89 @@ it("empties for a draft cleared elsewhere, and a stale composer never restores i
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
+it.each([
+  ["discard", "Second reply", false],
+  ["load saved", "Second reply", false],
+  ["keep mine", "First reply, continued", true],
+  ["continue typing", "First reply, continued", true],
+] as const)(
+  "uses the thread draft's own channel choice after %s",
+  async (action, content, broadcast) => {
+    const scope = "scope";
+    const root = "1".repeat(64);
+    const key = `draft:channel:thread:${root}`;
+    const h = mount({ threadRootId: root, allowChannelBroadcast: true });
+    const send = vi.fn<Outbox["send"]>(() => "reply-id");
+    const outbox = { ...h.session.outbox, send } as Outbox;
+    const messages = createMessages(
+      outbox,
+      first.pubkey,
+      () => undefined,
+      () => [],
+      () => {},
+    );
+    const channel: ChannelSummary = {
+      id: "channel",
+      name: "General",
+      channelType: "stream",
+    };
+    const listing = { status: "ready", channels: [channel] } as const;
+    h.retarget({
+      session: {
+        ...h.session,
+        messages: { ...h.session.messages, reply: messages.reply },
+        outbox,
+        channels: {
+          ...h.session.channels,
+          list: () => listing,
+          get: (id) => (id === channel.id ? channel : undefined),
+        },
+      },
+    });
+
+    h.fill("First reply");
+    const checkbox = screen.getByRole("checkbox", {
+      name: "Also send to #General",
+    });
+    await h.user.click(checkbox);
+    expect(checkbox).toBeChecked();
+
+    if (action === "discard") {
+      expect(readView(scope, key, null)).toMatchObject({ text: "First reply" });
+      act(() => clearDraft({ scope }, key));
+      expect(h.input()).toHaveValue("");
+      expect(checkbox).not.toBeChecked();
+      h.fill(content);
+    } else {
+      h.fill("First reply, continued");
+      if (action !== "continue typing") {
+        act(() => writeView(scope, key, "Second reply"));
+        fireEvent.click(
+          screen.getByRole("button", {
+            name:
+              action === "load saved" ? "Load saved draft" : "Keep my draft",
+          }),
+        );
+      }
+    }
+
+    expect(h.input()).toHaveValue(content);
+    if (broadcast) expect(checkbox).toBeChecked();
+    else expect(checkbox).not.toBeChecked();
+    h.submit();
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    expect(send.mock.calls[0]?.[0]).toEqual({
+      kind: 9,
+      content,
+      tags: [
+        ["h", "channel"],
+        ["e", root, "", "reply"],
+        ...(broadcast ? [["broadcast", "1"]] : []),
+      ],
+    });
+  },
+);
+
 it("holds a conflict raised around a failed send until the user resolves it", async () => {
   const h = mount();
   h.fill("Unsent body");

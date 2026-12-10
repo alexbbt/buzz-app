@@ -3322,7 +3322,16 @@ it("opens the exact source thread from a shared message", () => {
   }
 });
 
-it.each(["own", "other", "root", "pending", "archived", "read-only"])(
+it.each([
+  "own",
+  "tagged nested",
+  "tagged direct",
+  "other",
+  "root",
+  "pending",
+  "archived",
+  "read-only",
+])(
   "offers Send to channel only for a writable authored reply: %s",
   async (scenario) => {
     const snapshot = {
@@ -3335,10 +3344,40 @@ it.each(["own", "other", "root", "pending", "archived", "read-only"])(
       ],
       status: "ready",
     };
+    let reply: ChannelMessage = {
+      ...row,
+      threadRootId: scenario === "root" ? undefined : "a".repeat(64),
+      authorId: scenario === "other" ? "other" : row.authorId,
+      ...(scenario === "pending" ? { delivery: "sending" as const } : {}),
+    };
+    if (scenario === "tagged nested" || scenario === "tagged direct") {
+      const root = "a".repeat(64);
+      const event = message(
+        keypair(),
+        row.channelId,
+        "Tag from another client",
+        2,
+        [
+          ["e", root, "", "root"],
+          [
+            "e",
+            scenario === "tagged nested" ? "b".repeat(64) : root,
+            "",
+            "reply",
+          ],
+          ["broadcast", "1"],
+        ],
+      );
+      const [folded] = foldMessages(row.channelId, "", [event], {
+        includeReplies: true,
+      });
+      if (!folded) throw new Error("Expected a signed reply row");
+      reply = folded;
+    }
     const send = vi.fn();
     const getThreadRoot = vi.fn(() => row);
     const session = {
-      viewer: row.authorId,
+      viewer: scenario === "other" ? row.authorId : reply.authorId,
       channels: { list: () => snapshot, subscribeList: () => () => {} },
       messages: { sendToChannel: send },
       outbox: { supports: () => true },
@@ -3355,12 +3394,6 @@ it.each(["own", "other", "root", "pending", "archived", "read-only"])(
         following: () => false,
       },
     } as unknown as RelaySession;
-    const reply: ChannelMessage = {
-      ...row,
-      threadRootId: scenario === "root" ? undefined : "a".repeat(64),
-      authorId: scenario === "other" ? "other" : row.authorId,
-      ...(scenario === "pending" ? { delivery: "sending" as const } : {}),
-    };
     try {
       renderDom(
         <MessageRow
@@ -3380,7 +3413,7 @@ it.each(["own", "other", "root", "pending", "archived", "read-only"])(
       );
       await screen.findByRole("menu");
       const item = screen.queryByRole("menuitem", { name: "Send to channel" });
-      expect(!!item).toBe(scenario === "own");
+      expect(!!item).toBe(scenario === "own" || scenario === "tagged nested");
       expect(getThreadRoot).not.toHaveBeenCalled();
       if (item) {
         fireEvent.click(item);
