@@ -2937,10 +2937,17 @@ it.each([
   ["conversation_workspace", {}],
   ["channel_move", { workspace: "work" }],
   ["channel_create", { name: "Triage", visibility: "open", workspace: "work" }],
+  ["workspace_create", { name: "Triage" }],
+  ["workspace_rename", { workspace: "work", name: "Triage" }],
+  ["workspace_remove", { workspace: "work" }],
+  ["workspace_order", {}],
 ] as const)(
   "explains denied workspace access through %s",
   async (tool, args) => {
     const { client } = relay();
+    await expect(
+      callTool(client, { channel: "chat" }, tool, args),
+    ).rejects.toThrow("Workspaces are unavailable on this host");
     await expect(
       callTool(
         { ...client, workspaceOwnerRequired: true },

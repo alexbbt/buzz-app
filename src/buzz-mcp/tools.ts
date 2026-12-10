@@ -4176,8 +4176,7 @@ const list = (value: unknown) =>
     ? value.filter((item): item is string => typeof item === "string")
     : [];
 function localWorkspaces(client: BuzzClient) {
-  if (!client.workspaces)
-    throw new Error("Workspaces are unavailable on this host");
+  if (!client.workspaces) throw workspaceUnavailable(client);
   return client.workspaces;
 }
 function required(args: Args, name: string) {
