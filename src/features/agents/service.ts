@@ -282,6 +282,7 @@ import {
   type Checkpoints,
 } from "./catch-up";
 import { readInterrupted, writeInterrupted } from "./interrupted";
+import { autoResumed, autoResumes, saveAutoResumed } from "./auto-resume";
 import { AttentionSources, type AttentionProducer } from "./attention-sources";
 import { type AddedTool, BUZZ_SESSION } from "../../buzz-mcp/session-tools";
 import { nameSoloChat } from "./solo-chat-name";
@@ -875,6 +876,13 @@ export class AgentsService extends Service implements Agents {
   /** Agents whose community a reload made ready, with that session, until
    * their first wait sees its gateway access check answer or time out. */
   private reloaded = new Map<AgentKey, RelaySession>();
+  /** Agents whose stopped turns this page tried to resume without asking.
+   * Each is tried once; what still waits is the notice's to ask. */
+  private readonly autoTried = new Set<AgentKey>();
+  /** Those waiting for the device to save the try, kept out of the notice. */
+  private readonly autoSaving = new Set<AgentKey>();
+  /** The mentions this page resumed without asking. */
+  private autoIds: readonly string[] = [];
   /** The local memberships gateway routing was last told about. */
   private gatewayKeys = new Set<AgentKey>();
   private readonly coreMemory: CoreMemoryCache;
@@ -1308,6 +1316,16 @@ export class AgentsService extends Service implements Agents {
         read: () => readInterrupted(this.storage),
         write: (key, turns) => writeInterrupted(this.storage, key, turns),
         changed: () => this.update(),
+        resumed: (key) => {
+          const agent = this.state.running.find((item) => item.key === key);
+          const shown = this.state.resumedAutomatically ?? [];
+          if (!agent || shown.some((prior) => prior.key === key)) return;
+          this.state = Object.freeze({
+            ...this.state,
+            resumedAutomatically: freezeArray([...shown, agent]),
+          });
+          this.notify();
+        },
       },
       scope: (agent) => this.bindingOf(agent)?.scope,
       attentionShown: () => this.attentionShown(),
@@ -1833,6 +1851,7 @@ export class AgentsService extends Service implements Agents {
           agents: freezeArray([]),
           running: freezeArray([]),
           interrupted: freezeArray([]),
+          resumedAutomatically: freezeArray([]),
           syncsTeams: false,
         });
         this.notify();
@@ -2983,6 +3002,63 @@ export class AgentsService extends Service implements Agents {
     runnersOf(this).dismissInterrupted(this.interruptedKeys());
     this.update();
   };
+  dismissResumedAutomatically = () => {
+    if (!this.state.resumedAutomatically?.length) return;
+    this.state = Object.freeze({
+      ...this.state,
+      resumedAutomatically: freezeArray([]),
+    });
+    this.notify();
+  };
+  /** Resumes `held` agents' stopped turns without asking, when the owner
+   * chose that in Settings. A turn this device already resumed that way and
+   * the app stopped again asks instead, as that turn may be what stopped it;
+   * so do turns the runner finds old or from someone who can no longer
+   * direct the agent (`resumeInterrupted`'s `automatic`). */
+  private autoResume(held: readonly Agent[]) {
+    const fresh = held.filter((agent) => !this.autoTried.has(agent.key));
+    if (!fresh.length || !autoResumes(this.storage)) return;
+    for (const agent of fresh) this.autoTried.add(agent.key);
+    const runners = runnersOf(this);
+    const tried = autoResumed(this.storage);
+    const turns = (agent: Agent) =>
+      Object.keys(runners.interruptedTurns(agent.key));
+    const resuming = fresh.filter(
+      (agent) => !turns(agent).some((id) => tried.has(id)),
+    );
+    if (!resuming.length) return;
+    for (const agent of resuming) this.autoSaving.add(agent.key);
+    // Earlier tries still saved as stopped keep asking.
+    const stopped = new Set(
+      Object.values(readInterrupted(this.storage)).flatMap(Object.keys),
+    );
+    this.autoIds = [...new Set([...this.autoIds, ...resuming.flatMap(turns)])];
+    const ids = [
+      ...new Set([
+        ...[...tried].filter((id) => stopped.has(id)),
+        ...this.autoIds,
+      ]),
+    ];
+    // Saved before any turn starts, so a turn that stops the app again is
+    // known next time.
+    const done = (saved: boolean) => {
+      for (const agent of resuming) this.autoSaving.delete(agent.key);
+      const still = runners.interrupted();
+      const keys = resuming
+        .map((agent) => agent.key)
+        .filter((key) => still.has(key) && runners.runs(key));
+      if (saved && keys.length && autoResumes(this.storage))
+        runners.resumeInterrupted(keys, true);
+      this.update();
+    };
+    void saveAutoResumed(this.storage, ids).then(
+      () => done(true),
+      (error) => {
+        console.warn("Stopped turns were not resumed automatically", error);
+        done(false);
+      },
+    );
+  }
   // Shown to the owner, so only what the owner's own session knows.
   interruptedTurns = (agent: Agent) =>
     Object.entries(runnersOf(this).interruptedTurns(agent.key)).map(
@@ -8048,9 +8124,11 @@ export class AgentsService extends Service implements Agents {
     this.syncGateway(identities);
     const left = runnersOf(this).interrupted();
     // Only the copy that holds an agent may resume or forget its turns.
-    const interrupted = running.filter(
+    const held = running.filter(
       (agent) => left.has(agent.key) && runnersOf(this).runs(agent.key),
     );
+    this.autoResume(held);
+    const interrupted = held.filter((agent) => !this.autoSaving.has(agent.key));
     const same = (next: readonly Agent[], prior: readonly Agent[]) =>
       next.length === prior.length &&
       next.every((agent, index) => agent === prior[index]);
