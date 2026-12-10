@@ -517,6 +517,12 @@ export function agentConfigs(
     return work;
   }
 
+  /** Whether every side the agent has is bound and synced. */
+  function settled(pubkey: string) {
+    const sides = Object.values(bindings.get(pubkey) ?? {});
+    return sides.length > 0 && sides.every((side) => side.mode === "synced");
+  }
+
   /** The synced side, or a refusal: a side still local or unbound has no
    * relay copy to revise. */
   function synced(pubkey: string, side: Side) {
@@ -527,7 +533,8 @@ export function agentConfigs(
   }
 
   return {
-    /** Binds each agent not yet bound; reconnects bind every agent again. */
+    /** Binds each agent not yet bound; a reconnect attaches again only the
+     * agents not yet synced. */
     attach(list: readonly ConfigAgent[]) {
       const added = list.filter((agent) => !agents.has(agent.pubkey));
       // Its type's settings schema arrived since it attached (its plugin
@@ -578,9 +585,15 @@ export function agentConfigs(
       for (const pubkey of labels)
         if (agents.has(pubkey) && !running.has(pubkey)) void start(pubkey);
     },
-    /** Each connection selects and binds every agent's channel again. */
+    /** Each connection attaches again only the agents not yet synced: a
+     * first attach or a move that failed. A synced agent costs no read here,
+     * because every client reconnects at once after a relay restart. Its
+     * channel is the sync's to confirm, and a channel selected while
+     * disconnected reaches `discovered` through the sync's rediscovery. */
     async reconnected() {
-      const idle = [...agents.keys()].filter((pubkey) => !running.has(pubkey));
+      const idle = [...agents.keys()].filter(
+        (pubkey) => !running.has(pubkey) && !settled(pubkey),
+      );
       const group = together(idle.length);
       await Promise.all([
         // An attach that began may have read before this connection or fail

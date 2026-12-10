@@ -93,6 +93,25 @@ async function mcpHead(
   );
 }
 
+/** Discovery shows `f` selecting config channel `id` for the agent, as the
+ * sync's rediscovery does after a connection; resolves once that attach
+ * settles. */
+async function discover(f: ReturnType<typeof setup>, id: string) {
+  f.room.id = id;
+  f.configs.discovered(
+    signed(relayKey, {
+      kind: 39000,
+      content: "",
+      tags: [
+        ["d", id],
+        ["t", "agent-config"],
+        ["t", agent.pubkey],
+      ],
+    }),
+  );
+  await f.configs.exclusive(agent.pubkey, async () => {});
+}
+
 /** One agent's config channel on a relay that keeps a head per `d` and
  * refuses a create or update over the wrong head. */
 function setup(
@@ -346,7 +365,7 @@ describe("a newly selected channel", () => {
     // still holds the text synced before.
     f.room.id = other;
     await f.configs.attach([{ ...agent, config: { instructions: "stale" } }]);
-    await f.configs.reconnected();
+    await discover(f, other);
     const head = f.heads.get(await artifactD("buzz.agent.instructions", other));
     expect(JSON.parse(head?.content ?? "null")).toEqual({
       version: 1,
@@ -377,7 +396,7 @@ describe("a newly selected channel", () => {
       const other = "1f0d1c52-3b5e-4c38-9d0b-5c1f8f1f6a7e";
       f.room.id = other;
       await f.configs.attach([typed]);
-      await f.configs.reconnected();
+      await discover(f, other);
       const copy = f.heads.get(await artifactD("buzz.agent.settings", other));
       expect(JSON.parse(copy?.content ?? "{}").settings).toEqual({
         model: "a",
@@ -468,7 +487,7 @@ describe("a newly selected channel", () => {
       ),
     );
     f.room.id = other;
-    await f.configs.reconnected();
+    await discover(f, other);
     const head = f.heads.get(await artifactD("buzz.agent.instructions", other));
     expect(JSON.parse(head?.content ?? "null")).toEqual({
       version: 1,
@@ -494,6 +513,20 @@ describe("a newly selected channel", () => {
     const f = setup();
     await Promise.all([f.configs.attach([agent]), f.configs.reconnected()]);
     expect(f.ensure).toHaveBeenCalledOnce();
+  });
+
+  it("a connection selects nothing again for a synced agent", async () => {
+    const f = setup();
+    await f.configs.attach([agent]);
+    await f.configs.reconnected();
+    expect(f.ensure).toHaveBeenCalledOnce();
+  });
+
+  it("a connection attaches again an agent whose config stayed local", async () => {
+    const f = setup({ refuse: "error: timed out" });
+    await f.configs.attach([agent]);
+    await f.configs.reconnected();
+    expect(f.ensure).toHaveBeenCalledTimes(2);
   });
 
   it("a connection attaches again once an attach that began before it fails", async () => {
@@ -554,7 +587,7 @@ describe("a newly selected channel", () => {
     const other = "1f0d1c52-3b5e-4c38-9d0b-5c1f8f1f6a7e";
     f.heads.clear();
     f.room.id = other;
-    await f.configs.reconnected();
+    await discover(f, other);
     expect(f.heads.size).toBe(0);
     const side = f.configs.binding(agent.pubkey)?.instructions;
     expect(side?.subject.channel).toBe(other);
