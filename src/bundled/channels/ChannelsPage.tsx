@@ -1,4 +1,7 @@
-import { registerAskSidePane } from "../../features/solo/ask-side-pane";
+import {
+  askSidePane,
+  registerAskSidePane,
+} from "../../features/solo/ask-side-pane";
 import { viewerMember } from "../../features/relay/membership";
 import { useChannelHistoryFocus } from "./useChannelHistoryFocus";
 import type { Conversation } from "../../features/conversation/service";
@@ -2640,13 +2643,28 @@ function ChannelWorkspace({
     linkClaims.current = claimsMessageLinks;
   });
   const openSideConversation = useCallback(
-    (channelId: string) => {
+    (channelId: string, index?: number) => {
       const id = `conversation:${channelId}`;
-      tabState.setTabs((tabs) =>
-        tabs.some((tab) => tab.id === id)
-          ? tabs
-          : [...tabs, { id, kind: "conversation", channelId }],
-      );
+      tabState.setTabs((tabs) => {
+        const existing = tabs.find((tab) => tab.id === id);
+        if (existing && index === undefined) return tabs;
+        const moving = existing ?? {
+          id,
+          kind: "conversation" as const,
+          channelId,
+        };
+        const remaining = tabs.filter((tab) => tab.id !== id);
+        const before =
+          index === undefined
+            ? undefined
+            : remaining.filter((tab) => tabPane(tab) === "side")[index];
+        const position = before ? remaining.indexOf(before) : remaining.length;
+        return [
+          ...remaining.slice(0, position),
+          moving,
+          ...remaining.slice(position),
+        ];
+      });
       tabState.select(id);
     },
     [tabState.setTabs, tabState.select],
@@ -2681,6 +2699,26 @@ function ChannelWorkspace({
         openSideConversation(channelId);
         return true;
       },
+      beginDrag(channelId, event, dragging, dropped) {
+        if (!canOpen(channelId)) return;
+        return secondary.drag.beginExternal(event, {
+          id: `conversation:${channelId}`,
+          label:
+            queries.channels
+              .list()
+              .channels.find((chat) => chat.id === channelId)?.name ?? "Chat",
+          canMove: (pane) =>
+            pane === "side" &&
+            (askSidePane(queries)?.canOpen(channelId) ?? false),
+          move: (pane, index) => {
+            if (pane !== "side" || !askSidePane(queries)?.canOpen(channelId))
+              return;
+            openSideConversation(channelId, index);
+            dropped();
+          },
+          dragging,
+        });
+      },
     });
   }, [
     current?.id,
@@ -2693,6 +2731,7 @@ function ChannelWorkspace({
     openSideConversation,
     queries,
     relay,
+    secondary.drag.beginExternal,
   ]);
   const openLink = useCallback(
     (
@@ -3631,6 +3670,7 @@ function ChannelWorkspace({
       >
         <div
           className={`${styles.conversation}${solo ? ` ${styles.soloConversation}` : ""}`}
+          ref={solo ? secondary.drag.main.attach : undefined}
           style={
             {
               "--channel-preview-inset": channelNotice
