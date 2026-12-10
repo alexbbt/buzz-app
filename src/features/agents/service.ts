@@ -6615,7 +6615,8 @@ export class AgentsService extends Service implements Agents {
    * hosted agents from these records alone, so the read uses foreground
    * capacity: a slow background read must not run out its deadline. A
    * `fresh` read waits for one under way, which may predate a change, then
-   * reads again. */
+   * reads the writer's copy, so a lagging replica can't drop a record just
+   * written. */
   private readListings(
     origin: string,
     binding: Binding,
@@ -6624,22 +6625,33 @@ export class AgentsService extends Service implements Agents {
     const current = this.reading.get(origin);
     if (current?.binding === binding)
       return fresh
-        ? current.read.then(() => this.readListings(origin, binding))
+        ? current.read.then(() => this.readListings(origin, binding, true))
         : current.read;
     if (!this.native || this.bound.get(origin)?.binding !== binding)
       return Promise.resolve();
     // Under way before it starts, so a change made meanwhile is kept for it.
     const read = Promise.resolve().then(() =>
-      this.readListingsOnce(origin, binding),
+      this.readListingsOnce(origin, binding, fresh),
     );
     this.reading.set(origin, { binding, read });
     return read;
   }
-  private async readListingsOnce(origin: string, binding: Binding) {
+  private async readListingsOnce(
+    origin: string,
+    binding: Binding,
+    strong: boolean,
+  ) {
     const { session, viewer, controller } = binding;
     try {
       const events = await session.read(
-        [{ kinds: [30177], authors: [viewer], limit: 500 }],
+        [
+          {
+            kinds: [30177],
+            authors: [viewer],
+            limit: 500,
+            ...(strong ? { consistency: "strong" as const } : {}),
+          },
+        ],
         { signal: controller.signal, priority: "foreground", fresh: true },
       );
       if (this.bound.get(origin)?.binding !== binding) return;

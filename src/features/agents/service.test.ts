@@ -16361,6 +16361,34 @@ it("reads the owner's agent records again on a fresh refresh, so a hosted agent 
   });
 });
 
+it("keeps a hosted agent it just set up when a lagging replica still lacks its record", async () => {
+  const { service, plugin, session, listed } = await setup();
+  plugin.agents.register(cloud().type);
+  const written: RelayEvent[] = [];
+  vi.mocked(records.publish).mockImplementation(async (_, row) => {
+    written.push(
+      record(row.pubkey, {
+        content: JSON.stringify({ name: row.name }),
+        tags: [
+          ["d", row.pubkey],
+          ["runtime", row.runtime ?? ""],
+        ],
+      }),
+    );
+  });
+  vi.mocked(session.read).mockImplementation(async (filters) =>
+    filters[0]?.consistency === "strong"
+      ? [...listed, ...written]
+      : [...listed],
+  );
+  vi.mocked(session.agentChoices.refresh).mockImplementation(() =>
+    service.refresh({ fresh: true }),
+  );
+  const agent = await service.create({ type: "example/cloud", name: "Sky" });
+  expect(agent).toMatchObject({ pubkey: hostedKey, place: "hosted" });
+  expect(service.find(hostedKey)).toMatchObject({ name: "Sky" });
+});
+
 it("creates a hosted agent through its provider, attesting the key it returns", async () => {
   const { service, plugin, session, authorize, native, storage } =
     await setup();
