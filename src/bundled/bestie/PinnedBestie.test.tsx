@@ -47,7 +47,7 @@ import { setThreadPlacementPreference } from "../../features/messages/thread-pre
 import { readView, writeView } from "../../shared/view-state";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { providerNamed } from "../../features/agents/provider-name";
-import { rememberFirstAgent } from "./FirstAgentWelcome";
+import { releaseBestie, rememberFirstAgent } from "./FirstAgentWelcome";
 import type { OwnerWelcome } from "./owner-welcome";
 import { PinnedBestie } from "./PinnedBestie";
 import { bestieInlineTarget, bestieRoute, bestieThreadTarget } from "./routes";
@@ -148,7 +148,9 @@ async function fixture({
   hasOlder = false,
   hosted = false,
   account,
+  identity,
 }: {
+  identity?: ReturnType<typeof keypair>;
   failed?: boolean;
   localFailed?: boolean;
   hold?: boolean;
@@ -176,7 +178,7 @@ async function fixture({
       disconnect() {}
     },
   );
-  const viewer = keypair(),
+  const viewer = identity ?? keypair(),
     relayKey = keypair();
   const scope = `https://test.example:${viewer.pubkey}`;
   const discovery = new Map<string, RelayEvent[]>();
@@ -454,6 +456,7 @@ async function fixture({
   } as unknown as Agents;
   return {
     enqueue,
+    identity: viewer,
     addDM: dm,
     setChannelList(next: ReturnType<typeof owner.session.channels.list>) {
       channelListOverride = next;
@@ -1085,20 +1088,23 @@ describe("a first hosted agent", () => {
 
   describe("an explicit Bestie choice made while the welcome was pending", () => {
     const record = { value: null as string | null };
+    const account = {
+      read: async () => record.value,
+      write: async (agent: string | null) => {
+        record.value = agent;
+      },
+    };
     const start = async () => {
       record.value = null;
-      const f = await fixture({
-        hosted: true,
-        account: {
-          read: async () => record.value,
-          write: async (agent) => {
-            record.value = agent;
-          },
-        },
-      });
+      const f = await fixture({ hosted: true, account });
       rememberFirstAgent(f.scope, pollen);
       await chooseDefaultAgent(f.session, f.scope, pollen);
       return f;
+    };
+    const restart = (f: Awaited<ReturnType<typeof start>>) => {
+      cleanup();
+      releaseBestie(f.scope, pollen);
+      return fixture({ hosted: true, account, identity: f.identity });
     };
     const reselect = async (f: Awaited<ReturnType<typeof start>>) => {
       let resolve!: (claim: {
@@ -1276,6 +1282,68 @@ describe("a first hosted agent", () => {
         readView(f.scope, `bestie-welcome-kept.v1:${pollen}`, null),
       ).toBeNull();
       expect(f.open.mock.calls.map(([keys]) => keys[0])).not.toContain(fizz);
+    });
+
+    it("keeps an explicit choice whose protection could not be saved across a restart, and settles once storage works", async () => {
+      const f = await start();
+      const set = Storage.prototype.setItem;
+      const blocked = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(function (this: Storage, key, value) {
+          if (key.includes("bestie-welcome-kept")) throw new Error("full");
+          return set.call(this, key, value);
+        });
+      const answer = await reselect(f);
+      await act(async () => answer.reject(new Error("offline")));
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      expect(
+        readView(f.scope, `bestie-welcome-kept.v1:${pollen}`, null),
+      ).toBeNull();
+
+      const g = await restart(f);
+      g.enqueue.mockResolvedValue(winner);
+      g.mount();
+      await waitFor(() => expect(g.enqueue).toHaveBeenCalledOnce());
+      await act(async () => new Promise((r) => setTimeout(r, 50)));
+      expect(record.value).toBe(pollen);
+      expect(readView(g.scope, "solo:default-agent", null)).toBe(pollen);
+      expect(g.open.mock.calls.map(([keys]) => keys[0])).not.toContain(fizz);
+
+      blocked.mockRestore();
+      cleanup();
+      g.enqueue.mockResolvedValue({
+        agent: pollen,
+        channel: pollenDM,
+        state: "sent",
+      });
+      g.mount();
+      await waitFor(() => expect(g.enqueue).toHaveBeenCalledTimes(2));
+      await act(async () => new Promise((r) => setTimeout(r, 50)));
+      expect(record.value).toBe(pollen);
+      expect(
+        readView(g.scope, `bestie-welcome-kept.v1:${pollen}`, null),
+      ).toBeNull();
+      cleanup();
+      g.mount();
+      await act(async () => new Promise((r) => setTimeout(r, 50)));
+      expect(g.enqueue).toHaveBeenCalledTimes(2);
+    });
+
+    it("still adopts the provider's winner after a restart when storage works and no choice was made", async () => {
+      const f = await start();
+      f.enqueue.mockRejectedValueOnce(new Error("offline"));
+      f.mount();
+      await waitFor(() => expect(f.enqueue).toHaveBeenCalledOnce());
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      expect(record.value).toBe(pollen);
+
+      const g = await restart(f);
+      g.enqueue.mockResolvedValue(winner);
+      g.mount();
+      await waitFor(() => expect(record.value).toBe(fizz));
+      expect(
+        readView(g.scope, `bestie-welcome-kept.v1:${pollen}`, null),
+      ).toBeNull();
     });
 
     it("ends with that welcome, so a later explicit choice is honoured", async () => {

@@ -58,6 +58,15 @@ export function bestieKept(scope: string, agent: string) {
   );
 }
 
+/** Whether a protection for `agent` could be saved now. Only what is saved
+ * outlives a restart, so no choice can be ruled out while it can't be, and
+ * nothing may replace the Bestie automatically then. */
+export function canKeepBestie(scope: string, agent: string) {
+  const saved = writeView(scope, keptKey(agent), null);
+  clearView(scope, keptKey(agent));
+  return saved;
+}
+
 /** Ends the protection once the welcome it kept the Bestie for has settled. */
 export function releaseBestie(scope: string, agent: string) {
   kept.delete(keptId(scope, agent));

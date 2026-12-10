@@ -11,6 +11,7 @@ import {
 import { bestieChat, rememberWelcomedChat, welcomedChat } from "./chat";
 import {
   bestieKept,
+  canKeepBestie,
   forgetFirstAgent,
   keepBestie,
   releaseBestie,
@@ -154,7 +155,9 @@ export function useOwnerWelcome({
       // A Bestie chosen or removed meanwhile is newer, and stays, on this
       // visit and every later one, until this welcome settles.
       const kept = bestieKept(scope, agent) || !unchanged();
-      if (kept && !keepBestie(scope, agent, channel))
+      if (
+        kept ? !keepBestie(scope, agent, channel) : !canKeepBestie(scope, agent)
+      )
         throw new Error("The Bestie's choice couldn't be saved.");
       // Not greeted yet, so its own DM asks for the greeting.
       if (unclaimed) rememberFirstAgent(scope, claimed);
