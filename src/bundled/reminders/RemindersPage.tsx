@@ -715,7 +715,7 @@ function ReminderRow({
         </span>
       )}
       <div className={styles.rowSurface} aria-busy={busy}>
-        <span className={styles.completion}>
+        <span className={styles.completion} data-closed={!pending || undefined}>
           {pending ? (
             <Checkbox
               label={<span className="sr-only">Mark done: {sender}</span>}
