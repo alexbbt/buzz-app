@@ -7,7 +7,7 @@ const add = (entry: Total, value: number) => {
   entry.maxMs = Math.max(entry.maxMs, value);
 };
 const lagThresholdMs = 50;
-/** Reads kept per capture for the by-request breakdown, and how many it shows. */
+/** Read names kept per capture for the by-request breakdown, and how many it shows. */
 const requestLimit = 1024;
 const requestTop = 10;
 type RequestRead = Total & {
@@ -15,8 +15,12 @@ type RequestRead = Total & {
   failed: number;
   background: number;
   relay: number;
-  id: string;
-  kinds?: readonly number[];
+  name: string;
+  /** Waiting in the session's reader before the send. */
+  queued: { totalMs: number; maxMs: number };
+  /** From the send to the response headers; the rest of `totalMs` is body
+   * and verify. Reads that failed before an answer are not counted. */
+  answered: Total;
 };
 const workStages = ["fold", "verify.read", "verify.restore"] as const;
 type WorkStage = (typeof workStages)[number];
@@ -31,7 +35,7 @@ export function createRuntimePerformance() {
     reads: { ...total(), codeUnits: 0, failed: 0, background: 0 },
     mcpReplies: { ...total(), codeUnits: 0, failed: 0 },
     rosterCache: { aborted: 0, disabled: 0 },
-    // Keyed by relay and request ID: each relay's reader numbers its own jobs.
+    // Keyed by relay and read name: an endpoint label or a filter shape.
     requests: new Map<string, RequestRead>(),
     relays: new Map<string, number>(),
     untracked: 0,
@@ -49,22 +53,23 @@ export function createRuntimePerformance() {
       ok: boolean;
       priority: string;
       session?: string;
-      id?: string | undefined;
-      kinds?: readonly number[] | undefined;
+      name?: string | undefined;
+      queuedMs?: number | undefined;
+      answerMs?: number | undefined;
     }) {
       if (!active) return;
       add(active.reads, input.ms);
       active.reads.codeUnits += input.bytes;
       if (!input.ok) active.reads.failed++;
       if (input.priority === "background") active.reads.background++;
-      const id = input.id ?? "read";
+      const name = input.name ?? "read";
       const session = input.session ?? "";
       let relay = active.relays.get(session);
       if (relay === undefined) {
         relay = active.relays.size;
         active.relays.set(session, relay);
       }
-      const key = `${relay} ${id}`;
+      const key = `${relay} ${name}`;
       let entry = active.requests.get(key);
       if (!entry) {
         if (active.requests.size >= requestLimit) {
@@ -72,13 +77,14 @@ export function createRuntimePerformance() {
           return;
         }
         entry = {
-          id,
+          name,
           relay,
           ...total(),
           codeUnits: 0,
           failed: 0,
           background: 0,
-          ...(input.kinds?.length ? { kinds: [...input.kinds] } : {}),
+          queued: { totalMs: 0, maxMs: 0 },
+          answered: total(),
         };
         active.requests.set(key, entry);
       }
@@ -86,6 +92,11 @@ export function createRuntimePerformance() {
       entry.codeUnits += input.bytes;
       if (!input.ok) entry.failed++;
       if (input.priority === "background") entry.background++;
+      if (input.queuedMs !== undefined) {
+        entry.queued.totalMs += input.queuedMs;
+        entry.queued.maxMs = Math.max(entry.queued.maxMs, input.queuedMs);
+      }
+      if (input.answerMs !== undefined) add(entry.answered, input.answerMs);
     },
     rosterCache(outcome: "aborted" | "disabled") {
       if (active) active.rosterCache[outcome]++;
@@ -190,13 +201,19 @@ export function createRuntimePerformance() {
             ...totals,
             reads: {
               ...totals.reads,
-              // The slowest reads by total time. Relays are numbered in order
-              // of first read, so no relay address leaves the page.
+              // The read names with the most time, queued or sent. Relays are
+              // numbered in order of first read, so no address leaves the page.
               byRequest: {
                 distinct: requests.size,
                 untracked,
                 top: [...requests.values()]
-                  .sort((a, b) => b.totalMs - a.totalMs)
+                  .sort(
+                    (a, b) =>
+                      b.totalMs +
+                      b.queued.totalMs -
+                      a.totalMs -
+                      a.queued.totalMs,
+                  )
                   .slice(0, requestTop),
               },
             },

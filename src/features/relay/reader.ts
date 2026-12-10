@@ -60,6 +60,8 @@ type Job = {
   consumers: Set<Consumer>;
   timer: ReturnType<typeof setTimeout>;
   running: boolean;
+  /** When it was queued, on `performance.now()`. */
+  enqueued: number;
   snapshot: boolean;
   library: boolean;
   /** Set for a name-only profile search; `filters` then hold the equivalent
@@ -171,6 +173,7 @@ export function createRelayReader(
         (!background ? queued[0] : undefined);
       if (!job) return;
       job.running = true;
+      const queuedMs = performance.now() - job.enqueued;
       job.queued();
       job.fetched = profiling.start("read.fetch", job.id);
       // Catch synchronous adapter failures as well as rejected promises.
@@ -203,12 +206,14 @@ export function createRelayReader(
                   job.controller.signal,
                   job.id,
                   job.priority,
+                  queuedMs,
                 )
               : transport.query(
                   job.filters,
                   job.controller.signal,
                   job.id,
                   job.priority,
+                  queuedMs,
                 );
         void query
           .then(async (events) => {
@@ -339,6 +344,7 @@ export function createRelayReader(
         controller: new AbortController(),
         consumers: new Set(),
         running: false,
+        enqueued: performance.now(),
         snapshot,
         library,
         ...(profiles ? { profiles } : {}),

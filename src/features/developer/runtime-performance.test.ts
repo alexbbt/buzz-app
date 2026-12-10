@@ -80,7 +80,7 @@ it("returns bounded numeric evidence through the production agent tool, even wit
       untracked: 0,
       top: [
         {
-          id: "read",
+          name: "read",
           relay: 0,
           count: 1,
           totalMs: 7,
@@ -88,6 +88,8 @@ it("returns bounded numeric evidence through the production agent tool, even wit
           codeUnits: 19,
           failed: 1,
           background: 1,
+          queued: { totalMs: 0, maxMs: 0 },
+          answered: { count: 0, totalMs: 0, maxMs: 0 },
         },
       ],
     },
@@ -225,37 +227,51 @@ it("releases a failed setup and preserves JSON encoding failures", async () => {
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it("ranks reads by request, apart per relay, without relay addresses", async () => {
+it("ranks read names by time queued and sent, apart per relay, without relay addresses", async () => {
   const pending = runtimePerformance.capture(1000, () => () => {});
   const read = (
     session: string,
-    id: string,
+    name: string,
     ms: number,
-    kinds?: readonly number[],
+    queuedMs: number,
+    answerMs?: number,
   ) =>
     clientMetrics.query(session, {
       ms,
       bytes: 10,
       priority: "foreground",
       ok: true,
-      id,
-      ...(kinds && { kinds }),
+      name,
+      queuedMs,
+      ...(answerMs === undefined ? {} : { answerMs }),
     });
-  // Each relay's reader numbers its own jobs, so equal IDs stay apart.
-  read("https://one.example.org", "read:1", 30, [1, 9]);
-  read("https://one.example.org", "read:1", 20, [1, 9]);
-  read("https://two.example.org", "read:1", 40, [0]);
+  const head = "45010 #d:1 authors:1 consistency=strong limit=1";
+  read("https://one.example.org", head, 30, 500, 25);
+  read("https://one.example.org", head, 20, 700, 15);
+  read("https://two.example.org", head, 40, 0, 35);
+  // Short reads with no queue rank below the queued ones.
   for (let index = 0; index < 20; index++)
-    read("https://one.example.org", `read:${index + 2}`, 1);
+    read("https://one.example.org", `1 #h:${index + 1}`, 100, 0);
   await vi.advanceTimersByTimeAsync(1000);
   const encoded = JSON.stringify(await pending);
   const { byRequest } = JSON.parse(encoded).reads;
   expect(byRequest.distinct).toBe(22);
   expect(byRequest.top).toHaveLength(10);
-  expect(byRequest.top.slice(0, 2)).toEqual([
-    expect.objectContaining({ id: "read:1", relay: 0, count: 2, totalMs: 50 }),
-    expect.objectContaining({ id: "read:1", relay: 1, count: 1, kinds: [0] }),
-  ]);
-  expect(byRequest.top[0].kinds).toEqual([1, 9]);
+  expect(byRequest.top[0]).toEqual({
+    name: head,
+    relay: 0,
+    count: 2,
+    totalMs: 50,
+    maxMs: 30,
+    codeUnits: 20,
+    failed: 0,
+    background: 0,
+    queued: { totalMs: 1200, maxMs: 700 },
+    answered: { count: 2, totalMs: 40, maxMs: 25 },
+  });
+  expect(byRequest.top[1]).toMatchObject({ name: "1 #h:1", relay: 0 });
+  expect(
+    byRequest.top.some((entry: { relay: number }) => entry.relay === 1),
+  ).toBe(false);
   expect(encoded).not.toContain("example.org");
 });

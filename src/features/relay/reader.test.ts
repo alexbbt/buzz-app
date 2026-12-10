@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { ACTIVE_READS, createRelayReader } from "./reader";
 import { flush, scriptedTransport } from "./testing";
 
@@ -462,4 +462,27 @@ it("gives large reads their own deadline; a joining read keeps it", async () => 
   await vi.advanceTimersByTimeAsync(899);
   await failures;
   expect(wire.signal?.aborted).toBe(true);
+});
+
+it("tells the transport how long a read waited for a slot", async () => {
+  let clock = 1000;
+  const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
+  onTestFinished(() => now.mockRestore());
+  const { read, pending, next, transport } = setup();
+  const query = vi.spyOn(transport, "query");
+  const running = Array.from({ length: ACTIVE_READS }, (_, index) =>
+    read(filter(`busy-${index}`)),
+  );
+  const queued = read(filter("late"));
+  expect(pending).toHaveLength(ACTIVE_READS);
+  expect(query.mock.calls[0]?.[4]).toBe(0);
+  clock += 400;
+  next().respond([]);
+  await flush();
+  const late = query.mock.calls.find(
+    ([filters]) => filters[0]?.["#h"]?.[0] === "late",
+  );
+  expect(late?.[4]).toBe(400);
+  for (const wire of pending.splice(0)) wire.respond([]);
+  await Promise.all([...running, queued]);
 });

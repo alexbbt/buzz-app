@@ -1,5 +1,5 @@
 import { ARTIFACT_KIND } from "../agents/agent-config-artifacts";
-import { assert, afterEach, expect, it, vi } from "vitest";
+import { assert, afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
   connectBrokerTransport,
   connectSignedTransport,
@@ -11,6 +11,7 @@ import {
   READ_STATE_TIMESTAMP_REFUSAL,
 } from "./read-state-host";
 import { PublishNotSent, PublishRejected } from "./outbox";
+import { runtimePerformance } from "../developer/runtime-performance";
 import {
   hostSigner,
   keypair,
@@ -930,6 +931,48 @@ it("searches profile names through the host's signed /profiles/search request", 
   await expect(
     transport.searchProfiles("wes", 40, 2, controller.signal, "foreground"),
   ).rejects.toThrow();
+});
+
+it("names a signed read by its filter shape, with its queue wait and answer time, and no filter values", async () => {
+  const read = vi.spyOn(runtimePerformance, "read");
+  onTestFinished(() => read.mockRestore());
+  const transport = await connectSignedTransport(
+    hostSigner(key, async () => Response.json([])),
+    "https://relay.test",
+    "relay",
+  );
+  const owner = "a".repeat(64);
+  const address = "private-task-address";
+  await transport.query(
+    [
+      {
+        kinds: [45010],
+        authors: [owner],
+        "#d": [address],
+        consistency: "strong",
+        limit: 1,
+      },
+    ],
+    undefined,
+    "read:7",
+    "foreground",
+    1250,
+  );
+  expect(read).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      name: "45010 #d:1 authors:1 consistency=strong limit=1",
+      queuedMs: 1250,
+      answerMs: expect.any(Number),
+      ok: true,
+    }),
+  );
+  const { session, ...record } = read.mock.calls[0]?.[0] ?? {};
+  // The relay address stays a key the snapshot numbers, never an output.
+  expect(session).toBe("https://relay.test");
+  const encoded = JSON.stringify(record);
+  expect(encoded).not.toContain(owner);
+  expect(encoded).not.toContain(address);
+  expect(encoded).not.toContain("read:7");
 });
 
 it("broker transport chunks /verify-signatures requests, exposes verifyStored, and fails closed on host errors", async () => {

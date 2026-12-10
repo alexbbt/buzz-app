@@ -335,20 +335,24 @@ export function createClientMetrics({
     query(
       session: string,
       {
-        id,
-        kinds,
+        name,
+        queuedMs,
+        answerMs,
         ...input
       }: {
         ms: number;
         bytes: number;
         priority: "foreground" | "background";
         ok: boolean;
-        /** The reader job's request ID or an endpoint label; no payload. */
-        id?: string;
-        kinds?: readonly number[];
+        /** An endpoint label or the read's filter shape; no payload. */
+        name?: string;
+        /** Time in the session's reader before the read was sent. */
+        queuedMs?: number;
+        /** From the send to the response headers. */
+        answerMs?: number;
       },
     ) {
-      runtimePerformance.read({ ...input, session, id, kinds });
+      runtimePerformance.read({ ...input, session, name, queuedMs, answerMs });
       if (!enabled) return;
       startMonitor();
       if (!owns(session)) return;

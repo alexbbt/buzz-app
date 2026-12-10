@@ -803,6 +803,7 @@ it.each([true, false])(
           expect.anything(),
           expect.anything(),
           expect.anything(),
+          expect.any(Number),
         );
       } else {
         await expect(

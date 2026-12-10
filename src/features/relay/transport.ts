@@ -225,6 +225,8 @@ export interface ReadTransport {
     signal: AbortSignal,
     requestId: string,
     priority: "foreground" | "background",
+    /** How long the read waited in the session's reader before it was sent. */
+    queuedMs?: number,
   ): Promise<RelayEvent[]>;
   /** Demand-scoped verified ephemeral events on the session-owned socket. */
   observePresence?(
@@ -293,6 +295,8 @@ export interface ReadTransport {
     signal?: AbortSignal,
     requestId?: string,
     priority?: "foreground" | "background",
+    /** How long the read waited in the session's reader before it was sent. */
+    queuedMs?: number,
   ): Promise<RelayEvent[]>;
   /** Relay `POST /profiles/search`: one page of current kind:0 profiles whose
    * `name` or `display_name` matches `query` by the NIP-50 prefix rule, best
@@ -409,22 +413,34 @@ export async function parseEvents(
 
 /** Development metrics: one record per finite read, never per event.
  * `sized` passes the decoded response body through and records its length.
- * `request` names the read (a reader job's ID or a fixed endpoint label) and
- * its event kinds, so a performance snapshot can rank reads without payload. */
+ * `request` names the read by a fixed endpoint label or by the shape of its
+ * filters, so a performance snapshot can group reads by caller without payload.
+ * The read calls `answered` when the response headers arrive: time before it
+ * is admission, signing, network and relay; time after it is body and verify. */
 async function measureQuery<T>(
   session: string,
   priority: "foreground" | "background",
-  request: { id: string; filters?: readonly ReadFilter[] },
-  read: (sized: (text: string) => string) => Promise<T>,
+  request: {
+    label?: string;
+    filters?: readonly ReadFilter[];
+    queuedMs?: number | undefined;
+  },
+  read: (sized: (text: string) => string, answered: () => void) => Promise<T>,
 ): Promise<T> {
   const started = performance.now();
   let bytes = 0;
   let ok = false;
+  let answerMs: number | undefined;
   try {
-    const result = await read((text) => {
-      bytes = text.length;
-      return text;
-    });
+    const result = await read(
+      (text) => {
+        bytes = text.length;
+        return text;
+      },
+      () => {
+        answerMs ??= performance.now() - started;
+      },
+    );
     ok = true;
     return result;
   } finally {
@@ -433,15 +449,39 @@ async function measureQuery<T>(
       bytes,
       priority,
       ok,
-      id: request.id,
-      ...(request.filters && { kinds: readKinds(request.filters) }),
+      name: request.filters
+        ? readShape(request.filters)
+        : (request.label ?? "read"),
+      ...(request.queuedMs === undefined ? {} : { queuedMs: request.queuedMs }),
+      ...(answerMs === undefined ? {} : { answerMs }),
     });
   }
 }
-const readKinds = (filters: readonly ReadFilter[]) =>
-  [...new Set(filters.flatMap((filter) => filter.kinds ?? []))].sort(
-    (a, b) => a - b,
-  );
+/** Values that name a mode, not a payload, stay in the shape. */
+const SHAPE_VALUES = new Set(["consistency", "artifact", "limit"]);
+/** A read's filters without their values: kinds, then each key, with the
+ * count of an array's items, or the value of a mode key. Reads from one call
+ * site share a shape, and `#d:1` shows a read of one address. */
+export function readShape(filters: readonly ReadFilter[]) {
+  return filters
+    .map((filter) => {
+      const kinds = [...(filter.kinds ?? [])].sort((a, b) => a - b).join("+");
+      const keys = Object.entries(filter)
+        .filter(([key]) => key !== "kinds")
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([key, value]) =>
+          Array.isArray(value)
+            ? `${key}:${value.length}`
+            : SHAPE_VALUES.has(key) &&
+                (typeof value === "string" || typeof value === "number")
+              ? `${key}=${value}`
+              : key,
+        );
+      return [kinds || "*", ...keys].join(" ");
+    })
+    .join(" | ")
+    .slice(0, 240);
+}
 /** Report live route state to development metrics before the session sees it. */
 function measuredLive(
   session: string,
@@ -1278,12 +1318,13 @@ export async function connectBrokerTransport(
             signal: AbortSignal,
             requestId: string,
             priority: "foreground" | "background",
+            queuedMs?: number,
           ) {
             return measureQuery(
               endpoint,
               priority,
-              { id: requestId },
-              async (sized) => {
+              { label: "read-state-snapshot", queuedMs },
+              async (sized, answered) => {
                 const response = await fetch(`${endpoint}/query`, {
                   method: "POST",
                   credentials: "same-origin",
@@ -1296,6 +1337,7 @@ export async function connectBrokerTransport(
                   ),
                   signal,
                 });
+                answered();
                 if (!response.ok)
                   throw new Error(
                     `Read-state snapshot failed (${response.status})`,
@@ -1612,7 +1654,7 @@ export async function connectBrokerTransport(
             return measureQuery(
               endpoint,
               "background",
-              { id: "channel-activity" },
+              { label: "channel-activity" },
               async (sized) => {
                 const result = await fetch(`${endpoint}/channel-activity`, {
                   method: "POST",
@@ -1645,7 +1687,7 @@ export async function connectBrokerTransport(
       measureQuery(
         endpoint,
         priority,
-        { id: "profile-search" },
+        { label: "profile-search" },
         async (sized) => {
           const result = await fetch(`${endpoint}/profile-search`, {
             method: "POST",
@@ -1673,12 +1715,18 @@ export async function connectBrokerTransport(
         session.relayUrl,
         size,
       ),
-    query: (filters, signal, requestId = "read", priority = "foreground") =>
+    query: (
+      filters,
+      signal,
+      requestId = "read",
+      priority = "foreground",
+      queuedMs,
+    ) =>
       measureQuery(
         endpoint,
         priority,
-        { id: requestId, filters },
-        async (sized) => {
+        { filters, queuedMs },
+        async (sized, answered) => {
           const result = await fetch(`${endpoint}/query`, {
             method: "POST",
             credentials: "same-origin",
@@ -1689,6 +1737,7 @@ export async function connectBrokerTransport(
             body: JSON.stringify(filters),
             signal: signal ?? null,
           });
+          answered();
           if (!result.ok) throw await relayReadError(result);
           recordServerTiming(result, profiling, requestId);
           return profiling.measureAsync("read.verify", requestId, async () =>
@@ -1869,7 +1918,7 @@ export async function connectSignedTransport(
       measureQuery(
         httpOrigin,
         priority,
-        { id: "profile-search" },
+        { label: "profile-search" },
         async (sized) => {
           const result = await signedPost(
             signer,
@@ -1889,12 +1938,18 @@ export async function connectSignedTransport(
           );
         },
       ),
-    query: (filters, signal, requestId = "read", priority = "foreground") =>
+    query: (
+      filters,
+      signal,
+      requestId = "read",
+      priority = "foreground",
+      queuedMs,
+    ) =>
       measureQuery(
         httpOrigin,
         priority,
-        { id: requestId, filters },
-        async (sized) => {
+        { filters, queuedMs },
+        async (sized, answered) => {
           const result = await signedPost(
             signer,
             `${httpOrigin}/query`,
@@ -1905,6 +1960,7 @@ export async function connectSignedTransport(
             principal().api,
             priority,
           );
+          answered();
           if (!result.ok) throw await relayReadError(result);
           recordServerTiming(result, profiling, requestId);
           return profiling.measureAsync("read.verify", requestId, async () =>
