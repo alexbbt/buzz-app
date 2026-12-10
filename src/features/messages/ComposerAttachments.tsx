@@ -398,7 +398,7 @@ function AttachmentItem({
           }}
           source={source}
           allowDownload={false}
-          compact
+          draft
           controlRef={previewButton}
           // A draft that cannot play shows its file tile, name and status.
           onUnavailable={() => setFailedSource(source)}

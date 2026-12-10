@@ -307,6 +307,7 @@ html[data-keyboard-navigation] .preview:focus-visible {
 
 /* An audio draft is its player. */
 .item[data-audio] {
+  width: 21rem;
   padding: 0;
   border: 0;
   background: transparent;

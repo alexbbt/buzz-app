@@ -47,7 +47,7 @@ export function AudioAttachment({
   attachment,
   source,
   allowDownload = true,
-  compact = false,
+  draft = false,
   controlRef,
   onUnavailable,
   handoff,
@@ -56,9 +56,9 @@ export function AudioAttachment({
   attachment: Attachment;
   source: string;
   allowDownload?: boolean;
-  /** A draft's player: no name row, and one time that reads as the clip's
-   * length until it plays. */
-  compact?: boolean;
+  /** A draft's player: one time that reads as the clip's length until it
+   * plays. */
+  draft?: boolean;
   /** The play control, for a caller that hands focus to the player. */
   controlRef?: Ref<HTMLButtonElement> | undefined;
   /** Called once when the clip cannot play here. */
@@ -252,7 +252,7 @@ export function AudioAttachment({
         />
       </span>
       <div className={styles.audioBody}>
-        {!compact && attachment.name && !attachment.voiceNote && (
+        {attachment.name && !attachment.voiceNote && (
           <span className={styles.audioName} title={attachment.name}>
             {attachment.name}
           </span>
@@ -312,7 +312,7 @@ export function AudioAttachment({
             className={`${mediaStyles.time} ${styles.audioTime}`}
             data-hover-time={hoverTime !== undefined ? "" : undefined}
           >
-            {compact ? (
+            {draft ? (
               formatMediaTime(
                 hoverTime ??
                   (isPlaying || currentTime > 0 || duration === undefined

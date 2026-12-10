@@ -78,7 +78,7 @@ it("uses attachment names in audio control labels", () => {
   ).toBeInTheDocument();
 });
 
-it("shows a compact draft's length until it plays, without its name", async () => {
+it("shows a draft's name, and its length until it plays", async () => {
   render(
     <AudioAttachment
       attachment={{
@@ -88,15 +88,15 @@ it("shows a compact draft's length until it plays, without its name", async () =
         duration: 83,
       }}
       source={source}
-      compact
+      draft
     />,
   );
   const group = screen.getByRole("group", { name: "Interview.wav" });
-  expect(group).toHaveTextContent(/^1:23$/);
+  expect(group).toHaveTextContent(/^Interview\.wav1:23$/);
   await userEvent.click(
     screen.getByRole("button", { name: "Play Interview.wav" }),
   );
-  expect(group).toHaveTextContent(/^0:00$/);
+  expect(group).toHaveTextContent(/^Interview\.wav0:00$/);
 });
 
 it.each([
