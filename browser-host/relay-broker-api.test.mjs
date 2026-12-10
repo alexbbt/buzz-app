@@ -1217,6 +1217,10 @@ test("a profile handle is written as name beside the shown display name", async 
       name: "wpfleger",
       display_name: "Will Pfleger",
     });
+    expect(
+      (await h.post("profile", { ...profile, after: 4_000_000_000 })).status,
+    ).toBe(200);
+    expect(h.calls.at(-1).body.created_at).toBe(4_000_000_001);
   } finally {
     await h.close();
   }

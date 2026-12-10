@@ -172,6 +172,7 @@ it("edits the existing selected community without another destination control an
     { name: "Changed", picture: "", about: "Keep this" },
     { ...published("Alpha human"), website: "https://new.example" },
     undefined,
+    undefined,
   );
   expect(api.inspectProfile).toHaveBeenCalledTimes(3);
   expect(fixture.saveProfile).toHaveBeenCalledWith({
@@ -242,6 +243,7 @@ it("a dispatched save remains bound to A and its late completion cannot clear B'
     { name: "Changed", picture: "", about: "Keep this" },
     published("Alpha human"),
     undefined,
+    undefined,
   );
   save();
   await screen.findByText("Profile updated");
@@ -249,6 +251,7 @@ it("a dispatched save remains bound to A and its late completion cannot clear B'
     b,
     { name: "Beta draft", picture: "", about: "Keep this" },
     published("Beta human"),
+    undefined,
     undefined,
   );
 });
@@ -348,6 +351,7 @@ it("accepted but superseded publication retains the avatar draft for explicit re
       about: "Keep this",
     },
     published("Alpha human"),
+    undefined,
     undefined,
   );
 });
@@ -462,6 +466,7 @@ it.each([
       { name: "Changed", picture, about: "Keep this" },
       published("Alpha human"),
       undefined,
+      undefined,
     );
     expect(fixture.saveProfile).toHaveBeenCalledExactlyOnceWith({
       name: "Changed",
@@ -491,6 +496,7 @@ it("shows and keeps an emoji avatar saved by Buzz mobile", async () => {
     { name: "Changed", picture, about: "Keep this" },
     expect.objectContaining({ picture }),
     undefined,
+    undefined,
   );
 });
 
@@ -516,6 +522,7 @@ it.each(["http://images.example/avatar.png", "data:image/png;base64,AA=="])(
       a,
       { name: "Changed", picture: "", about: "Keep this" },
       expect.objectContaining({ picture }),
+      undefined,
       undefined,
     );
   },

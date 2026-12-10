@@ -6,6 +6,7 @@ import {
   endProfileSave,
 } from "../communities/profile-saves";
 import type { Communities, PersonalProfile } from "../communities/service";
+import { RefusalError } from "../relay/errors";
 import { newer, type EventData } from "../relay/events";
 import { keypair, profile } from "../relay/testing";
 import {
@@ -20,6 +21,15 @@ const community = "https://community.example.org";
 const zone = "Asia/Kolkata";
 
 afterEach(resetSharedTimeZones);
+
+// The hosts' signing time and the relay's choice between two kind:0s, so a
+// write that ties with the one it replaces loses as it would live.
+const signedAfter = (after?: number) => {
+  const now = Math.floor(Date.now() / 1000);
+  return after === undefined ? now : Math.max(now, after + 1);
+};
+const relayKeeps = <T extends EventData>(head: T, next: T) =>
+  newer(head, next) as T;
 
 function share(
   events: Promise<ReturnType<typeof profile>[]>,
@@ -81,6 +91,7 @@ it("adds the device zone to an existing profile that never had one, keeping its 
       tz: zone,
     },
     "Mic",
+    2,
   );
   // Once per launch: a later fresh read in the same community publishes nothing.
   const again = share(Promise.resolve([profile(viewer, { name: "Mic" }, 3)]));
@@ -127,6 +138,7 @@ it("publishes the strong read, not a lagging background read", async () => {
       tz: zone,
     },
     "Mic",
+    2,
   );
 });
 
@@ -441,17 +453,21 @@ function reconcile(
       written: PersonalProfile,
       existing: Record<string, unknown>,
       handle?: string,
+      after?: number,
     ) => {
       const name = written.name.trim();
-      event = profile(
-        viewer,
-        {
-          ...existing,
-          ...written,
-          name: handle?.trim() ?? name,
-          display_name: name,
-        },
-        event.created_at + 1,
+      event = relayKeeps(
+        event,
+        profile(
+          viewer,
+          {
+            ...existing,
+            ...written,
+            name: handle?.trim() ?? name,
+            display_name: name,
+          },
+          signedAfter(after),
+        ),
       );
     },
   );
@@ -557,10 +573,35 @@ it("does not retry a refused name sync for the same profile this session", async
     { name: "Emma Why", tz: "" },
     { names: verified },
   );
-  publish.mockRejectedValueOnce(new Error("refused"));
+  publish.mockRejectedValueOnce(new RefusalError("refused"));
   expect(await run()).toBe(false);
   expect(await run()).toBe(false);
   expect(publish).toHaveBeenCalledOnce();
+});
+
+it("tries a name sync again after it failed in transit", async () => {
+  const { publish, run, content } = reconcile(
+    { name: "Emma Why", tz: "" },
+    { names: verified },
+  );
+  publish.mockRejectedValueOnce(new Error("Community request failed (503)"));
+  expect(await run()).toBe(false);
+  expect(await run()).toBe(true);
+  expect(content()).toMatchObject({
+    name: "emma",
+    display_name: "Emma Youndtsmith",
+  });
+});
+
+it("hands the writer the head's signing time, so its write can't tie and lose", async () => {
+  const { publish, run, content } = reconcile(
+    { name: "Emma Why", tz: "Pacific/Honolulu" },
+    { names: verified },
+  );
+  expect(await run()).toBe(true);
+  const [, , , after] = publish.mock.calls[0] ?? [];
+  expect(after).toBe(1);
+  expect(content()).toMatchObject({ name: "emma" });
 });
 
 it("shares the zone without touching the names after a refused sync", async () => {
@@ -568,13 +609,14 @@ it("shares the zone without touching the names after a refused sync", async () =
     { name: "emma", display_name: "Emma Why" },
     { names: verified },
   );
-  publish.mockRejectedValueOnce(new Error("refused"));
+  publish.mockRejectedValueOnce(new RefusalError("refused"));
   expect(await run()).toBe(false);
   expect(await run()).toBe(true);
   expect(publish).toHaveBeenLastCalledWith(
     expect.objectContaining({ name: "Emma Why" }),
     expect.objectContaining({ tz: zone }),
     "emma",
+    1,
   );
   expect(content()).toMatchObject({ name: "emma", display_name: "Emma Why" });
 });
@@ -584,7 +626,7 @@ it("writes nothing after a refused sync on a profile only the sync would keep", 
     { name: " emma", display_name: "Emma Why" },
     { names: verified },
   );
-  publish.mockRejectedValueOnce(new Error("refused"));
+  publish.mockRejectedValueOnce(new RefusalError("refused"));
   expect(await run()).toBe(false);
   // Without the sync the writer would rewrite `name`, so the zone waits too.
   expect(await run()).toBe(false);
@@ -602,18 +644,22 @@ it("never interleaves a name sync with a time zone update", async () => {
       written: PersonalProfile,
       existing: Record<string, unknown>,
       handle?: string,
+      after?: number,
     ) => {
       await held;
       const name = written.name.trim();
-      event = profile(
-        viewer,
-        {
-          ...existing,
-          ...written,
-          name: handle?.trim() ?? name,
-          display_name: name,
-        },
-        event.created_at + 1,
+      event = relayKeeps(
+        event,
+        profile(
+          viewer,
+          {
+            ...existing,
+            ...written,
+            name: handle?.trim() ?? name,
+            display_name: name,
+          },
+          signedAfter(after),
+        ),
       );
     },
   );

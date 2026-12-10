@@ -464,6 +464,7 @@ export function ProfileSettings({
                                 ? withDeviceTimeZone(latest.existing, tz)
                                 : latest.existing,
                             handle,
+                            latest.signedAt,
                           );
                           // Once dispatched, finish on this session even if Settings closes.
                           const confirmed = await inspect(community.id);

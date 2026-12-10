@@ -301,6 +301,18 @@ it("restores a signed community profile and preserves extra fields when publishi
     name: "wpfleger",
     display_name: "Will Pfleger",
   });
+  // A head signed later than now is still replaced, never tied.
+  requests.length = 0;
+  await publishProfile(
+    community,
+    found.profile,
+    found.existing,
+    undefined,
+    4_000_000_000,
+  );
+  expect(requests.find((r) => r.path === "/events")?.body).toMatchObject({
+    created_at: 4_000_000_001,
+  });
   for (const handle of ["", "  ", "x".repeat(101)])
     await expect(
       publishProfile(community, found.profile, found.existing, handle),

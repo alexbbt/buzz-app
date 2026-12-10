@@ -18,9 +18,19 @@ import {
 } from "./admin-protocol";
 import { readRelayLibrary } from "../agents/relay-library";
 import { eventDto } from "../relay/events";
+import { RefusalError, transientStatus } from "../relay/errors";
 import { readApiFailure } from "../relay/http-admission";
 import { admitSignedRequest } from "../relay/transport";
 import type { PersonalProfile } from "./service";
+
+/** A kind:0's signing time: now, or just after the one it replaces, so the
+ * replacement never ties with it and loses on the lower event id. */
+function signedAfter(after: unknown) {
+  const now = Math.floor(Date.now() / 1000);
+  return Number.isSafeInteger(after)
+    ? Math.max(now, (after as number) + 1)
+    : now;
+}
 
 export async function nativeCommunityRequest(
   community: string,
@@ -178,6 +188,7 @@ export async function nativeCommunityRequest(
     const profile = body as PersonalProfile & {
       existing?: Record<string, unknown>;
       handle?: unknown;
+      after?: unknown;
     };
     if (
       !profile ||
@@ -193,7 +204,9 @@ export async function nativeCommunityRequest(
       (profile.about !== undefined &&
         (typeof profile.about !== "string" || profile.about.length > 500))
     )
-      throw new Error("Check your profile name, picture and description");
+      throw new RefusalError(
+        "Check your profile name, picture and description",
+      );
     const content = JSON.stringify({
       ...profile.existing,
       name: ((profile.handle as string | undefined) ?? profile.name).trim(),
@@ -207,18 +220,28 @@ export async function nativeCommunityRequest(
       ).trim(),
     });
     if (new TextEncoder().encode(content).length > 16000)
-      throw new Error("Profile too large");
+      throw new RefusalError("Profile too large");
     const event = await nativeRelaySigner(community).signEvent({
       kind: 0,
-      created_at: Math.floor(Date.now() / 1000),
+      created_at: signedAfter(profile.after),
       tags: [],
       content,
     });
-    const result = await readResponse(
-      await nativeRelayRequest(community, "/events", event, signal),
+    const response = await nativeRelayRequest(
+      community,
+      "/events",
+      event,
+      signal,
     );
+    const result = await readResponse(response).catch((error: unknown) => {
+      throw response.ok || transientStatus(response.status)
+        ? error
+        : new RefusalError(
+            error instanceof Error ? error.message : String(error),
+          );
+    });
     if (result.event_id !== event.id || result.accepted !== true)
-      throw new Error("Profile publication was not confirmed");
+      throw new RefusalError("Profile publication was not confirmed");
     return result;
   }
   if (route === "member") {

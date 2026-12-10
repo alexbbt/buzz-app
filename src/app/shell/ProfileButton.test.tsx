@@ -978,6 +978,7 @@ it("refreshes the viewer through the real session after roster setup, not a stal
         },
         // A zone-only write hands kind:0's own name back unchanged.
         "Current community name",
+        undefined,
       ),
     );
     expect(inspect).toHaveBeenCalledExactlyOnceWith(

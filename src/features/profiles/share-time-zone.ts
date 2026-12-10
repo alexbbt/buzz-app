@@ -6,6 +6,7 @@ import {
   trackBackgroundProfileWrite,
 } from "../communities/profile-saves";
 import type { Communities, PersonalProfile } from "../communities/service";
+import { RefusalError } from "../relay/errors";
 import { newer, type EventData } from "../relay/events";
 import { profileTimeZone, sameTimeZone } from "./local-time";
 
@@ -152,55 +153,61 @@ function plan(
  * changes a field other than the names and `tz`, and stands aside while a
  * profile save is running or after one started. Resolves whether it
  * published; a failed read or publish leaves the next trigger to try. */
-export function reconcileProfile(
+export async function reconcileProfile(
   options: Parameters<typeof attemptReconcile>[0],
 ): Promise<boolean> {
-  return chained(`${options.community}\n${options.viewer}`, () =>
-    attemptReconcile(options),
-  );
-}
-
-async function attemptReconcile({
-  community,
-  viewer,
-  communities,
-  read,
-  inspect,
-  publish,
-  signal,
-  zone,
-  verified = () => undefined,
-}: {
-  community: string;
-  viewer: string;
-  /** The app's communities, whose profile saves this write stands aside for. */
-  communities: Communities;
-  /** The read of the viewer's profile that triggers the run. */
-  read: Promise<readonly EventData[]>;
-  /** A strong read of the viewer's profile, as `inspectProfile` returns. */
-  inspect(): Promise<ProfileRead>;
-  publish(
-    profile: PersonalProfile,
-    existing: Record<string, unknown>,
-    handle?: string,
-  ): Promise<void>;
-  signal?: AbortSignal;
-  /** This device's zone, from `deviceTimeZone()`. */
-  zone: string | undefined;
-  /** The viewer's verified names, only while their verified profile is
-   * checked under the community's current authority. */
-  verified?: () => VerifiedNames | undefined;
-}): Promise<boolean> {
-  const key = `${community}\n${viewer}`;
-  const pairs = settledPairs();
-  const saves = profileSaveGeneration(communities);
+  const saves = profileSaveGeneration(options.communities);
+  // The trigger read stays off the chain, so a time zone update never waits
+  // for a background read.
   let events: readonly EventData[];
   try {
-    events = await read;
+    events = await options.read;
   } catch {
     return false;
   }
-  if (signal?.aborted) return false;
+  if (options.signal?.aborted) return false;
+  return chained(`${options.community}\n${options.viewer}`, () =>
+    attemptReconcile(options, events, saves),
+  );
+}
+
+async function attemptReconcile(
+  {
+    community,
+    viewer,
+    communities,
+    inspect,
+    publish,
+    signal,
+    zone,
+    verified = () => undefined,
+  }: {
+    community: string;
+    viewer: string;
+    /** The app's communities, whose profile saves this write stands aside for. */
+    communities: Communities;
+    /** The read of the viewer's profile that triggers the run. */
+    read: Promise<readonly EventData[]>;
+    /** A strong read of the viewer's profile, as `inspectProfile` returns. */
+    inspect(): Promise<ProfileRead>;
+    publish(
+      profile: PersonalProfile,
+      existing: Record<string, unknown>,
+      handle?: string,
+      after?: number,
+    ): Promise<void>;
+    signal?: AbortSignal;
+    /** This device's zone, from `deviceTimeZone()`. */
+    zone: string | undefined;
+    /** The viewer's verified names, only while their verified profile is
+     * checked under the community's current authority. */
+    verified?: () => VerifiedNames | undefined;
+  },
+  events: readonly EventData[],
+  saves: ReturnType<typeof profileSaveGeneration>,
+): Promise<boolean> {
+  const key = `${community}\n${viewer}`;
+  const pairs = settledPairs();
   let latest: EventData | undefined;
   for (const event of events)
     if (event.kind === 0 && event.pubkey === viewer)
@@ -257,6 +264,7 @@ async function attemptReconcile({
         : current.profile,
       next.tz ? withDeviceTimeZone(current.existing, zone) : current.existing,
       synced ? synced.username : keptHandle(current.existing),
+      current.signedAt,
     );
     trackBackgroundProfileWrite(communities, write);
     await write;
@@ -265,10 +273,11 @@ async function attemptReconcile({
       storeSettled();
     }
     return true;
-  } catch {
-    // Unpublished: a zone is left for the next trigger, a name for the next
-    // session or a changed profile.
-    if (synced) refused.add(refusal(synced));
+  } catch (error) {
+    // Unpublished: a zone is left for the next trigger. A name the writer
+    // refused waits for the next session or a changed profile; one that
+    // failed in transit is tried again.
+    if (synced && error instanceof RefusalError) refused.add(refusal(synced));
     return false;
   }
 }
@@ -305,6 +314,7 @@ async function attemptUpdate({
     profile: PersonalProfile,
     existing: Record<string, unknown>,
     handle?: string,
+    after?: number,
   ): Promise<void>;
 }): Promise<boolean> {
   // A background write already handed to the writer would land after this.
@@ -319,6 +329,7 @@ async function attemptUpdate({
     current.profile,
     { ...current.existing, tz: zone },
     keptHandle(current.existing),
+    current.signedAt,
   );
   trackBackgroundProfileWrite(communities, write);
   await write;

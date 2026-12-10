@@ -15,6 +15,11 @@ export class ReadError extends Error {
     this.name = "ReadError";
   }
 }
+/** A request the relay or a validator refused as written: sending it again
+ * unchanged fails the same way. */
+export class RefusalError extends Error {
+  override name = "RefusalError";
+}
 /** HTTP statuses where the same request can succeed later unchanged. */
 export function transientStatus(status: number) {
   return status === 408 || status === 429 || status >= 500;

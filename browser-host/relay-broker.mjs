@@ -3350,7 +3350,10 @@ export function relayBrokerPlugin({
                 kind: 0,
                 content: JSON.stringify(content),
                 tags: [],
-                created_at: Math.floor(Date.now() / 1000),
+                // Just after the kind:0 it replaces, so it never ties and loses.
+                created_at: Number.isSafeInteger(filters.after)
+                  ? Math.max(Math.floor(Date.now() / 1000), filters.after + 1)
+                  : Math.floor(Date.now() / 1000),
               },
               key,
             );
