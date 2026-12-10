@@ -3503,9 +3503,8 @@ class Tools {
           qualified &&
           key &&
           !members.some((member) => member.pubkey === key) &&
-          (name
-            ? rest.slice(name.length).startsWith(` (${key})`)
-            : !qualified[1]?.includes("@"))
+          name &&
+          rest.slice(name.length).startsWith(` (${key})`)
         )
           throw new Error(`Not in this channel: ${key}`);
         if (captured) {
