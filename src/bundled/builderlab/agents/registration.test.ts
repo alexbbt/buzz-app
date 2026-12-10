@@ -14,14 +14,18 @@ const community = { community: "wss://a.example" };
 
 const target = "https://builderlab.example/api/goose";
 let failing: string | undefined;
+let failingValue: string | undefined;
 
 beforeEach(() => {
   failing = undefined;
+  failingValue = undefined;
   const values = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => {
       if (key === failing) throw new Error("quota");
+      if (failingValue && value.includes(failingValue))
+        throw new Error("quota");
       values.set(key, value);
     },
     removeItem: (key: string) => values.delete(key),
@@ -334,4 +338,29 @@ it("completes in this build by removing only its own request's records", () => {
   const newer = stable.registrationIntent(target, "account", "Helper");
   clearRegistration(again);
   expect(saved(ordinarySlot("Helper")).key).toBe(newer.key);
+});
+
+it("counts the copy as saved only once it is tracked as the request's, keeping the request and its key until it is", () => {
+  failingValue = '"mirrored":true';
+  expect(() =>
+    registrationIntent(target, "account", "Helper", undefined, community),
+  ).toThrow("older version");
+  const [record] = firstAgentRecords();
+  const original = saved(record ?? "").key;
+  expect(saved(record ?? "").mirrored).toBeUndefined();
+
+  failingValue = undefined;
+  const retried = registrationIntent(
+    target,
+    "account",
+    "Helper",
+    undefined,
+    community,
+  );
+  expect(retried.key).toBe(original);
+  expect(saved(record ?? "").mirrored).toBe(true);
+  stableCompletes("Helper");
+  expect(
+    pendingFirstAgent(target, "account", "Helper", community.community),
+  ).toBeUndefined();
 });

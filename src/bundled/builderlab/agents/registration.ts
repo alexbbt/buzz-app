@@ -61,16 +61,20 @@ function wasMirrored(storageKey: string) {
   }
 }
 
+/** Whether the request at `storageKey` is marked as copied, which is how this
+ * build recognises that the Stable build completed it. */
 function markMirrored(storageKey: string) {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
-    if (saved && saved.mirrored !== true)
+    if (!saved) return false;
+    if (saved.mirrored !== true)
       localStorage.setItem(
         storageKey,
         JSON.stringify({ ...saved, mirrored: true }),
       );
+    return true;
   } catch {
-    // Without the mark only this build's own cleanup retires the request.
+    return false;
   }
 }
 
@@ -118,9 +122,9 @@ function validOrdinary(target: string, subject: string, name: string) {
 }
 
 /** Copies a first agent's request into the ordinary slot, which the Stable
- * build reads, so its retry replays the same key. Whether the slot now holds
- * the request's key: it does not while another pending request holds it, which
- * is never replaced, or while the write fails. An expired or corrupt record
+ * build reads, so its retry replays the same key. Whether the copy now holds
+ * and is tracked as the request's: it is not while another pending request
+ * holds the slot, which is never replaced, or while either write fails. An expired or corrupt record
  * may be replaced. */
 function mirror(
   target: string,
@@ -131,8 +135,7 @@ function mirror(
   const held = validOrdinary(target, subject, name);
   if (held) {
     if (held.key !== intent.key) return "occupied";
-    markMirrored(intent.storageKey);
-    return "held";
+    return markMirrored(intent.storageKey) ? "held" : "failed";
   }
   try {
     localStorage.setItem(
@@ -146,8 +149,7 @@ function mirror(
   } catch {
     return "failed";
   }
-  markMirrored(intent.storageKey);
-  return "held";
+  return markMirrored(intent.storageKey) ? "held" : "failed";
 }
 
 /** An ordinary creation of this name that may have registered without its

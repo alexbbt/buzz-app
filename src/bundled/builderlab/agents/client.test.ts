@@ -1563,3 +1563,39 @@ it("sends no registration while the first agent's copy for the older version can
   );
   expect(JSON.parse(copy ?? "{}").key).toBe(key);
 });
+it("sends no registration while the copy's tracking can't be saved, and the retry replays the original key", async () => {
+  const h = await fixture();
+  const set = localStorage.setItem.bind(localStorage);
+  let broken = true;
+  vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+    if (broken && value.includes('"mirrored":true')) throw new Error("quota");
+    set(key, value);
+  });
+  await expect(
+    h.client.register("Helper", h.signal, h.retain, undefined, { community }),
+  ).rejects.toThrow("older version");
+  expect(h.host.request).not.toHaveBeenCalledWith(
+    expect.objectContaining({ url: expect.stringContaining("register-agent") }),
+  );
+  broken = false;
+  vi.mocked(h.host.request).mockResolvedValue(
+    response({
+      status: 1,
+      agent_id: row.agent_id,
+      agent_pubkey: row.agent_pubkey,
+    }),
+  );
+  await h.client.register("Helper", h.signal, h.retain, undefined, {
+    community,
+  });
+  const requests = vi
+    .mocked(h.host.request)
+    .mock.calls.filter(([input]) => input.url.endsWith("register-agent"));
+  expect(requests).toHaveLength(1);
+  const copy = localStorage.getItem(
+    `buzz.builderlab.registration.v1:${JSON.stringify(["https://builderlab.example/api/goose", "user", "Helper"])}`,
+  );
+  expect(JSON.parse(copy ?? "{}").key).toBe(
+    JSON.parse(requests[0]?.[0].body ?? "{}").idempotency_key,
+  );
+});
