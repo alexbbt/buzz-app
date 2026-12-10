@@ -4074,7 +4074,7 @@ it("reads no message search until the last word has three characters", async () 
     expect(searches).toHaveLength(0);
     expect(
       screen.getByText(
-        "Type at least 3 characters to search messages, or put a short word in quotes: “ab”.",
+        'Type at least 3 characters to search messages, or put a short word in quotes: "ab".',
       ),
     ).toBeVisible();
     expect(
@@ -4088,7 +4088,7 @@ it("reads no message search until the last word has three characters", async () 
     expect(searches).toHaveLength(0);
     expect(
       screen.getByText(
-        "Type at least 3 characters in the last word to search messages, or put a short word in quotes: “pl”.",
+        'Type at least 3 characters in the last word to search messages, or put a short word in quotes: "pl".',
       ),
     ).toBeVisible();
 
@@ -4156,7 +4156,7 @@ it("keeps a chosen Messages group, with its reason, while the text as typed isn'
     expect(shown()).toMatch(/^Messages/);
     expect(
       screen.getByText(
-        "Type at least 3 characters in the last word to search messages, or put a short word in quotes: “c”.",
+        'Type at least 3 characters in the last word to search messages, or put a short word in quotes: "c".',
       ),
     ).toBeVisible();
 
@@ -4217,12 +4217,15 @@ it("an in: operator does not lower the message search minimum", async () => {
     expect(searches).toHaveLength(0);
     expect(
       screen.getByText(
-        "Type at least 3 characters to search messages, or put a short word in quotes: “ab”.",
+        'Type at least 3 characters to search messages, or put a short word in quotes: "ab".',
       ),
     ).toBeVisible();
 
-    // Quoting the short word, as the hint says, searches it as a whole word.
-    view.rerender(<SearchResults {...props} query='in:#crew "ab"' />);
+    // The hint's example, typed as shown, searches the word as a whole word.
+    const example = screen
+      .getByText(/in quotes:/)
+      .textContent?.match(/in quotes: (.+)\.$/)?.[1];
+    view.rerender(<SearchResults {...props} query={`in:#crew ${example}`} />);
     await act(async () => vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS));
     expect(searches.splice(0)).toEqual([
       [

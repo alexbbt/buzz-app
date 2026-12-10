@@ -2617,8 +2617,9 @@ export function SearchResults({
               : search.tooShort
                 ? // Only the last word is matched as a prefix, so name it
                   // once earlier words make the whole query long enough. A
-                  // quoted word is a whole-word search with no minimum.
-                  `Type at least ${PREFIX_SEARCH_MIN_CHARS} characters${/\s/.test(parsed.text.trim()) ? " in the last word" : ""} to search messages, or put a short word in quotes: “${parsed.text.trim().split(/\s+/).at(-1)?.replaceAll('"', "")}”.`
+                  // quoted word is a whole-word search with no minimum; the
+                  // example uses straight quotes, the only ones search parses.
+                  `Type at least ${PREFIX_SEARCH_MIN_CHARS} characters${/\s/.test(parsed.text.trim()) ? " in the last word" : ""} to search messages, or put a short word in quotes: "${parsed.text.trim().split(/\s+/).at(-1)?.replaceAll('"', "")}".`
                 : search.onlyExclusions
                   ? "Add a word or “phrase” to search for alongside -exclusions."
                   : search.needsText
