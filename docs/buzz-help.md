@@ -349,8 +349,9 @@ if that desktop app is up and running.
   keeps its transparent background, and Reduce Motion keeps it still. The still
   stays visible while an animation loads or if it can't load. Animations can be
   up to 512 × 512 pixels, 3.5 MB and 64 frames at full size (smaller ones can
-  have more frames); a larger GIF or WebP can be used as a still picture. GIF
-  and WebP avatars saved earlier play too, without uploading them again.
+  have more frames); a larger WebP, or GIF up to 10 MB, can be used as a still
+  picture. GIF and WebP avatars saved earlier play too, without uploading them
+  again.
   Gloopie ZIPs need FFmpeg with VP9 (libvpx) support. If FFmpeg is
   missing, Buzz offers to install it.
 - **Settings → Agent details → Environment variables** sets variables one local

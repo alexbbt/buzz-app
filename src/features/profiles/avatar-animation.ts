@@ -45,8 +45,14 @@ function inspectAvatarAnimation(bytes: Uint8Array) {
     width = w;
     height = h;
   }
-  function frame(w: number, h: number, x = 0, y = 0) {
-    if (!w || !h || x + w > width || y + h > height) throw invalid();
+  function frame(w: number, h: number, x = 0, y = 0, grow = false) {
+    if (!w || !h) throw invalid();
+    if (grow) {
+      // GIF decoders grow the canvas to fit a frame past the logical screen,
+      // as readGif does, so budget the grown canvas instead of rejecting it.
+      width = Math.max(width, x + w);
+      height = Math.max(height, y + h);
+    } else if (x + w > width || y + h > height) throw invalid();
     frames++;
     if (!fitsAvatarAnimation(width, height, frames + poster, bytes.length))
       throw invalid();
@@ -135,6 +141,7 @@ function inspectAvatarAnimation(bytes: Uint8Array) {
           v.getUint16(at + 6, true),
           v.getUint16(at, true),
           v.getUint16(at + 2, true),
+          true,
         );
         at += 9 + table(bytes[at + 8] ?? 0);
         // The LZW minimum code size precedes the image sub-blocks.

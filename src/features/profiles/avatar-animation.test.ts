@@ -136,6 +136,14 @@ it("counts GIF image descriptors and rejects truncated sub-blocks", () => {
   expect(playsAsAvatarAnimation(gif(64))).toBe(true);
   expect(playsAsAvatarAnimation(gif(65))).toBe(false);
   expect(playsAsAvatarAnimation(gif(2, frame.slice(0, -1)))).toBe(false);
+  // A frame past the logical screen grows the canvas, as decoders do.
+  const small = new Uint8Array([71, 73, 70, 56, 57, 97, 10, 0, 10, 0, 0, 0, 0]);
+  const overhang = new Uint8Array([
+    44, 8, 0, 0, 0, 4, 0, 10, 0, 0, 2, 2, 68, 1, 0,
+  ]);
+  expect(
+    playsAsAvatarAnimation(join(small, frame, overhang, new Uint8Array([59]))),
+  ).toBe(true);
 });
 
 it("uses the first range to skip still WebPs and oversized avatars", async () => {
