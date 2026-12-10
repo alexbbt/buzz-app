@@ -73,9 +73,8 @@ export type VerifiedNames = Readonly<{
 export const verifiedProfileName = (verified: VerifiedNames) =>
   verified.fullName ?? verified.displayName;
 
-/** Whether kind:0 carries the verified name as `display_name`, and as `name`
- * either the verified username or that name. Writers put the name in both
- * until Stable keeps a distinct `name`; a username already there stays. */
+/** Whether kind:0 carries the verified username as `name` and the verified
+ * name as `display_name`. */
 function carriesVerifiedName(
   { name, display_name }: Record<string, unknown>,
   verified: VerifiedNames,
@@ -83,24 +82,10 @@ function carriesVerifiedName(
   return (
     typeof name === "string" &&
     typeof display_name === "string" &&
-    (name.trim() === verified.username ||
-      name.trim() === verifiedProfileName(verified)) &&
+    name.trim() === verified.username &&
     display_name.trim() === verifiedProfileName(verified)
   );
 }
-
-/** The username kind:0 keeps through a verified write: only one already in
- * the two-name form, which Stable never wrote and so already reads. */
-export const twoNameHandle = (
-  { name, display_name }: Record<string, unknown>,
-  verified: VerifiedNames,
-) =>
-  typeof name === "string" &&
-  typeof display_name === "string" &&
-  name.trim() === verified.username &&
-  display_name.trim() === verifiedProfileName(verified)
-    ? verified.username
-    : undefined;
 
 /** kind:0's `name`, when a write that doesn't edit names can hand it back to
  * the writer as the handle unchanged. */
@@ -284,9 +269,7 @@ async function attemptReconcile(
         ? { ...current.profile, name: verifiedProfileName(synced) }
         : current.profile,
       next.tz ? withDeviceTimeZone(current.existing, zone) : current.existing,
-      // Stable reads `name` as the display name: a sync writes no username
-      // (kind:0 in the two-name form never needs one).
-      synced ? undefined : keptHandle(current.existing),
+      synced ? synced.username : keptHandle(current.existing),
       current.signedAt,
       // A synced name is this community's binding: keep it here, as any
       // later write keeps a protected head protected.

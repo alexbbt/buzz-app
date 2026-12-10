@@ -1552,8 +1552,7 @@ it.each([
           "https://community.test",
           { name: "Verified Person", picture: "", about: "Keep me" },
           held,
-          // No username in `name` until Stable keeps a distinct one.
-          undefined,
+          "vperson",
           1_700_000_001,
           true,
         );

@@ -50,7 +50,6 @@ import {
   forgetTimeZoneAnswers,
   deviceTimeZone,
   keptHandle,
-  twoNameHandle,
   withDeviceTimeZone,
 } from "../features/profiles/share-time-zone";
 
@@ -471,13 +470,10 @@ export function ProfileSettings({
                               name:
                                 latest.profile.name.trim() || persisted.name,
                             };
-                          // kind:0's own handle while the display name stays
-                          // as it is. An admitted save writes no username
-                          // until Stable keeps a distinct `name`, but keeps
-                          // one kind:0 holds in the two-name form.
+                          // The checked username, or kind:0's own handle
+                          // while the display name stays as it is.
                           const handle = admitted
-                            ? verified &&
-                              twoNameHandle(latest.existing, verified)
+                            ? verified?.username
                             : lockedName ||
                                 next.name === latest.profile.name.trim()
                               ? keptHandle(latest.existing)
