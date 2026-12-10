@@ -198,26 +198,25 @@ it("keeps the winner an activation names pending, so the same name adopts it ins
   expect(h.request).toHaveBeenCalledTimes(sent);
 });
 
-it("lets the same name be created in another community once a claim adopted in this one retires the lost request", async () => {
+it("lets an edited name be created in another community once a claim adopted in this one retires the lost request", async () => {
   const h = await fixture();
   const elsewhere = "wss://elsewhere.example";
+  const edited = { ...provision, name: "Edited", firstAgent: true as const };
   h.request.mockRejectedValueOnce(new Error("offline"));
-  await expect(
-    h.remote.provision({ ...provision, firstAgent: true }),
-  ).rejects.toThrow("Retry the same name");
+  await expect(h.remote.provision(edited)).rejects.toThrow(
+    "Retry the same name",
+  );
+  expect(pendingFirstAgents()).toHaveLength(1);
   h.request.mockResolvedValue(response(registration));
-  await h.remote.retire?.({
-    name: provision.name,
-    community: provision.community,
-  });
+  await h.remote.retire?.({ community: provision.community });
+  expect(pendingCreations()).toEqual([]);
   await expect(
-    h.remote.provision({
-      ...provision,
-      community: elsewhere,
-      firstAgent: true,
-    }),
+    h.remote.provision({ ...edited, community: elsewhere }),
   ).resolves.toMatchObject({ pubkey });
-  expect(h.bodies().at(-1)).toMatchObject({ community_url: elsewhere });
+  expect(h.bodies().at(-1)).toMatchObject({
+    agent_name: "Edited",
+    community_url: elsewhere,
+  });
 });
 
 it("keeps a retired request's neighbours: another community's lost request is left pending", async () => {
@@ -227,15 +226,13 @@ it("keeps a retired request's neighbours: another community's lost request is le
   await expect(
     h.remote.provision({
       ...provision,
+      name: "Edited",
       community: elsewhere,
       firstAgent: true,
     }),
   ).rejects.toThrow("Retry the same name");
   const kept = pendingFirstAgents();
-  await h.remote.retire?.({
-    name: provision.name,
-    community: provision.community,
-  });
+  await h.remote.retire?.({ community: provision.community });
   expect(pendingFirstAgents()).toEqual(kept);
 });
 

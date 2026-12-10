@@ -24,6 +24,7 @@ import {
 } from "../../features/solo/default-agent";
 import { useFirstAgentWelcome } from "./FirstAgentWelcome";
 import { BestieChooser } from "./BestieChooser";
+import { readView } from "../../shared/view-state";
 import { welcomedChat } from "./chat";
 import { FIRST_AGENT_NAME, ONBOARDING_INSTRUCTIONS } from "./onboarding";
 
@@ -479,12 +480,9 @@ it("retires the lost first-agent request once the claim of another device is cho
   expect(retire).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Use as bestie" }));
   await waitFor(() =>
-    expect(retire).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: FIRST_AGENT_NAME,
-        community: "wss://community.example",
-      }),
-    ),
+    expect(retire).toHaveBeenCalledWith({
+      community: "wss://community.example",
+    }),
   );
 });
 
@@ -557,6 +555,35 @@ it("saves the agent another device won the first-agent reservation with, once it
   render(<WelcomeEvidence />);
   expect(await screen.findByLabelText("creation welcome")).toHaveTextContent(
     "welcome",
+  );
+});
+
+it("keeps an adopted winner retryable while its greeting marker can't be saved, and saves it on Try again", async () => {
+  const f = fixture(async () => {}, [], "hosted");
+  appearsOnRead(f, 1);
+  const set = Storage.prototype.setItem;
+  const full = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(function (this: Storage, key, value) {
+      if (key.includes("bestie-provider-welcome")) throw new Error("full");
+      return set.call(this, key, value);
+    });
+  f.mount();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Create an agent" }));
+  await user.click(screen.getByRole("button", { name: "Adopt existing" }));
+  expect(await screen.findByRole("alert", undefined, slow)).toHaveTextContent(
+    "greeting",
+  );
+  expect(f.session.mainAgent?.write).not.toHaveBeenCalled();
+  full.mockRestore();
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(
+    () => expect(f.session.mainAgent?.write).toHaveBeenCalledWith(pollen),
+    slow,
+  );
+  expect(readView(scope, `bestie-provider-welcome.v1:${pollen}`, false)).toBe(
+    true,
   );
 });
 

@@ -66,6 +66,7 @@ export function BestieChooser({
     agent: string;
     confirmed: boolean;
     channel?: string | undefined;
+    ungreeted?: boolean;
   }>({ agent: "", confirmed: false });
   const beforeCreating = useRef<(() => boolean) | undefined>(undefined);
   const adopting = useRef<AdoptExistingAgent | undefined>(undefined);
@@ -156,10 +157,7 @@ export function BestieChooser({
   const retireLostRequest = () => {
     if (!community) return;
     for (const { remote } of types)
-      remote?.retire?.({
-        name: FIRST_AGENT_NAME,
-        community: wssOrigin(community),
-      });
+      remote?.retire?.({ community: wssOrigin(community) });
   };
   /** The agent another device already started onboarding, and whether it is
    * available here yet. */
@@ -183,13 +181,24 @@ export function BestieChooser({
   };
   /** Holds the chooser for the owner's first agent from another device, so
    * it offers only Try again until that agent is saved. */
-  const reserve = (agent: string, confirmed: boolean, channel?: string) => {
-    reservation.current = { agent, confirmed, channel };
+  const reserve = (
+    agent: string,
+    confirmed: boolean,
+    channel?: string,
+    ungreeted = false,
+  ) => {
+    reservation.current = { agent, confirmed, channel, ungreeted };
     setCreated(agent);
   };
   /** Saves the DM the provider greeted the owner in, which a failed write
    * leaves for Try again to save. */
   const rememberGreeted = (agent: string, channel: string | undefined) => {
+    const { ungreeted, agent: held } = reservation.current;
+    // Its DM asks for the greeting, which the winning device may never have.
+    if (ungreeted && held === agent && !rememberFirstAgent(scope, agent))
+      throw new Error(
+        "Your agent's greeting couldn’t be saved on this device. Try again.",
+      );
     if (channel && !rememberWelcomedChat(scope, agent, channel))
       throw new Error(
         "Your chat with this agent couldn’t be saved on this device. Try again.",
@@ -222,14 +231,13 @@ export function BestieChooser({
     const winner = adopted.pubkey;
     adopting.current = adopted;
     setCreating(false);
-    // Its DM asks for the greeting, which the winning device may never have.
-    rememberFirstAgent(scope, winner);
     followProviderName(scope, winner);
-    reserve(winner, true);
+    reserve(winner, true, adopted.channel, true);
     setRefreshing(true);
     setError("");
     const unchanged = beforeCreating.current ?? holdBestie(session, scope);
     try {
+      rememberGreeted(winner, adopted.channel);
       if (!(await selectableAfterRefresh(session, winner)))
         setError(anotherDevice);
       // A Bestie chosen or removed meanwhile is newer, and stays.

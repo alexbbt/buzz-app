@@ -188,20 +188,38 @@ export function pendingFirstAgent(
   return pending && { community: pending.community };
 }
 
-/** Retires the first agent's request saved for `name` in `community`, with
- * the ordinary copy the Stable build reads while it holds that request's key:
- * its agent was adopted from another device's claim. Another community's
- * request, and a different request for the name, are left alone. */
+/** Retires the first agent's request saved in `community`, whatever name it
+ * was submitted with, with the ordinary copy the Stable build reads while it
+ * holds that request's key: its agent was adopted from another device's
+ * claim. Another community's request, and a different request for the name,
+ * are left alone. */
 export function retireFirstAgent(
   target: string,
   subject: string,
-  name: string,
   community: string,
 ) {
-  const pending = firstAgentIntents(target, subject, name).find(
-    (item) => item.community === community,
-  );
-  if (pending) clearRegistration(pending.intent);
+  const requests: RegistrationIntent[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const storageKey = localStorage.key(i);
+    if (!storageKey?.startsWith(PREFIX)) continue;
+    try {
+      const [saved, who, , kind, where] = JSON.parse(
+        storageKey.slice(PREFIX.length),
+      );
+      if (
+        saved !== target ||
+        who !== subject ||
+        kind !== FIRST_AGENT ||
+        where !== community
+      )
+        continue;
+      const intent = savedIntent(storageKey);
+      if (intent) requests.push(intent);
+    } catch {
+      // An unusable request can't be replayed, so nothing waits on it.
+    }
+  }
+  for (const intent of requests) clearRegistration(intent);
 }
 
 /** The community whose first agent's request holds the ordinary slot of this

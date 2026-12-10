@@ -3847,8 +3847,14 @@ export class AgentsService extends Service implements Agents {
         ]),
       })
       .catch(() => undefined);
-    const winner = claim && adoption(new AdoptExistingAgent(claim.agent));
-    if (winner) throw winner;
+    const winner =
+      claim &&
+      adoption(new AdoptExistingAgent(claim.agent, undefined, claim.channel));
+    if (winner) {
+      // The winner is adopted only once its greeting can be asked for later.
+      this.greetingSaved(binding.scope, winner.pubkey);
+      throw winner;
+    }
     const choices = binding.session.agentChoices;
     if (choices.snapshot().selectable.length)
       throw new Error("You already have an agent here. Choose it instead.");

@@ -17323,6 +17323,49 @@ describe("a first agent's greeting marker, saved by the Bestie listener", () => 
   );
 
   it.each(markers)(
+    "has a claimed winner adopted only once its %s marker is saved, keeping the DM it greeted, on a retry after a restart",
+    async (marker) => {
+      const failing = browserStorage();
+      failing.push(marker);
+      const storage = memoryStorage();
+      const claimed = (h: Awaited<ReturnType<typeof process>>) =>
+        Object.assign(h.remote, {
+          welcome: {
+            claim: vi.fn(async () => ({
+              agent: winner,
+              channel: "dm-1",
+              state: "sent",
+            })),
+            enqueue: vi.fn(),
+          },
+        });
+      const before = await process(storage);
+      claimed(before);
+      await expect(
+        before.service.create({
+          type: "example/cloud",
+          name: "My agent",
+          firstAgent: true,
+        }),
+      ).rejects.toThrow("greeting");
+      expect(before.remote.provision).not.toHaveBeenCalled();
+
+      failing.length = 0;
+      const after = await process(storage);
+      claimed(after);
+      await expect(
+        after.service.create({
+          type: "example/cloud",
+          name: "My agent",
+          firstAgent: true,
+        }),
+      ).rejects.toMatchObject({ pubkey: winner, channel: "dm-1" });
+      expect(greets(winner)).toBe(true);
+      expect(after.remote.provision).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(markers)(
     "has the provider's winner adopted only once its %s marker is saved, on a retry after a restart",
     async (marker) => {
       const failing = browserStorage();

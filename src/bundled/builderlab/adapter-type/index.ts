@@ -233,9 +233,9 @@ export function builderlabType(
             ...(agent.picture ? { picture: agent.picture } : {}),
           };
         }),
-      retire: ({ name, community }) => {
+      retire: ({ community }) => {
         const { target, subject } = scope();
-        retireFirstAgent(target, subject, name.trim(), community);
+        retireFirstAgent(target, subject, community);
       },
       release: ({ pubkey }) => {
         const saved = identity(pubkey);
