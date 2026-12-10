@@ -298,7 +298,6 @@ describe("relayAuthority", () => {
       "only the operator-contact pubkey",
       async () => Response.json({ pubkey: key }),
     ],
-    ["a non-object", async () => Response.json(null)],
   ])("learns there is no key from %s", async (_, answer) => {
     relay(answer);
     expect(await relayAuthority("wss://relay.test")).toBeUndefined();
@@ -307,6 +306,7 @@ describe("relayAuthority", () => {
   it.each([
     ["a failed answer", async () => new Response("no", { status: 503 })],
     ["unreadable JSON", async () => new Response("<html>")],
+    ["a non-object", async () => Response.json(null)],
     ["a malformed key", async () => Response.json({ self: "A".repeat(64) })],
     [
       "a refused redirect",
@@ -372,18 +372,53 @@ describe("relayAuthority", () => {
       pubkey: key,
       multipleIssuers: false,
     });
-    // Another key's authority is not this relay's.
+    // A relay now claiming another key gives no answer, so strict sends
+    // refuse, and it backs off before asking again.
     fetch.mockImplementation(async () => advertised("b".repeat(64)));
     now = 60_000;
-    expect(await lookup.verifiedProfileAuthority()).toBeUndefined();
+    await expect(lookup.verifiedProfileAuthority()).rejects.toThrow(
+      "different key",
+    );
     expect(await lookup.author()).toBe(key);
     fetch.mockImplementation(async () => advertised(key));
+    now = 74_999;
+    await expect(lookup.verifiedProfileAuthority()).rejects.toThrow(
+      "different key",
+    );
     now = 120_000;
     expect(await lookup.verifiedProfileAuthority()).toBeDefined();
     // A valid omission clears it.
     fetch.mockImplementation(async () => advertised(key, false));
     now = 180_000;
     expect(await lookup.verifiedProfileAuthority()).toBeUndefined();
+  });
+
+  it("fails on a malformed advertisement until one is readable", async () => {
+    let now = 0;
+    const fetch = relay(async () =>
+      Response.json({ self: key, federated_identity: { public_profile: 1 } }),
+    );
+    const lookup = relayAuthorityLookup("wss://relay.test", {
+      now: () => now,
+    });
+    await expect(lookup.verifiedProfileAuthority()).rejects.toThrow(
+      "unusable verified profiles",
+    );
+    fetch.mockImplementation(async () =>
+      Response.json({
+        self: key,
+        federated_identity: {
+          public_profile: { kind: 30382, multiple_issuers: false },
+        },
+      }),
+    );
+    now = 14_999;
+    await expect(lookup.verifiedProfileAuthority()).rejects.toThrow(
+      "unusable verified profiles",
+    );
+    now = 15_000;
+    expect(await lookup.verifiedProfileAuthority()).toBeDefined();
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("refuses an oversized key document", async () => {

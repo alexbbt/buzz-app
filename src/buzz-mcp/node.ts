@@ -75,10 +75,9 @@ async function relayInfo(relay: string) {
       throw new Error("The relay returned an unreadable key document.");
     throw error;
   }
-  const info =
-    nip11 && typeof nip11 === "object" && !Array.isArray(nip11)
-      ? (nip11 as Record<string, unknown>)
-      : {};
+  if (!nip11 || typeof nip11 !== "object" || Array.isArray(nip11))
+    throw new Error("The relay returned an unreadable key document.");
+  const info = nip11 as Record<string, unknown>;
   const author = info.self;
   if (
     author !== undefined &&
@@ -125,22 +124,26 @@ export function relayAuthorityLookup(
     if (readAt !== undefined && now() - readAt < RELAY_INFO_TTL_MS) return;
     if (failed && now() < failed.until) throw failed.error;
     pending ??= relayInfo(relay)
-      .then(
-        (info) => {
-          pinned ??= info.author;
-          if (info.verified !== "malformed")
-            authority =
-              info.verified && info.verified.pubkey === pinned
-                ? info.verified
-                : undefined;
-          readAt = now();
-          failed = undefined;
-        },
-        (error: unknown) => {
-          failed = { error, until: now() + RELAY_INFO_FAILURE_BACKOFF_MS };
-          throw error;
-        },
-      )
+      .then((info) => {
+        pinned ??= info.author;
+        // A relay now claiming another key, or a malformed advertisement
+        // with no earlier answer, is no answer: strict sends refuse.
+        if (info.author !== undefined && info.author !== pinned)
+          throw new Error("The relay now advertises a different key.");
+        if (info.verified === "malformed" && !authority)
+          throw new Error("The relay advertises unusable verified profiles.");
+        if (info.verified !== "malformed")
+          authority =
+            info.verified && info.verified.pubkey === pinned
+              ? info.verified
+              : undefined;
+        readAt = now();
+        failed = undefined;
+      })
+      .catch((error: unknown) => {
+        failed = { error, until: now() + RELAY_INFO_FAILURE_BACKOFF_MS };
+        throw error;
+      })
       .finally(() => {
         pending = undefined;
       });
