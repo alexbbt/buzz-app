@@ -198,6 +198,15 @@ async function move(source: CarryoverSource, store: ActivityStore) {
   return true;
 }
 
+/** The wait before retry `failures` (from 0): doubling from 2 s up to
+ * 5 minutes, with jitter so many clients don't retry together. */
+function carryBackoff(failures: number, random: () => number) {
+  return (
+    Math.min(CARRY_BACKOFF_MAX_MS, CARRY_BACKOFF_MS * 2 ** failures) *
+    (0.5 + random() / 2)
+  );
+}
+
 /** Runs the move once it can: the relay list has loaded, NIP-RS has
  * settled, sidebar mutes are known, a complete roster read has confirmed
  * membership, and the NIP-RS repair has sampled what it shows. Safe to call again on every trigger; it does nothing once done,
@@ -211,9 +220,7 @@ export function createCarryover(
   let failures = 0;
   let waiting: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
-  const backoff = () =>
-    Math.min(CARRY_BACKOFF_MAX_MS, CARRY_BACKOFF_MS * 2 ** failures++) *
-    (0.5 + random() / 2);
+  const backoff = () => carryBackoff(failures++, random);
   async function attempt() {
     if (store.snapshot().carried || !readyMutes(source, store)) return;
     if ((await move(source, store)) || closed) return;
@@ -246,72 +253,110 @@ export function followMutes(
   muted: () => ReadonlySet<string> | undefined,
   random: () => number = Math.random,
 ) {
-  let last = muted();
-  let running = false;
-  let again = false;
-  let failures = 0;
-  let waiting: ReturnType<typeof setTimeout> | undefined;
-  let closed = false;
-  async function send(
-    previous: ReadonlySet<string>,
-    next: ReadonlySet<string>,
-  ) {
-    const changes = muteChanges(previous, next);
-    if (!changes.length) return;
-    const outcomes = await store.carry(changes).catch(() => []);
-    const known = new Set(previous);
-    changes.forEach((change, index) => {
-      const outcome = outcomes[index];
-      if (!outcome || outcome === "unknown") return;
-      if (change.state === "muted") known.add(change.target.channelId);
-      else known.delete(change.target.channelId);
-    });
-    last = known;
-    if (known.size === next.size && [...next].every((id) => known.has(id))) {
-      failures = 0;
-      return;
-    }
-    const wait =
-      Math.min(CARRY_BACKOFF_MAX_MS, CARRY_BACKOFF_MS * 2 ** failures++) *
-      (0.5 + random() / 2);
-    waiting = setTimeout(() => {
-      waiting = undefined;
-      follow();
-    }, wait);
-  }
-  function follow() {
-    if (closed || waiting) return;
-    if (running) {
-      again = true;
-      return;
-    }
-    const next = muted();
-    if (!next) return;
-    const previous = last;
-    // Until the move is done, changes stay against the set it started from,
-    // so one made while it runs is sent once it has.
-    if (previous && !store.snapshot().mutesMoved) return;
-    if (!previous) {
-      last = next;
-      return;
-    }
-    running = true;
-    void send(previous, next).finally(() => {
-      running = false;
-      if (!again) return;
-      again = false;
-      follow();
-    });
-  }
-  return Object.assign(follow, {
-    dispose() {
-      closed = true;
-      clearTimeout(waiting);
-    },
+  const follower = new MuteFollower(store, muted, random);
+  return Object.assign(follower.follow, {
+    dispose: () => follower.dispose(),
   });
 }
 
+class MuteFollower {
+  private last: ReadonlySet<string> | undefined;
+  private running = false;
+  private again = false;
+  private failures = 0;
+  private waiting: ReturnType<typeof setTimeout> | undefined;
+  private closed = false;
+
+  constructor(
+    private readonly store: ActivityStore,
+    private readonly muted: () => ReadonlySet<string> | undefined,
+    private readonly random: () => number,
+  ) {
+    this.last = muted();
+  }
+
+  follow = () => {
+    if (this.closed || this.waiting) return;
+    if (this.running) {
+      this.again = true;
+      return;
+    }
+    const pair = this.pair();
+    if (pair) this.start(pair.previous, pair.next);
+  };
+
+  dispose() {
+    this.closed = true;
+    clearTimeout(this.waiting);
+  }
+
+  /** The baseline and current mutes to send between, once both are known
+   * and mutes have moved. */
+  private pair() {
+    const next = this.muted();
+    if (!next) return;
+    const previous = this.last;
+    if (!previous) {
+      this.last = next;
+      return;
+    }
+    // Until the move is done, changes stay against the set it started from,
+    // so one made while it runs is sent once it has.
+    if (!this.store.snapshot().mutesMoved) return;
+    return { previous, next };
+  }
+
+  private start(previous: ReadonlySet<string>, next: ReadonlySet<string>) {
+    this.running = true;
+    void this.send(previous, next).finally(() => {
+      this.running = false;
+      if (!this.again) return;
+      this.again = false;
+      this.follow();
+    });
+  }
+
+  private async send(previous: ReadonlySet<string>, next: ReadonlySet<string>) {
+    const changes = muteChanges(previous, next);
+    if (!changes.length) return;
+    const outcomes = await this.store.carry(changes).catch(() => []);
+    this.last = knownMutes(previous, changes, outcomes);
+    if (sameSet(this.last, next)) {
+      this.failures = 0;
+      return;
+    }
+    this.waiting = setTimeout(
+      () => {
+        this.waiting = undefined;
+        this.follow();
+      },
+      carryBackoff(this.failures++, this.random),
+    );
+  }
+}
+
 type SetState = Extract<ReadIntent, { type: "set_state" }>;
+
+/** The muted set the relay has a known outcome for: `previous` with each
+ * change applied whose outcome came back, leaving out unknown ones. */
+function knownMutes(
+  previous: ReadonlySet<string>,
+  changes: readonly SetState[],
+  outcomes: readonly (IntentOutcome | undefined)[],
+): ReadonlySet<string> {
+  const known = new Set(previous);
+  changes.forEach((change, index) => {
+    const outcome = outcomes[index];
+    if (!outcome || outcome === "unknown") return;
+    if (change.state === "muted") known.add(change.target.channelId);
+    else known.delete(change.target.channelId);
+  });
+  return known;
+}
+
+function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>) {
+  return a.size === b.size && [...b].every((id) => a.has(id));
+}
 
 /** `set_state` for each channel muted or unmuted between two sets. */
 function muteChanges(

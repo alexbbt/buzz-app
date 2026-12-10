@@ -32,15 +32,25 @@ type Evidence = Readonly<{
   coverage?: UnreadSnapshot["coverage"];
 }>;
 
+/** How NIP-RS sync stands, and per-channel evidence that differs from the
+ * sampled, fresh default. */
+type NipRsState = Readonly<{
+  status?: "loading" | "pending" | "reconciled" | "error";
+  evidence?: Record<string, Evidence>;
+  completeness?: "unknown" | "snapshot";
+}>;
+
 /** NIP-RS as the carryover reads it: which channels show unread, and which
  * threads it lists with unread replies. Evidence is sampled and fresh unless
  * `evidence` says otherwise for a channel. */
 function nipRs(
   unread: Record<string, boolean>,
   threads: Record<string, string[]> = {},
-  status: "loading" | "pending" | "reconciled" | "error" = "reconciled",
-  evidence: Record<string, Evidence> = {},
-  completeness: "unknown" | "snapshot" = "snapshot",
+  {
+    status = "reconciled",
+    evidence = {},
+    completeness = "snapshot",
+  }: NipRsState = {},
 ) {
   const snapshot = (channelId: string) =>
     ({
@@ -162,8 +172,8 @@ test("mutes move first, then the carryover, each once", async () => {
 test("the carryover waits for NIP-RS and the sidebar mutes", async () => {
   const { relay, store } = await loadedStore(rows);
   for (const [base, muted] of [
-    [nipRs({ [CHANNEL]: true }, {}, "loading"), new Set<string>()],
-    [nipRs({ [CHANNEL]: true }, {}, "error"), new Set<string>()],
+    [nipRs({ [CHANNEL]: true }, {}, { status: "loading" }), new Set<string>()],
+    [nipRs({ [CHANNEL]: true }, {}, { status: "error" }), new Set<string>()],
     [nipRs({ [CHANNEL]: true }), undefined],
   ] as const) {
     await createCarryover(source(base, stored, muted), store).run();
@@ -289,13 +299,17 @@ test("NIP-RS is settled once a fetch has loaded it, or when the relay has no NIP
 test("a failed first load and a local mark move nothing until a fetch lands", async () => {
   const { relay, store } = await loadedStore(rows);
   // The first load failed, then a local mark left a revision to send.
-  const failed = nipRs({ [CHANNEL]: true }, {}, "pending", {}, "unknown");
+  const failed = nipRs(
+    { [CHANNEL]: true },
+    {},
+    { status: "pending", completeness: "unknown" },
+  );
   await createCarryover(source(failed, stored, new Set()), store).run();
   expect(relay.writes()).toEqual([]);
   expect(store.snapshot().carried).toBe(false);
   // A refresh succeeds: now the move runs.
   relay.write(applied(1));
-  const loaded = nipRs({ [CHANNEL]: true }, {}, "pending");
+  const loaded = nipRs({ [CHANNEL]: true }, {}, { status: "pending" });
   await createCarryover(source(loaded, stored, new Set()), store).run();
   expect(relay.writes()).toHaveLength(1);
   expect(store.snapshot().carried).toBe(true);
@@ -310,7 +324,7 @@ test("the carryover waits for a confirmed roster and sampled, fresh evidence", a
     [{ [DM]: { freshness: "stale" } }, true],
     [{}, false],
   ] as const) {
-    const base = nipRs({}, {}, "reconciled", evidence);
+    const base = nipRs({}, {}, { evidence });
     const carryover = createCarryover(
       source(base, stored, new Set(), confirmed),
       store,
@@ -323,9 +337,13 @@ test("the carryover waits for a confirmed roster and sampled, fresh evidence", a
   // A channel with no evidence at all is decided by a repair that sampled
   // the others: there was nothing there.
   relay.write(applied(1));
-  const base = nipRs({ [CHANNEL]: true }, {}, "reconciled", {
-    [QUIET]: { sampled: undefined, coverage: "unknown" },
-  });
+  const base = nipRs(
+    { [CHANNEL]: true },
+    {},
+    {
+      evidence: { [QUIET]: { sampled: undefined, coverage: "unknown" } },
+    },
+  );
   await createCarryover(source(base, stored, new Set()), store).run();
   expect(relay.writes()).toHaveLength(1);
   expect(store.snapshot().carried).toBe(true);
@@ -333,9 +351,13 @@ test("the carryover waits for a confirmed roster and sampled, fresh evidence", a
 
 test("an account with no NIP-RS state moves without waiting for evidence", async () => {
   const { relay, store } = await loadedStore(rows);
-  const base = nipRs({}, {}, "reconciled", {
-    [CHANNEL]: { sampled: undefined },
-  });
+  const base = nipRs(
+    {},
+    {},
+    {
+      evidence: { [CHANNEL]: { sampled: undefined } },
+    },
+  );
   await createCarryover(source(base, EMPTY_READ_STATE, new Set()), store).run();
   expect(relay.writes()).toEqual([]);
   expect(store.snapshot().carried).toBe(true);
