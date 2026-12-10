@@ -891,6 +891,9 @@ export class AgentsService extends Service implements Agents {
   /** Those waiting for the device to check and save the try, kept out of the
    * notice. */
   private readonly autoSaving = new Set<AgentKey>();
+  /** Chats of turns this page resumed without asking. An agent first held
+   * later whose turn there asks pauses their follow-ups too. */
+  private readonly autoChats = new Set<string>();
   /** The local memberships gateway routing was last told about. */
   private gatewayKeys = new Set<AgentKey>();
   private readonly coreMemory: CoreMemoryCache;
@@ -3055,8 +3058,13 @@ export class AgentsService extends Service implements Agents {
   private autoResume(held: readonly Agent[]) {
     const fresh = held.filter((agent) => !this.autoTried.has(agent.key));
     for (const agent of fresh) this.autoTried.add(agent.key);
-    if (!fresh.length || !autoResumes(this.storage)) return;
     const runners = runnersOf(this);
+    if (fresh.length && !autoResumes(this.storage))
+      runners.pauseFollowUps(
+        fresh.map((agent) => agent.key),
+        this.autoChats,
+      );
+    if (!fresh.length || !autoResumes(this.storage)) return;
     for (const agent of fresh) this.autoSaving.add(agent.key);
     const turns = (agent: Agent) =>
       Object.keys(runners.interruptedTurns(agent.key));
@@ -3120,8 +3128,18 @@ export class AgentsService extends Service implements Agents {
           [...still].filter((key) => !keys.includes(key) && runners.runs(key)),
           chats,
         );
+        for (const chat of chats) this.autoChats.add(chat);
         runners.resumeInterrupted(keys, true);
       }
+      // So do ones first held now that ask, in chats resumed earlier.
+      runners.pauseFollowUps(
+        fresh
+          .map((agent) => agent.key)
+          .filter(
+            (key) => still.has(key) && !keys.includes(key) && runners.runs(key),
+          ),
+        this.autoChats,
+      );
       this.update();
     };
     void check().then(done, (error) => {

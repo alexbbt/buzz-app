@@ -533,6 +533,9 @@ type Runner = {
   /** Whether a claim has been answered, so `mayHold` is known rather than
    * assumed. */
   asked?: boolean;
+  /** Whether the last claim failed, so `mayHold` is false but another copy
+   * may not hold the agent either. */
+  custodyUnknown?: boolean;
   /** Classified watch events not yet queued or dropped, against
    * CLASSIFY_LIMIT. */
   classifying: number;
@@ -2316,6 +2319,12 @@ export class AgentRunners {
     };
     void read().then(
       ({ events, retry, off }) => {
+        // Custody is unknown, as when a claim failed: as after a failed read,
+        // the turns wait, held, for the next try once this copy holds it.
+        if (!this.runs(runner.key) && runner.custodyUnknown) {
+          this.left = { ...this.left, [runner.key]: left };
+          return;
+        }
         // Another copy holds it now: this one neither starts nor forgets its
         // turns, and the notice asks if it holds it again.
         if (!this.runs(runner.key)) {
@@ -2383,7 +2392,7 @@ export class AgentRunners {
         if (asks.size) this.autoAsked.add(runner.key);
         // Once nothing is left to read, the notice asks about them. Their
         // chats' follow-ups wait for the owner's Send, not for an answer that
-        // may never come; the owner's Resume holds them again.
+        // may never come; they still need Send after the owner's Resume.
         if (settled) {
           if (automatic && back.length)
             this.host.abandonFollowUps?.(
@@ -4857,6 +4866,7 @@ export class AgentRunners {
     const before = this.runs(runner.key);
     runner.mayHold = held;
     runner.asked = true;
+    runner.custodyUnknown = !held && !lost;
     this.heldChanged(runner, before);
     if (lost && !this.runs(runner.key)) this.releaseFollowUps(runner.key);
     if (before !== this.runs(runner.key)) this.host.ownershipChanged?.();
