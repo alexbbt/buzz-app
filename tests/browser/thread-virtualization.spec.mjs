@@ -363,6 +363,7 @@ test("offscreen focus hold keeps focused row mounted and empty-composer ArrowUp 
 test("offscreen playing inline video holds its row mounted until paused", async ({
   page,
   app,
+  browserName,
 }) => {
   await page.route("**/api/relay/primary/media?**", (route) =>
     route.fulfill({
@@ -411,8 +412,10 @@ test("offscreen playing inline video holds its row mounted until paused", async 
     .poll(() => video.evaluate((el) => el.readyState))
     .toBeGreaterThanOrEqual(2);
 
-  // Start looping muted playback so the 2s fixture clip never stops on its own.
+  // Start looping muted playback so the 2s fixture clip never stops on its own,
+  // and mark the live <video> node so we can prove it is never remounted.
   await video.evaluate(async (el) => {
+    el.dataset.playingInstance = "active";
     el.muted = true;
     el.loop = true;
     await el.play();
@@ -440,21 +443,42 @@ test("offscreen playing inline video holds its row mounted until paused", async 
   );
   expect(remaining).toBeGreaterThan(3000);
 
-  // Video row stays mounted, unpaused, and keeps advancing currentTime offscreen.
+  // Video row stays mounted with the exact same unpaused <video> element across
+  // offscreen scroll frames; Linux WebKitGTK suspends muted offscreen video
+  // clock ticks while keeping playback active, so assert live time advancement
+  // on Chromium where offscreen muted decoding stays clocked.
   await expect(videoRow).toHaveCount(1);
   const timeAfterScroll = await video.evaluate((el) => ({
+    sameNode: el.dataset.playingInstance === "active",
     paused: el.paused,
     currentTime: el.currentTime,
   }));
+  expect(timeAfterScroll.sameNode).toBe(true);
   expect(timeAfterScroll.paused).toBe(false);
-  await expect
-    .poll(() =>
-      video.evaluate(
-        (el, before) => !el.paused && el.currentTime !== before,
-        timeAfterScroll.currentTime,
-      ),
-    )
-    .toBe(true);
+  expect(timeAfterScroll.currentTime).toBeGreaterThan(0);
+
+  await scroller.evaluate((el) => {
+    el.scrollTop = 300;
+  });
+  await settle(page, scroller);
+  await expect(videoRow).toHaveCount(1);
+  expect(
+    await video.evaluate((el) => ({
+      sameNode: el.dataset.playingInstance === "active",
+      paused: el.paused,
+    })),
+  ).toEqual({ sameNode: true, paused: false });
+
+  if (browserName !== "webkit") {
+    await expect
+      .poll(() =>
+        video.evaluate(
+          (el, before) => !el.paused && el.currentTime !== before,
+          timeAfterScroll.currentTime,
+        ),
+      )
+      .toBe(true);
+  }
 
   // Pausing releases the media pin and unmounts the offscreen row.
   await video.evaluate((el) => {

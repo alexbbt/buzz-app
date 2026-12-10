@@ -129,6 +129,7 @@ export class ThreadScrollController {
   private origin = 0;
   private tailHeight = 0;
   private appliedHeight = 0;
+  private dragDeferredGeometry = false;
   private upward = 0;
   private jumpTimer = 0;
   private wasActive = false;
@@ -219,12 +220,18 @@ export class ThreadScrollController {
         if (generation !== this.intentGen) return;
         this.activeInput = false;
         this.upward = 0;
+        const needsReconcile =
+          this.scrollShift !== 0 ||
+          this.dragDeferredGeometry ||
+          this.mode !== "following";
         this.flushShift();
         if (this.mode === "jumping") {
           this.clearJumpTimer();
           this.enterFollowing(false);
-        } else {
+        } else if (needsReconcile) {
           this.reconcile();
+        } else {
+          this.publish();
         }
       },
       signal,
@@ -238,7 +245,11 @@ export class ThreadScrollController {
         if (paused && this.mode === "following") {
           this.capture();
         } else if (!paused && this.mode === "following") {
-          this.reconcile();
+          if (this.scrollShift !== 0 || this.dragDeferredGeometry) {
+            this.reconcile();
+          } else {
+            this.publish();
+          }
         }
       },
       signal,
@@ -292,6 +303,7 @@ export class ThreadScrollController {
       this.activeInput = false;
       this._followPaused = false;
       this.appliedHeight = 0;
+      this.dragDeferredGeometry = false;
       this.pane = undefined;
       this.rowsContainer = undefined;
       this.list = undefined;
@@ -548,6 +560,7 @@ export class ThreadScrollController {
     this.clearJumpTimer();
     this.flushShift();
     this.activeInput = false;
+    this.dragDeferredGeometry = false;
     this.upward = 0;
     this.unreadSettling = false;
     this.positioningTargetId = undefined;
@@ -645,6 +658,7 @@ export class ThreadScrollController {
     this.positioningTargetId = undefined;
     this.remounted = undefined;
     this.activeInput = false;
+    this.dragDeferredGeometry = false;
     this.upward = 0;
     this.capture();
     this.publish();
@@ -1183,9 +1197,13 @@ export class ThreadScrollController {
 
     if (this.scrollShift !== solution.shift) {
       this.scrollShift = unlaidOut ? 0 : solution.shift;
+      if (this.scrollShift !== 0) this.dragDeferredGeometry = true;
       if (!unlaidOut) this.positionRows();
     }
     if (!unlaidOut) this.applyHeight();
+    if (!this.activeInput && this.scrollShift === 0) {
+      this.dragDeferredGeometry = false;
+    }
 
     const { target } = solution;
     const isFollowingActive = this.mode === "following" && !this._followPaused;
@@ -1239,6 +1257,7 @@ export class ThreadScrollController {
       this.mode !== "reading" ||
       !this.list ||
       !this.pane ||
+      this.legal() <= 0.5 ||
       this.nearShiftEdge()
     ) {
       return undefined;
@@ -1262,7 +1281,12 @@ export class ThreadScrollController {
     const naturalHeight = Math.round(
       Math.max(0, this.layout.total - this.scrollShift),
     );
-    if (!force && this.currentFrozenHeight(naturalHeight) !== undefined) return;
+    if (!force && this.currentFrozenHeight(naturalHeight) !== undefined) {
+      if (naturalHeight !== this.appliedHeight) {
+        this.dragDeferredGeometry = true;
+      }
+      return;
+    }
     this.appliedHeight = naturalHeight;
     const height = `${naturalHeight}px`;
     if (this.list.style.height !== height) this.list.style.height = height;
@@ -1318,6 +1342,7 @@ export class ThreadScrollController {
     this.flushShift();
     this.mode = mode;
     this.activeInput = false;
+    this.dragDeferredGeometry = false;
     this.upward = 0;
     this.unreadSettling = false;
     this._olderPageAnchor = undefined;
@@ -1391,7 +1416,11 @@ export class ThreadScrollController {
       const naturalHeight = Math.round(
         Math.max(0, this.layout.total - this.scrollShift),
       );
-      height = this.currentFrozenHeight(naturalHeight) ?? naturalHeight;
+      const frozen = this.currentFrozenHeight(naturalHeight);
+      if (frozen !== undefined && naturalHeight !== frozen) {
+        this.dragDeferredGeometry = true;
+      }
+      height = frozen ?? naturalHeight;
       this.appliedHeight = height;
     }
 

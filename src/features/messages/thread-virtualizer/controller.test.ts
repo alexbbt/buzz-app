@@ -469,13 +469,85 @@ describe("ThreadScrollController", () => {
     expect(controller.getSnapshot().height).toBe(initialHeight);
 
     // Direct jump all the way back to scrollTop = 0 clears positive scrollShift
-    // instead of bouncing the reader back down to 0 + scrollShift.
+    // instead of bouncing the reader back down to 0 + scrollShift, and height
+    // updates at scrollTop = 0 apply immediately without freezing.
     controller.scrollShift = 240;
     scrollTop = 0;
     controller.onScroll();
     expect(controller.scrollShift).toBe(0);
     expect(scrollTop).toBe(0);
+    layout.measure("m0", 128);
+    controller.commit(makeModel(100, 100), new Set(), true);
+    expect(listHeight).toBe(Math.round(layout.total));
 
     detach();
+  });
+
+  it("does not snap scrollTop to maxScroll on idle after scrolling within 80px of bottom, until content arrives", () => {
+    vi.useFakeTimers();
+    try {
+      const { pane, rowsContainer, list, endElement } = makeThreadDom();
+      let scrollTop = 0;
+      let listHeight = 0;
+      Object.defineProperty(pane, "clientWidth", {
+        configurable: true,
+        get: () => 560,
+      });
+      Object.defineProperty(pane, "clientHeight", {
+        configurable: true,
+        get: () => 600,
+      });
+      Object.defineProperty(pane, "scrollHeight", {
+        configurable: true,
+        get: () => Math.max(600, listHeight),
+      });
+      Object.defineProperty(pane, "scrollTop", {
+        configurable: true,
+        get: () => scrollTop,
+        set: (v: number) => {
+          scrollTop = Math.max(0, Math.min(Math.max(0, listHeight - 600), v));
+        },
+      });
+      Object.defineProperty(list, "clientWidth", {
+        configurable: true,
+        get: () => 520,
+      });
+      const styleDescriptor = Object.getOwnPropertyDescriptor(
+        CSSStyleDeclaration.prototype,
+        "height",
+      );
+      Object.defineProperty(list.style, "height", {
+        configurable: true,
+        get: () => `${listHeight}px`,
+        set: (value: string) => {
+          listHeight = Number.parseFloat(value) || 0;
+          styleDescriptor?.set?.call(list.style, value);
+        },
+      });
+
+      const layout = new ThreadGeometry();
+      const controller = new ThreadScrollController({ layout });
+      const detach = controller.attach(pane, rowsContainer, list, endElement);
+      controller.commit(makeModel(20, 100), new Set(), true);
+      controller.markLanded();
+      expect(listHeight).toBe(2000);
+
+      // Scroll down to 50px above maxScroll (1400 - 50 = 1350): enters following
+      // without yanking scrollTop down to 1400 when motion settles 150ms later.
+      scrollTop = 1350;
+      controller.onScroll();
+      expect(controller.mode).toBe("following");
+      vi.advanceTimersByTime(600);
+      expect(scrollTop).toBe(1350);
+
+      // A subsequent live arrival still follows cleanly to the new bottom.
+      controller.commit(makeModel(21, 100), new Set(), true);
+      expect(listHeight).toBe(2100);
+      expect(scrollTop).toBe(1500);
+
+      detach();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
