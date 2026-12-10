@@ -3298,7 +3298,7 @@ class Tools {
     const read = authority
       .then((found) => this.verifiedNamesBy(found, pubkeys, [], stop.signal))
       .then(
-        ({ names }) => names,
+        ({ names, failed }) => (strict && failed ? undefined : names),
         () => (strict ? undefined : none),
       );
     try {
@@ -4020,12 +4020,18 @@ const QUALIFIED = /^([^\n()]{1,100}?) \(([0-9a-f]{64})\)/;
 const NAME_BOUND = 64;
 /** Control and bidirectional formatting characters, which could forge or
  * reorder the text around a name. */
-const UNSAFE_NAME = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+const UNSAFE_NAME =
+  /[\p{Cc}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufff9-\ufffb]/u;
 /** A name others chose, quoted and bounded for an error message. */
-const quoted = (name: string) =>
-  JSON.stringify(
-    name.length > NAME_BOUND ? `${name.slice(0, NAME_BOUND)}…` : name,
+const quoted = (name: string) => {
+  // Cut by code point, so the bound never splits a surrogate pair.
+  const points = [...name];
+  return JSON.stringify(
+    points.length > NAME_BOUND
+      ? `${points.slice(0, NAME_BOUND).join("")}…`
+      : name,
   );
+};
 
 /** Who a name tags: everyone holding it in its strongest form. */
 function bestNamed(holders: ReadonlyMap<string, number> | undefined) {

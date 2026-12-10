@@ -941,6 +941,62 @@ it.each(["Kai Rivers,", "Kai Rivers Jr"])(
   },
 );
 
+it("never tags a longer unverified name past a verified handle and name", async () => {
+  const relay = keypair();
+  const [alice, other, mallory] = [
+    keypair().pubkey,
+    keypair().pubkey,
+    keypair().pubkey,
+  ];
+  const head = (key: string, tags: string[][]) =>
+    eventDto(
+      signed(relay, {
+        kind: 30382,
+        content: "",
+        created_at: 100,
+        tags: [
+          ["d", key],
+          ["p", key],
+          ["active", "true"],
+          ["issuer_label", "Example"],
+          ["verified_at", "100"],
+          ...tags,
+        ],
+      }),
+    );
+  const { client, published } = fake([
+    event({
+      kind: 39002,
+      tags: [
+        ["d", "chan"],
+        ["p", alice, "", "member"],
+        ["p", other, "", "member"],
+        ["p", mallory, "", "member"],
+        ["p", me, "", "bot"],
+      ],
+    }),
+    profile(mallory, "asmith jones please"),
+    event({ id: root }),
+    head(alice, [
+      ["display_name", "Alice Canonical"],
+      ["username", "asmith"],
+    ]),
+    head(other, [
+      ["display_name", "Asmith Jones"],
+      ["username", "ajones"],
+    ]),
+  ]);
+  await callTool(
+    { ...client, relayAuthor: relay.pubkey },
+    { channel: "chan", root },
+    "send",
+    { audience: "everyone", text: "@Asmith Jones please review" },
+  );
+  const tags = published.at(-1)?.tags ?? [];
+  expect(tags).toContainEqual(["p", other]);
+  expect(tags).not.toContainEqual(["p", mallory]);
+});
+
 it("quotes names in refusals and suggests a link for a name unsafe to repeat", async () => {
   {
     const name = "E".repeat(65);
@@ -1286,6 +1342,49 @@ it("refuses @names as retryable when the relay's key or verified names never arr
     vi.useRealTimers();
   }
 });
+
+it.each([
+  ["every verified read fails", () => true],
+  ["one of two batches fails", (at: number) => at === 1],
+])(
+  "refuses @names as retryable when %s, with nothing published",
+  async (_case, fails) => {
+    const others = Array.from({ length: 130 }, () => keypair().pubkey);
+    const { client, published } = fake([
+      event({
+        kind: 39002,
+        tags: [
+          ["d", "chan"],
+          ["p", bob, "", "member"],
+          ...others.map((key) => ["p", key, "", "member"]),
+          ["p", me, "", "bot"],
+        ],
+      }),
+      profile(bob, "Bob"),
+      event({ id: root }),
+    ]);
+    const query = client.query;
+    let batch = 0;
+    const flaky = {
+      ...client,
+      relayAuthorLookup: async () => keypair().pubkey,
+      query: vi.fn((filters: readonly Filter[]) => {
+        if (!(filters[0]?.kinds as number[] | undefined)?.includes(30382))
+          return query(filters);
+        return fails(batch++)
+          ? Promise.reject(new Error("down"))
+          : Promise.resolve([]);
+      }),
+    };
+    await expect(
+      callTool(flaky, { channel: "chan", root }, "send", {
+        audience: "everyone",
+        text: "@Bob hi",
+      }),
+    ).rejects.toThrow(/retryable/);
+    expect(published).toHaveLength(0);
+  },
+);
 
 it("still refuses an archived recipient when the relay's key takes part of the send's deadline", async () => {
   vi.useFakeTimers();
