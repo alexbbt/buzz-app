@@ -13,6 +13,7 @@ import {
   snapshotPng,
   unshare,
 } from "./agent-share";
+import type { AttentionObject } from "./attention";
 import { validCatalogEnvelope } from "./catalog-envelope";
 import { snapshotAttention } from "./snapshot-attention";
 import type { Agent, RegisteredAgentType } from "./service";
@@ -367,6 +368,67 @@ it("refuses a snapshot whose attention this app could not save, naming the objec
       }),
     ),
   ).rejects.toThrow("uses Interest missing");
+  // v2 takes only IANA names, so a file with an offset zone is refused whole.
+  await expect(
+    readSnapshot(
+      file({
+        interests: {
+          reviews: {
+            type: "interest",
+            title: "Reviews",
+            instructions: "Review.",
+          },
+        },
+        watches: {
+          sweep: {
+            type: "timer",
+            interest_id: "reviews",
+            prompt: "Sweep.",
+            enabled: true,
+            schedule: { time: "09:00", time_zone: "+05:30" },
+            max_occurrences: null,
+            expires_at: null,
+          },
+        },
+      }),
+    ),
+  ).rejects.toThrow(
+    "Attention watch/sweep: schedule.time_zone must be an IANA",
+  );
+});
+
+it("exports only attention another client can import", () => {
+  const timer = (time_zone: string, interest_id = "reviews") => ({
+    type: "timer",
+    interest_id,
+    prompt: "Sweep.",
+    enabled: true,
+    schedule: { time: "09:00", time_zone },
+    armed_at: 1_700_000_000,
+    max_occurrences: null,
+    expires_at: null,
+  });
+  const objects = {
+    "interest/reviews": {
+      type: "interest",
+      title: "Reviews",
+      instructions: "Review.",
+    },
+    "watch/kept": timer("Asia/Kolkata"),
+    // What Stable saved locally but v2 finds invalid stays behind.
+    "watch/offset": timer("+05:30"),
+    // As does a watch whose Interest is not exported.
+    "watch/orphan": timer("Asia/Kolkata", "gone"),
+  };
+  const attention = Object.fromEntries(
+    Object.entries(objects).map(([slug, value]) => [
+      slug,
+      { slug, value, modifiedAt: 1 } as AttentionObject,
+    ]),
+  );
+  expect(Object.keys(snapshotAttention(attention)?.watches ?? {})).toEqual([
+    "kept",
+  ]);
 });
 
 /** A PNG holding `text` in a tEXt chunk, as block/buzz writes `.agent.png`. */

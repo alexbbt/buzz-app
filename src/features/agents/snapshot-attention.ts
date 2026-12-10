@@ -1,15 +1,16 @@
 // The `attention` field of a buzz-agent-snapshot v1 file: an agent's Interests
-// and watches, each an agent-attention/v1 value keyed by the id in its slug.
-// Readers that predate the field ignore it. A timer's `armed_at` and an event
-// watch's `since` are runtime state: export leaves them out, and import sets
-// them to the time of import, so a timer starts over and a watch matches only
-// new events.
+// and watches, each an agent-attention/v2 value, without `schema`, keyed by the
+// id in its slug (NIP-AP "Portable attention"). Readers that predate the field
+// ignore it. A timer's `armed_at` and an event watch's `since` are runtime
+// state: export leaves them out, and import sets them to the time of import, so
+// a timer starts over and a watch matches only new events.
 import {
   interestSlug,
   OBJECT_LIMIT,
   parseSlug,
   validateObject,
   watchSlug,
+  zoneProblem,
   type AttentionObject,
   type AttentionValue,
 } from "./attention";
@@ -22,7 +23,10 @@ export type SnapshotAttention = Readonly<{
 /** Attention values by slug, Interests first, as an import writes them. */
 export type ImportedAttention = Readonly<Record<string, AttentionValue>>;
 
-/** The snapshot field for an agent's attention, or undefined when it has none. */
+/** The snapshot field for an agent's attention, or undefined when it has none.
+ * It holds only what another client can import: an object v2 finds invalid,
+ * such as a calendar timer whose zone is a UTC offset, stays behind, and so
+ * does a watch whose Interest stays behind. */
 export function snapshotAttention(
   attention: Readonly<Record<string, AttentionObject>>,
 ): SnapshotAttention | undefined {
@@ -30,21 +34,30 @@ export function snapshotAttention(
   const watches: Record<string, Portable<AttentionValue>> = {};
   for (const { slug, value } of Object.values(attention)) {
     const parsed = parseSlug(slug);
-    if (!parsed) continue;
-    const {
-      armed_at: _,
-      since: __,
-      ...portable
-    } = value as AttentionValue & {
-      armed_at?: number;
-      since?: number;
-    };
+    if (!parsed || problem(slug, value)) continue;
     (parsed.space === "interest" ? interests : watches)[parsed.id] =
-      portable as Portable<AttentionValue>;
+      withoutRuntime(value);
   }
-  return Object.keys(interests).length || Object.keys(watches).length
-    ? { interests, watches }
+  const used = Object.fromEntries(
+    Object.entries(watches).filter(
+      ([, watch]) =>
+        (watch as { interest_id: string }).interest_id in interests,
+    ),
+  );
+  // Every watch it keeps uses one of its Interests.
+  return Object.keys(interests).length
+    ? { interests, watches: used }
     : undefined;
+}
+
+/** `value` without the times from where the agent ran. */
+function withoutRuntime(value: AttentionValue) {
+  const {
+    armed_at: _,
+    since: __,
+    ...portable
+  } = value as AttentionValue & { armed_at?: number; since?: number };
+  return portable as Portable<AttentionValue>;
 }
 
 function record(value: unknown, label: string) {
@@ -88,8 +101,8 @@ function checkLimits(interests: number, watches: number) {
 
 /** `value` as one this app could save, its watch using one of `ids`. */
 function valid(slug: string, value: unknown, ids: readonly string[]) {
-  const problem = validateObject(slug, value);
-  if (problem) throw new Error(`Attention ${slug}: ${problem}`);
+  const found = problem(slug, value);
+  if (found) throw new Error(`Attention ${slug}: ${found}`);
   const checked = value as AttentionValue;
   if (checked.type !== "interest" && !ids.includes(checked.interest_id))
     throw new Error(
@@ -97,6 +110,10 @@ function valid(slug: string, value: unknown, ids: readonly string[]) {
     );
   return checked;
 }
+
+/** Why `value` is not a valid agent-attention/v2 object at `slug`. */
+const problem = (slug: string, value: unknown) =>
+  validateObject(slug, value) ?? zoneProblem(value);
 
 /** A watch armed now: a timer's schedule starts and an event watch's matching
  * begins at the time of import. */
