@@ -121,6 +121,20 @@ it("adds the device zone to an existing profile that never had one, keeping its 
   expect(again.publish).not.toHaveBeenCalled();
 });
 
+it("shares the device zone on a profile with its own clean handle, keeping it", async () => {
+  const { publish, shared } = share(
+    Promise.resolve([profile(viewer, { name: "mic", display_name: "Mic" }, 2)]),
+  );
+  expect(await shared).toBe(true);
+  expect(publish).toHaveBeenCalledWith(
+    { name: "Mic", picture: "", about: "" },
+    { name: "mic", display_name: "Mic", tz: zone },
+    "mic",
+    2,
+    false,
+  );
+});
+
 it.each([
   ["an opt-out", { name: "Mic", tz: "" }],
   ["a shared zone", { name: "Mic", tz: "Europe/Paris" }],
