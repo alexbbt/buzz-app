@@ -12,6 +12,9 @@ import { createNotificationPreferences } from "../../features/notifications/pref
 import type { NotificationPlatform } from "../../features/notifications/platform";
 import type { Navigation } from "../../features/navigation/controller";
 import { apply } from "./index";
+import type { MessageAction } from "../../features/conversation/contracts";
+import type { ChannelMessage } from "../../features/relay/contracts";
+import type { RelaySession } from "../../features/relay/session";
 
 const viewer = "a".repeat(64);
 const target = {
@@ -110,7 +113,12 @@ function mount(notifications?: unknown) {
   const dispose = () => {
     for (const body of stop.splice(0)) body();
   };
-  return { submit, connect, dispose };
+  return {
+    submit,
+    connect,
+    dispose,
+    actions: ctx.conversation.registerMessageAction,
+  };
 }
 
 const at = (seconds: number) => vi.setSystemTime(seconds * 1000);
@@ -1333,4 +1341,34 @@ it("does not save from a ready list while the live connection is down", async ()
   expect(stored.get(`buzz-reminders-checked.v1:origin:${viewer}`)).not.toBe(
     "100",
   );
+});
+
+it("offers Save and mark unread only where the message can be marked unread", () => {
+  const { actions } = mount();
+  const action = actions.mock.calls
+    .map(([value]) => value as MessageAction)
+    .find((value) => value.id === "save-unread");
+  const joined = { id: "c", name: "general", channelType: "stream" };
+  const session = (channel: object) =>
+    ({
+      reminders: {},
+      viewer,
+      channels: { list: () => ({ status: "ready", channels: [channel] }) },
+    }) as unknown as RelaySession;
+  const message = {
+    id: "m",
+    channelId: "c",
+    authorId: "b".repeat(64),
+  } as ChannelMessage;
+  expect(action?.matches(message, session(joined))).toBe(true);
+  // Marking these unread would fail after the save had landed.
+  expect(
+    action?.matches({ ...message, authorId: viewer }, session(joined)),
+  ).toBe(false);
+  expect(action?.matches(message, session({ ...joined, cached: true }))).toBe(
+    false,
+  );
+  expect(
+    action?.matches({ ...message, delivery: "failed" }, session(joined)),
+  ).toBe(false);
 });

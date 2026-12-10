@@ -24,6 +24,7 @@ import { SaveToggle } from "./SaveToggle";
 import { suggestFor } from "./suggest";
 import type { Decisions } from "../../features/decisions/service";
 import type { ChannelMessage } from "../../features/relay/contracts";
+import { canMarkMessageUnread } from "../../features/messages/MessageManagement";
 import styles from "./Reminders.module.css";
 import { noState, noSubscribe, scopeOf, useReminders } from "./react";
 
@@ -394,11 +395,10 @@ export const apply: PluginModule["apply"] = (ctx) => {
     title: "Save and mark unread",
     group: "primary",
     icon: () => <BookmarkIcon size={16} aria-hidden="true" />,
-    // Only messages the reader could mark unread: someone else's, for people.
+    // Only messages the host's Mark as unread accepts, so the mark can't fail
+    // after the save lands.
     matches: (message, session) =>
-      !!session.reminders &&
-      message.audience !== "agents" &&
-      (message.authorId !== session.viewer || !!message.workflowOwnerId),
+      !!session.reminders && canMarkMessageUnread(message, session),
     component: SaveUnreadAction,
   });
 

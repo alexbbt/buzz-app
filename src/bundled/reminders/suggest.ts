@@ -47,7 +47,7 @@ export async function suggestFor(
   decisions: Pick<Decisions, "decide">,
   message: SavedMessage,
 ) {
-  const text = plainText(message.content).slice(0, TEXT_LIMIT).trim();
+  const text = plainText(message.content, { limit: TEXT_LIMIT }).trim();
   if (!text) return undefined;
   const result = await decisions.decide({
     state: `${message.own ? "A message I wrote" : "A message someone sent me"}, which I saved:\n\n${text}`,

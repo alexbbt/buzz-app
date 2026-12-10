@@ -144,7 +144,7 @@ const reminders: Reminders = {
     };
   },
   refresh: async () => {},
-  create: async (target, { notBefore, note, label } = {}) => {
+  create: async (target, notBefore, note, label) => {
     const id = crypto.randomUUID();
     publish([
       ...state.reminders,
@@ -159,8 +159,10 @@ const reminders: Reminders = {
         status: "pending",
       },
     ]);
+    return id;
   },
   relabel: async (id, label) => update(id, { label }),
+  suggest: async (id, { label, notBefore }) => update(id, { label, notBefore }),
   restore: async (id) => update(id, { status: "pending" }),
   complete: async (id) => update(id, { status: "done", notBefore: undefined }),
   snooze: async (id, notBefore) => update(id, { status: "pending", notBefore }),
@@ -209,6 +211,8 @@ if (dock) {
     },
     notifications: { register: () => ({ submit: async () => {} }) },
     conversation: { registerMessageAction() {} },
+    // No decisions provider here, so new saves stay unlabeled.
+    inject() {},
     effect() {},
   } as unknown as Parameters<typeof applyReminders>[0]);
 }

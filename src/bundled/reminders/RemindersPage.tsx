@@ -57,6 +57,9 @@ import {
   MenuPopup,
   MenuRoot,
   MenuSeparator,
+  MenuSubmenu,
+  MenuSubmenuPopup,
+  MenuSubmenuTrigger,
   MenuTrailing,
   MenuTrigger,
 } from "../../shared/design-system/ui/Menu";
@@ -643,6 +646,41 @@ function ReminderRow({
       )}
     </span>
   );
+  // The label tabs hide the chip, so the row menu offers the same choices.
+  const labelItems = (
+    <>
+      {DEFAULT_LABELS.map((item) => (
+        <MenuItem
+          key={item.id}
+          disabled={busy || item.id === label?.id}
+          onClick={() => update(() => reminders.relabel(reminder.id, item.id))}
+        >
+          <MenuIcon>
+            <LabelDot label={item} />
+          </MenuIcon>
+          {item.name}
+          {item.id === label?.id && (
+            <MenuTrailing>
+              <CheckIcon size={16} aria-label="Current label" />
+            </MenuTrailing>
+          )}
+        </MenuItem>
+      ))}
+      {reminder.label !== undefined && (
+        <>
+          <MenuSeparator />
+          <MenuItem
+            disabled={busy}
+            onClick={() =>
+              update(() => reminders.relabel(reminder.id, undefined))
+            }
+          >
+            Remove label
+          </MenuItem>
+        </>
+      )}
+    </>
+  );
   return (
     <motion.li
       ref={ref}
@@ -720,40 +758,7 @@ function ReminderRow({
                   </Button>
                 }
               />
-              <MenuPopup align="end">
-                {DEFAULT_LABELS.map((item) => (
-                  <MenuItem
-                    key={item.id}
-                    disabled={busy || item.id === label?.id}
-                    onClick={() =>
-                      update(() => reminders.relabel(reminder.id, item.id))
-                    }
-                  >
-                    <MenuIcon>
-                      <LabelDot label={item} />
-                    </MenuIcon>
-                    {item.name}
-                    {item.id === label?.id && (
-                      <MenuTrailing>
-                        <CheckIcon size={16} aria-label="Current label" />
-                      </MenuTrailing>
-                    )}
-                  </MenuItem>
-                ))}
-                {reminder.label !== undefined && (
-                  <>
-                    <MenuSeparator />
-                    <MenuItem
-                      disabled={busy}
-                      onClick={() =>
-                        update(() => reminders.relabel(reminder.id, undefined))
-                      }
-                    >
-                      Remove label
-                    </MenuItem>
-                  </>
-                )}
-              </MenuPopup>
+              <MenuPopup align="end">{labelItems}</MenuPopup>
             </MenuRoot>
           )}
           <MenuRoot>
@@ -825,6 +830,15 @@ function ReminderRow({
                 </MenuItem>
               )}
               {(open ?? openConversation) && <MenuSeparator />}
+              {!showLabel && (
+                <MenuSubmenu>
+                  <MenuSubmenuTrigger>
+                    <MenuIcon>{label && <LabelDot label={label} />}</MenuIcon>
+                    Label
+                  </MenuSubmenuTrigger>
+                  <MenuSubmenuPopup>{labelItems}</MenuSubmenuPopup>
+                </MenuSubmenu>
+              )}
               {pending ? (
                 <MenuItem
                   disabled={busy}
