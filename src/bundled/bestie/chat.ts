@@ -3,7 +3,7 @@ import { viewerMember } from "../../features/relay/membership";
 import type { ChannelSummary } from "../../features/relay/contracts";
 import { readView, subscribeView, writeView } from "../../shared/view-state";
 
-const welcomedKey = (agent: string) => `bestie-owner-welcome.v1:${agent}`;
+const welcomedKey = (agent: string) => `bestie-owner-welcome.v2:${agent}`;
 
 /** The DM this device saw its provider greet the owner in with `agent`. */
 export function welcomedChat(scope: string, agent: string) {

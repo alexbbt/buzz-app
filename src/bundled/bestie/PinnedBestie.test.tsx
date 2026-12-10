@@ -369,11 +369,20 @@ async function fixture({
   let channelListOverride:
     | ReturnType<typeof owner.session.channels.list>
     | undefined;
+  const listListeners = new Set<() => void>();
   const session = {
     ...owner.session,
     channels: {
       ...owner.session.channels,
       list: () => channelListOverride ?? owner.session.channels.list(),
+      subscribeList(listener: () => void) {
+        listListeners.add(listener);
+        const off = owner.session.channels.subscribeList(listener);
+        return () => {
+          listListeners.delete(listener);
+          off();
+        };
+      },
     },
     agentChoices,
     messages: { ...owner.session.messages, send },
@@ -448,6 +457,16 @@ async function fixture({
     addDM: dm,
     setChannelList(next: ReturnType<typeof owner.session.channels.list>) {
       channelListOverride = next;
+    },
+    changeRoster(id: string, members: readonly string[]) {
+      const list = owner.session.channels.list();
+      channelListOverride = {
+        ...list,
+        channels: list.channels.map((channel) =>
+          channel.id === id ? { ...channel, members } : channel,
+        ),
+      };
+      for (const listener of listListeners) listener();
     },
     setPanels(next: readonly RegisteredPanel[]) {
       panels = next;
@@ -617,7 +636,7 @@ it("shows the local welcome only at known history start and keeps real history i
 });
 
 describe("a first hosted agent", () => {
-  const welcomed = `bestie-owner-welcome.v1:${pollen}`;
+  const welcomed = `bestie-owner-welcome.v2:${pollen}`;
   async function hostedFirst() {
     const f = await fixture({ hosted: true });
     rememberFirstAgent(f.scope, pollen);
@@ -719,6 +738,88 @@ describe("a first hosted agent", () => {
       await waitFor(() => expect(f.enqueue).toHaveBeenCalledTimes(2));
     },
   );
+
+  it("revalidates a receipt from before claimed DMs were verified, greeting once", async () => {
+    const f = await hostedFirst();
+    const greetedDM = "44444444-4444-4444-8444-444444444444";
+    f.addDM(pollen, greetedDM, [["created_at", "1600000000"]]);
+    f.addDM(pollen, pollenDM, [["created_at", "1700000000"]]);
+    writeView(f.scope, `bestie-owner-welcome.v1:${pollen}`, pollenDM);
+    f.enqueue.mockResolvedValue({
+      agent: pollen,
+      channel: greetedDM,
+      state: "sent",
+    });
+    const user = userEvent.setup();
+    f.mount();
+    await waitFor(() => expect(f.enqueue).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(readView(f.scope, welcomed, null)).toBe(greetedDM),
+    );
+    await user.type(
+      await screen.findByRole("textbox", { name: "Message Pollen" }),
+      "Morning",
+    );
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() =>
+      expect(f.send).toHaveBeenCalledWith(greetedDM, "Morning", [], []),
+    );
+    cleanup();
+    f.mount();
+    await screen.findByRole("textbox", { name: "Message Pollen" });
+    expect(f.enqueue).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the page and sidebar on the same DM as the greeted DM's roster changes", async () => {
+    const f = await hostedFirst();
+    const greetedDM = "44444444-4444-4444-8444-444444444444";
+    f.addDM(pollen, greetedDM, [["created_at", "1600000000"]]);
+    f.addDM(pollen, pollenDM, [["created_at", "1700000000"]]);
+    writeView(f.scope, welcomed, greetedDM);
+    const page: RegisteredPage = {
+      id: "bestie",
+      key: "buzz.bestie/bestie",
+      pluginId: "buzz.bestie",
+      revision: "bundled",
+      title: "Bestie",
+      component: () => null,
+    };
+    function Promotion() {
+      return (
+        <output aria-label="promoted DM">
+          {useBestieConversation(f.session) ?? "none"}
+        </output>
+      );
+    }
+    render(
+      <BestieNavigationProvider pages={[page]} relay={f.relay}>
+        <Promotion />
+        {f.element()}
+      </BestieNavigationProvider>,
+      { reactStrictMode: true },
+    );
+    const user = userEvent.setup();
+    async function sendsTo(channel: string) {
+      await waitFor(() =>
+        expect(screen.getByLabelText("promoted DM")).toHaveTextContent(channel),
+      );
+      f.send.mockClear();
+      await user.type(
+        await screen.findByRole("textbox", { name: "Message Pollen" }),
+        "Morning",
+      );
+      await user.click(screen.getByRole("button", { name: "Send message" }));
+      await waitFor(() =>
+        expect(f.send).toHaveBeenCalledWith(channel, "Morning", [], []),
+      );
+    }
+    await sendsTo(greetedDM);
+    act(() => f.changeRoster(greetedDM, [f.viewer, pollen, fizz]));
+    await sendsTo(pollenDM);
+    act(() => f.changeRoster(greetedDM, [f.viewer, pollen]));
+    await sendsTo(greetedDM);
+    expect(f.enqueue).not.toHaveBeenCalled();
+  });
 
   it("moves to the agent another device already claimed", async () => {
     const f = await hostedFirst();
