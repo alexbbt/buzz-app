@@ -1,3 +1,4 @@
+import { isThreadTitleLine, threadTitleText } from "./thread-title-line";
 import { ForwardedMessage } from "./ForwardedMessage";
 import { DownloadImagesMenuItem } from "./MediaDownloadAction";
 import { requestWork, isSettledWork } from "../agents/request-work";
@@ -110,13 +111,13 @@ import {
 } from "../conversation/ContributionBoundary";
 import type { ChannelMessage, Profile } from "../relay/contracts";
 import { AgentDeclineNotes } from "./AgentDeclineNotes";
-import { plainText } from "../markdown/plain-text";
 import { DeliveryNotice } from "./DeliveryNotice";
 import { useReferenceDirectory } from "./ReferenceText";
 import { withoutRelayNotice } from "../relay/relayed-from";
 import { EditedMarker, MessageMarkdown } from "./MessageMarkdown";
 import { type DetailsState, DetailsMessage } from "./DetailsMessage";
 import { MessageAttachments, useAttachmentGroups } from "./MessageAttachments";
+import { createMediaSeek, type MediaSeek } from "./collapsed-media";
 import { useComposerScope } from "./composer-overlay";
 import {
   safeMessageUrl,
@@ -240,7 +241,12 @@ export type MessageRowProps = {
   ) => void;
 };
 
-type MessageContentProps = MessageRowProps & {
+// A thread keeps its request across row remounts. Plugins pass numbers.
+type InternalMessageRowProps = MessageRowProps & {
+  mediaSeek?: MediaSeek | undefined;
+};
+
+type MessageContentProps = InternalMessageRowProps & {
   shownRow?: ChannelMessage;
   /** Leave out the reactions row and its controls. */
   withoutReactions?: boolean;
@@ -366,8 +372,7 @@ function MessageRowContent({
   alignViewer = true,
 
   mediaMode = "inline",
-  mediaSeekTo,
-  mediaSeekRequest,
+  mediaSeek,
   onMediaPlayback,
   onMediaTime,
   onOpenMediaReview,
@@ -651,6 +656,9 @@ function MessageRowContent({
     !row.workflowOwnerId &&
     !!viewer &&
     row.authorId === viewer;
+  // The viewer's own message sits at the end edge, with everything under it.
+  const viewerAligned =
+    !flat && alignViewer && !row.workflowOwnerId && row.authorId === viewer;
   const emojiOnly = usesLargeEmojiPresentation(displayRow.content, row.emoji);
   const canReact = !!(
     extensions &&
@@ -901,6 +909,11 @@ function MessageRowContent({
     claimed,
     gallery: !!onOpenMediaReview,
   });
+  const seekGroup = mediaSeek
+    ? attachmentGroups.find((group) =>
+        group.some((item) => item.kind === "video"),
+      )
+    : undefined;
   const attachmentList = {
     row,
     drawn,
@@ -924,9 +937,11 @@ function MessageRowContent({
         groups={attachmentGroups.filter(
           (group) => copiedUrls.has(group[0]?.url ?? "") === copied,
         )}
+        forwarded={copied}
         mode={mediaMode}
-        seekTo={mediaSeekTo}
-        seekRequest={mediaSeekRequest}
+        scope={scope}
+        mediaSeek={mediaSeek}
+        seekGroup={seekGroup}
         onPlayback={onMediaPlayback}
         onLent={trackLent}
         list={observeAttachments}
@@ -1561,14 +1576,7 @@ function MessageRowContent({
         data-nested-avatar={nestedAvatar || undefined}
         data-stack-previous={stackPrevious || undefined}
         data-stack-next={stackNext || undefined}
-        data-viewer-message={
-          !flat &&
-          alignViewer &&
-          !row.workflowOwnerId &&
-          row.authorId === viewer
-            ? ""
-            : undefined
-        }
+        data-viewer-message={viewerAligned ? "" : undefined}
         data-own={(!attachmentOnly && !row.huddle && ownBubble) || undefined}
       >
         {!renderMessage && <span className={styles.messageGutter} />}
@@ -1585,7 +1593,9 @@ function MessageRowContent({
             {/* Bubbles end a group with its avatar; a flat list starts with it. */}
             {!renderMessage &&
               (!(flat ? stackPrevious : stackNext) || avatarFocused) && (
-                <div className={styles.messageAvatar}>{avatar}</div>
+                <div className={styles.messageAvatar} data-message-avatar="">
+                  {avatar}
+                </div>
               )}
             {!renderMessage && flat && stackPrevious && (
               <span className={styles.continuationTime}>
@@ -1819,6 +1829,7 @@ function MessageRowContent({
                     registry={linkPreviewRegistry}
                     onOpenLink={openLink}
                     settings={extensions?.settings}
+                    align={viewerAligned ? "end" : "start"}
                   />
                 </LinkDismissalScope>
               )}
@@ -1868,13 +1879,55 @@ function MessageRowContent({
     messageActions(message, true)
   );
 }
+// A mounted row can distinguish a new numeric request from its initial props.
+// On mount, an existing request must respect groups the reader already hid.
+function useNumericMediaSeek({
+  row,
+  scope,
+  mediaSeekTo,
+  mediaSeekRequest,
+}: MessageRowProps) {
+  const capture = (keepHidden: boolean) => ({
+    id: row.id,
+    scope,
+    seek:
+      mediaSeekTo === undefined
+        ? undefined
+        : createMediaSeek(
+            scope,
+            row,
+            mediaSeekTo,
+            mediaSeekRequest,
+            keepHidden,
+          ),
+  });
+  const [previous, setPrevious] = useState(() => capture(true));
+  const sameRow = previous.id === row.id && previous.scope === scope;
+  let seek = previous.seek;
+  if (
+    !sameRow ||
+    !Object.is(seek?.seconds, mediaSeekTo) ||
+    (seek && !Object.is(seek.request, mediaSeekRequest))
+  ) {
+    const next = capture(!sameRow);
+    setPrevious(next);
+    seek = next.seek;
+  }
+  useLayoutEffect(() => seek?.observeHides(), [seek]);
+  return seek;
+}
+
 /** Coordination between agents reads as one quiet line in time order: who
  * wrote it, who it is for, and its first paragraph. Opening the line shows
  * the whole message. The mentions it opens with become the line's recipients,
  * so they are not repeated in its text. */
 export const MessageRow = memo(function AudienceMessageRow(
-  props: MessageRowProps,
+  inputs: InternalMessageRowProps,
 ) {
+  const numericSeek = useNumericMediaSeek(inputs);
+  const props = numericSeek
+    ? { ...inputs, mediaSeek: inputs.mediaSeek ?? numericSeek }
+    : inputs;
   const { onOpenLink, canOpenLink, row } = props;
   const rootId = row.threadRootId ?? row.id;
   const view = useComposerScope();
@@ -1923,7 +1976,9 @@ export const MessageRow = memo(function AudienceMessageRow(
 // What can hold focus in an activity entry. Its line is the first.
 const focusStops =
   "a[href], button, input, select, textarea, summary, audio[controls], video[controls], [tabindex]";
-function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
+function AgentsMessageRow(
+  props: InternalMessageRowProps & { failure?: boolean },
+) {
   const {
     row,
     session,
@@ -2242,7 +2297,7 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
 /** Another agent's message that its owner relayed here from another chat. It
  * reads as that agent's quiet line, never as the signer's own message, and
  * opens to the text without the notice older clients show in its place. */
-function RelayedMessageRow(props: MessageRowProps) {
+function RelayedMessageRow(props: InternalMessageRowProps) {
   const { row, session, media, participantProfiles, agentPubkeys } = props;
   const source = row.relayedFrom;
   const references = props.references ?? session;
@@ -2435,26 +2490,10 @@ const titleLine = (
   }: MessageRowProps,
   renderer: MessageRenderer | undefined,
 ) =>
-  !!row.threadTitle &&
-  !renderer &&
-  !/[\r\n]/.test(row.content.trim()) &&
-  !!titleText(row.content) &&
-  !row.threadRootId &&
   layout === "timeline" &&
   !!onOpenThread &&
-  (startsThreads || row.replyCount > 0) &&
-  row.delivery !== "failed" &&
-  row.delivery !== "unknown" &&
-  !!row.content.trim() &&
-  !row.attachments.length &&
-  !row.forward &&
-  !row.diff &&
-  !row.agentEnvelope &&
-  !row.pluginRequest &&
-  !row.audience &&
-  !row.workflowOwnerId &&
-  !row.membership &&
-  !row.huddle;
+  !renderer &&
+  isThreadTitleLine(row, startsThreads);
 
 /** A top-level message whose signer marked it as only its thread's title
  * reads as one line in the timeline: who started it, the title, the thread's
@@ -2472,7 +2511,7 @@ function ThreadTitleRow(props: MessageRowProps) {
     row.authorId,
     props.profile?.name ?? row.authorId.slice(0, 10),
   );
-  const title = titleText(row.content);
+  const title = threadTitleText(row.content);
   return (
     <FullMessageRow
       {...props}
@@ -2580,12 +2619,6 @@ function ThreadTitleRow(props: MessageRowProps) {
       )}
     />
   );
-}
-
-/** A thread title as one line of text, Markdown flattened and spoilers
- * hidden as notifications show them; empty when nothing would show. */
-function titleText(content: string) {
-  return plainText(content, { limit: 280 });
 }
 
 // Subscribe only for mounted thread buttons. Evidence and reading remain session-owned;
