@@ -3837,7 +3837,6 @@ export class AgentsService extends Service implements Agents {
     const winner = claim && adoption(new AdoptExistingAgent(claim.agent));
     if (winner) throw winner;
     const choices = binding.session.agentChoices;
-    await choices.refresh(true, { fresh: true });
     if (choices.snapshot().selectable.length)
       throw new Error("You already have an agent here. Choose it instead.");
     wanted?.throwIfAborted();

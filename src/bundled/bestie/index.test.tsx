@@ -113,7 +113,7 @@ it("lets a first agent finished in Agents under a replacement key ask for its gr
         ? { status: 1, agent_id: `id-${made}`, agent_pubkey: made }
         : path === "attest-agent"
           ? { status: attests++ ? 1 : 99 }
-          : path === "update-agent"
+          : path === "update-agent" || path === "get-owner-welcome"
             ? {}
             : undefined,
   });
