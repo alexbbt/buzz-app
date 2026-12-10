@@ -36,6 +36,7 @@ import {
   ArrowCounterClockwiseIcon,
   ArrowSquareOutIcon,
   BookmarkIcon,
+  ChatCircleIcon,
   CheckIcon,
   DotsThreeIcon,
   XIcon,
@@ -49,7 +50,6 @@ import { InlineHeader } from "../../shared/design-system/ui/Header";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import { NavigationItem } from "../../shared/design-system/ui/NavigationItem";
 import { Tabs } from "../../shared/design-system/ui/Tabs";
-import { Tooltip } from "../../shared/design-system/ui/Tooltip";
 import {
   MenuIcon,
   MenuNote,
@@ -82,6 +82,7 @@ import {
 } from "./model";
 import { scopeOf, useReminders } from "./react";
 import styles from "./Reminders.module.css";
+import listRowStyles from "../../features/messages/MessageListRow.module.css";
 import { avatarMedia } from "../../shared/avatar-source";
 import { channelText } from "../../features/channels/channel-icon";
 
@@ -268,6 +269,7 @@ function ReminderSections({
   const [pointerMotion, setPointerMotion] = useState(false);
   const animate = pointerMotion && !reducedMotion;
   const sections = useRef<HTMLDivElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
   const keyboardCompletion = useRef<HTMLElement | undefined>(undefined);
   const completionKeyHeld = useRef(false);
   const restoreCompletionFocus = useCallback(() => {
@@ -291,7 +293,7 @@ function ReminderSections({
       );
       (
         next ??
-        sections.current?.querySelector<HTMLElement>(
+        toolbar.current?.querySelector<HTMLElement>(
           '[role="tab"][aria-selected="true"]',
         )
       )?.focus();
@@ -358,7 +360,7 @@ function ReminderSections({
         avatar={
           author ? (
             <Avatar
-              size="small"
+              size="fill"
               alt=""
               fallback={sender}
               src={avatarMedia(profile?.picture, session.media)}
@@ -366,7 +368,7 @@ function ReminderSections({
             />
           ) : (
             <Avatar
-              size="small"
+              size="fill"
               alt=""
               fallback="Reminder"
               fallbackContent={<AlarmIcon size={18} />}
@@ -388,6 +390,31 @@ function ReminderSections({
     <MotionConfig
       transition={{ duration: animate ? 0.18 : 0, ease: [0.23, 1, 0.32, 1] }}
     >
+      <div ref={toolbar} className={styles.toolbar}>
+        <div className={styles.typeTabs}>
+          <Tabs
+            variant="panel"
+            size="sm"
+            label="Filter saved items"
+            value={filter}
+            onValueChange={onFilterChange}
+            items={FILTERS.map((item) => ({
+              value: item.value,
+              label: item.label,
+              ...(item.dot ? { icon: <LabelDot label={item.dot} /> } : {}),
+              // The space keeps the count apart from the label when read aloud.
+              trailing: (
+                <>
+                  {" "}
+                  <span className="text-caption text-subtle">
+                    {counts[item.value] ?? 0}
+                  </span>
+                </>
+              ),
+            }))}
+          />
+        </div>
+      </div>
       <motion.div
         layoutScroll
         ref={sections}
@@ -408,27 +435,6 @@ function ReminderSections({
           completionKeyHeld.current = keyboardCompletion.current !== undefined;
         }}
       >
-        <Tabs
-          variant="segmented"
-          size="sm"
-          label="Filter saved items"
-          value={filter}
-          onValueChange={onFilterChange}
-          items={FILTERS.map((item) => ({
-            value: item.value,
-            label: item.label,
-            ...(item.dot ? { icon: <LabelDot label={item.dot} /> } : {}),
-            // The space keeps the count apart from the label when read aloud.
-            trailing: (
-              <>
-                {" "}
-                <span className="text-caption text-subtle">
-                  {counts[item.value] ?? 0}
-                </span>
-              </>
-            ),
-          }))}
-        />
         <LayoutGroup>
           {/* A new filter swaps the list at once; rows animate only within one. */}
           <AnimatePresence key={filter} initial={false} mode="popLayout">
@@ -602,12 +608,28 @@ function ReminderRow({
       <MenuTrailing>{presetHint(preset.at(), now)}</MenuTrailing>
     </MenuItem>
   ));
+  // Activity's row: the sender's avatar, then who and where above the text.
+  const avatarSlot = <span className={listRowStyles.rowAvatar}>{avatar}</span>;
   const body = (
-    <span className={styles.content}>
+    <span className={listRowStyles.content}>
+      <span className={listRowStyles.heading}>
+        <span className={listRowStyles.identity}>
+          <strong
+            className={`text-label-sm text-standard ${listRowStyles.sender}`}
+          >
+            {sender}
+          </strong>
+          {context && (
+            <span className={`text-caption ${listRowStyles.source}`}>
+              {context}
+            </span>
+          )}
+        </span>
+      </span>
       <span
         id={`${id}-preview`}
         className={`text-body ${pending ? "text-standard" : "text-subtle"} ${styles.preview}`}
-        data-message={open && reminder.target?.preview ? "" : undefined}
+        data-message={reminder.target?.preview ? "" : undefined}
       >
         {preview || sender}
       </span>
@@ -658,10 +680,11 @@ function ReminderRow({
             />
           )}
         </span>
-        {open ? (
+        {(open ?? openConversation) ? (
           <NavigationItem
             multiline
-            aria-label={`Open message from ${sender}`}
+            icon={avatarSlot}
+            aria-label={`${open ? "Open message" : "Open conversation"} from ${sender}${context ? ` in ${context}` : ""}`}
             aria-describedby={[
               preview && `${id}-preview`,
               note && `${id}-note`,
@@ -670,10 +693,13 @@ function ReminderRow({
               .filter(Boolean)
               .join(" ")}
             label={body}
-            onClick={open}
+            onClick={open ?? openConversation}
           />
         ) : (
-          <div className={styles.static}>{body}</div>
+          <div className={styles.static}>
+            {avatarSlot}
+            {body}
+          </div>
         )}
         <span className={styles.rowActions}>
           {showLabel && (
@@ -766,21 +792,6 @@ function ReminderRow({
               )}
             </MenuPopup>
           </MenuRoot>
-          {openConversation ? (
-            <IconButton
-              variant="avatar"
-              aria-label={`Open conversation: ${context ?? sender}`}
-              title={`Open conversation${context ? ` · ${context}` : ""}`}
-              icon={avatar}
-              onClick={openConversation}
-            />
-          ) : (
-            <Tooltip content={[sender, context].filter(Boolean).join(" · ")}>
-              <span className={styles.avatar} role="img" aria-label={sender}>
-                {avatar}
-              </span>
-            </Tooltip>
-          )}
           <MenuRoot>
             <MenuTrigger
               render={
@@ -805,7 +816,15 @@ function ReminderRow({
                   Open message
                 </MenuItem>
               )}
-              {open && <MenuSeparator />}
+              {openConversation && (
+                <MenuItem onClick={openConversation}>
+                  <MenuIcon>
+                    <ChatCircleIcon size={16} />
+                  </MenuIcon>
+                  Open conversation
+                </MenuItem>
+              )}
+              {(open ?? openConversation) && <MenuSeparator />}
               {pending ? (
                 <MenuItem
                   disabled={busy}

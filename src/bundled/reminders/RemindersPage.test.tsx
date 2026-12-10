@@ -86,7 +86,8 @@ it.each([
   expect(row).not.toHaveTextContent("Rosebud");
 });
 
-it("lists done and dismissed items newest first under Completed", () => {
+it("lists done and dismissed items newest first under Completed", async () => {
+  const user = userEvent.setup();
   const state = {
     status: "ready" as const,
     reminders: [
@@ -120,8 +121,9 @@ it("lists done and dismissed items newest first under Completed", () => {
     />,
   );
   const overdue = screen.getByRole("region", { name: "Due now" });
-  expect(within(overdue).queryByText("Ada")).toBeNull();
-  expect(within(overdue).queryByText("#general")).toBeNull();
+  // Like Activity, the row names the author and the conversation.
+  expect(within(overdue).getByText("Ada")).toBeVisible();
+  expect(within(overdue).getByText("#general")).toBeVisible();
   expect(
     within(overdue).getByRole("button", { name: "More actions: Ada" }),
   ).toBeVisible();
@@ -137,7 +139,9 @@ it("lists done and dismissed items newest first under Completed", () => {
   );
   // The row's open action still conveys what the reminder is and when.
   expect(
-    within(overdue).getByRole("button", { name: "Open message from Ada" }),
+    within(overdue).getByRole("button", {
+      name: "Open message from Ada in #general",
+    }),
   ).toHaveAccessibleDescription("overdue item Overdue · 1 minute ago");
   expect(screen.queryByText("newer done")).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: "Completed 3" }));
@@ -155,24 +159,26 @@ it("lists done and dismissed items newest first under Completed", () => {
       .getAllByRole("button")
       .map((button) => button.getAttribute("aria-label")),
   ).toEqual([
-    "Open message from Ada",
+    "Open message from Ada in #general",
     "No label, change label: Ada",
     "Remind me again: Ada",
-    "Open conversation: #general",
     "More actions: Ada",
   ]);
   fireEvent.click(
     within(rows[1] as HTMLElement).getByRole("button", {
-      name: "Open message from Ada",
+      name: "Open message from Ada in #general",
     }),
   );
   expect(open).toHaveBeenCalledWith(
     expect.objectContaining({ messageId: "newer done-message" }),
   );
-  fireEvent.click(
+  await user.click(
     within(rows[1] as HTMLElement).getByRole("button", {
-      name: "Open conversation: #general",
+      name: "More actions: Ada",
     }),
+  );
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Open conversation" }),
   );
   expect(open).toHaveBeenLastCalledWith({
     version: 1,
@@ -449,7 +455,9 @@ it("renders a reminder due past JavaScript's Date range without its due label", 
   const row = screen.getByRole("listitem");
   expect(within(row).getByText("far future")).toBeVisible();
   expect(
-    within(row).getByRole("button", { name: "Open message from Ada" }),
+    within(row).getByRole("button", {
+      name: "Open message from Ada in #general",
+    }),
   ).toHaveAccessibleDescription("far future");
 });
 

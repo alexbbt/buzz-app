@@ -15,6 +15,22 @@
   padding: 0 var(--space-panel-inset);
 }
 
+/* Activity's filter bar: its first tab's text starts under the header's icon. */
+.toolbar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  min-height: var(--size-panel-header);
+  padding-inline: calc(var(--space-1) + var(--space-2));
+  border-bottom: 1px solid var(--border-standard);
+}
+
+/* The panel tab strip insets its tabs by the focus ring's room. */
+.typeTabs {
+  min-width: 0;
+  margin-inline: calc(var(--space-1) * -1);
+}
+
 .sections {
   position: relative;
   display: flex;
@@ -24,9 +40,7 @@
   min-height: 0;
   overflow-y: auto;
   width: 100%;
-  max-width: 60rem;
-  margin-inline: auto;
-  padding: var(--space-6) var(--space-panel-inset);
+  padding: var(--space-4) var(--space-panel-inset) var(--space-6);
   container-name: reminders-list;
   container-type: inline-size;
 }
@@ -81,11 +95,6 @@
   gap: var(--space-1);
 }
 
-.avatar {
-  display: inline-flex;
-  align-items: center;
-}
-
 /* Keep the actions from consuming the label in a narrow pane. */
 @container reminders-list (max-width: 30rem) {
   .rowSurface {
@@ -104,15 +113,6 @@
   gap: var(--space-row-gap);
   min-width: 0;
   padding: var(--space-1) var(--space-control-inset);
-}
-
-.content {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-  white-space: normal;
-  padding-block: var(--space-1);
 }
 
 .due {
@@ -135,10 +135,9 @@
 }
 
 /* Only a message preview clamps: the row opens the full message. Notes have
-   nowhere else to be read, so they always wrap in full. Three lines at most
-   65 characters wide show about 45 words. */
+   nowhere else to be read, so they always wrap in full. Three lines show
+   about 45 words. */
 .preview[data-message] {
-  max-width: 65ch;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
