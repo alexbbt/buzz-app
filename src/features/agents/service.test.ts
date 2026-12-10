@@ -122,7 +122,7 @@ import {
   readInterrupted,
   writeInterrupted,
 } from "./interrupted";
-import { AUTO_RESUME_KEY, AUTO_RESUMED_KEY } from "./auto-resume";
+import { AUTO_RESUME_KEY, AUTO_RESUMED_PREFIX } from "./auto-resume";
 import { saveOwnerSections } from "./prompt-sections";
 import { startingFolder } from "./conversation-folders";
 import { memoryStorage } from "./test-fakes";
@@ -12155,6 +12155,143 @@ describe("a turn closing or reloading the app stopped", () => {
       }
     });
 
+    it("asks once a few tries could not confirm a turn's channel", async () => {
+      const asked = ownerMessage("saved", "Echo, go on", nowSeconds(), [
+        ["p", bot],
+      ]);
+      const storage = auto(memoryStorage());
+      await writeInterrupted(storage, bot, { [asked.id]: "saved" });
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.useFakeTimers();
+      try {
+        const app = await setup({
+          storage,
+          identities: [echo],
+          resumes: true,
+          history: [],
+          extend: ({ session }) => {
+            const resolve = session.channels.resolve;
+            if (!resolve) throw new Error("No channel resolve");
+            // As for a channel the owner was removed from.
+            vi.mocked(resolve).mockRejectedValue(new Error("Denied"));
+          },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(app.service.snapshot().interrupted).toEqual([]);
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        expect(names(app.service.snapshot().interrupted)).toEqual(["Echo"]);
+        expect(app.run).not.toHaveBeenCalled();
+        expect(readInterrupted(app.storage)).toEqual({
+          [bot]: { [asked.id]: "saved" },
+        });
+      } finally {
+        vi.useRealTimers();
+        warn.mockRestore();
+      }
+    });
+
+    it("asks when the owner turned it off in another copy since this one started", async () => {
+      const asked = mention();
+      const local = auto(await stopped(asked));
+      const saved = reopen(local);
+      saved.removeItem(AUTO_RESUME_KEY);
+      const storage: AgentStore = {
+        keys: local.keys,
+        get: local.get,
+        set: local.set,
+        add: local.add,
+        read: saved.read,
+        scan: saved.scan,
+      };
+      const app = await setup({
+        storage,
+        identities: [echo],
+        resumes: true,
+        history: [asked],
+      });
+      await vi.waitFor(() =>
+        expect(names(app.service.snapshot().interrupted)).toEqual(["Echo"]),
+      );
+      await settle();
+      expect(app.run).not.toHaveBeenCalled();
+    });
+
+    it("holds no follow-ups for an agent that asks, in a chat nothing resumed in", async () => {
+      const asked = mention();
+      const other = ownerMessage("elsewhere", "Birch, go on", nowSeconds(), [
+        ["p", sibling],
+      ]);
+      const storage = auto(memoryStorage());
+      await writeInterrupted(storage, bot, { [asked.id]: channel });
+      await writeInterrupted(storage, sibling, { [other.id]: "elsewhere" });
+      storage.setItem(
+        `${AUTO_RESUMED_PREFIX}${sibling}`,
+        JSON.stringify([other.id]),
+      );
+      const birch = { ...echo, pubkey: sibling, name: "Birch" };
+      let resume!: MockInstance<
+        ReturnType<typeof followUpQueue>["resumeAfter"]
+      >;
+      const app = await setup({
+        storage,
+        identities: [echo, birch],
+        resumes: true,
+        history: [asked, other],
+        answer: ({ workingUntil }) => workingUntil(working()),
+        extend: ({ session }) => {
+          resume = vi.spyOn(followUpQueue(session), "resumeAfter");
+        },
+      });
+      await vi.waitFor(() => expect(app.run).toHaveBeenCalledOnce());
+      await vi.waitFor(() =>
+        expect(names(app.service.snapshot().interrupted)).toEqual(["Birch"]),
+      );
+      expect(resume.mock.calls.map(([agent]) => agent)).not.toContain(sibling);
+      resume.mockRestore();
+    });
+
+    it("lets held follow-ups go when another copy takes over the agent that asks", async () => {
+      const asked = mention();
+      const other = ownerMessage(channel, "Birch, go on", nowSeconds(), [
+        ["p", sibling],
+      ]);
+      const storage = auto(memoryStorage());
+      await writeInterrupted(storage, bot, { [asked.id]: channel });
+      await writeInterrupted(storage, sibling, { [other.id]: channel });
+      storage.setItem(
+        `${AUTO_RESUMED_PREFIX}${sibling}`,
+        JSON.stringify([other.id]),
+      );
+      const birch = { ...echo, pubkey: sibling, name: "Birch" };
+      let pause!: MockInstance<ReturnType<typeof followUpQueue>["pauseAfter"]>;
+      vi.useFakeTimers();
+      try {
+        const app = await setup({
+          storage,
+          identities: [echo, birch],
+          resumes: true,
+          history: [asked, other],
+          answer: ({ workingUntil }) => workingUntil(working()),
+          extend: ({ session }) => {
+            pause = vi.spyOn(followUpQueue(session), "pauseAfter");
+          },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(names(app.service.snapshot().interrupted)).toEqual(["Birch"]);
+        expect(pause.mock.calls.map(([agent]) => agent)).not.toContain(sibling);
+        // Another copy holds Birch from the next claim on.
+        app.native.claim.mockImplementation(
+          async (pubkey: string) => pubkey !== sibling,
+        );
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(app.service.snapshot().interrupted).toEqual([]);
+        expect(pause).toHaveBeenCalledWith(sibling, { [other.id]: channel });
+        pause.mockRestore();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("holds follow-ups for an agent that asks, while another in the chat resumes", async () => {
       const asked = mention();
       const other = ownerMessage(channel, "Birch, go on", nowSeconds(), [
@@ -12164,7 +12301,10 @@ describe("a turn closing or reloading the app stopped", () => {
       await writeInterrupted(storage, bot, { [asked.id]: channel });
       await writeInterrupted(storage, sibling, { [other.id]: channel });
       // Birch's turn was resumed this way before, and the app stopped again.
-      storage.setItem(AUTO_RESUMED_KEY, JSON.stringify([other.id]));
+      storage.setItem(
+        `${AUTO_RESUMED_PREFIX}${sibling}`,
+        JSON.stringify([other.id]),
+      );
       const birch = { ...echo, pubkey: sibling, name: "Birch" };
       let resume!: MockInstance<
         ReturnType<typeof followUpQueue>["resumeAfter"]

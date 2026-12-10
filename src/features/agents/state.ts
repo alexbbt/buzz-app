@@ -13,7 +13,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { CONFIG_STORAGE_KEY } from "./agent-config";
 import { CATCH_UP_KEY, CATCH_UP_PREFIX } from "./catch-up";
 import { INTERRUPTED_PREFIX } from "./interrupted";
-import { AUTO_RESUME_KEY, AUTO_RESUMED_KEY } from "./auto-resume";
+import { AUTO_RESUME_KEY, AUTO_RESUMED_PREFIX } from "./auto-resume";
 import { CONVERSATION_SECTIONS_PREFIX } from "./conversation-sections";
 import { PROMPT_SECTIONS_KEY } from "./prompt-sections";
 import { PROMPTS_PREFIX } from "./session-prompts";
@@ -43,7 +43,7 @@ export function isAgentKey(key: string) {
     key.startsWith(INTERRUPTED_PREFIX) ||
     // Whether those resume without asking, and which did.
     key === AUTO_RESUME_KEY ||
-    key === AUTO_RESUMED_KEY ||
+    key.startsWith(AUTO_RESUMED_PREFIX) ||
     key.startsWith(RECORD_PREFIX) ||
     key.startsWith("buzz.agent.execution.v1:") ||
     key.startsWith("buzz.agents.session-admission.v1:") ||

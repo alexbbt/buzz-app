@@ -262,6 +262,9 @@ const WAITING_LIMIT = 512;
 const WAITING_BYTES = 4 * 1024 * 1024;
 /** How long a failed catch-up waits before it is tried again. */
 const CATCH_UP_RETRY_MS = 30_000;
+/** Failed reads after which turns resuming without the owner's click ask
+ * the owner instead. */
+const AUTO_RESUME_TRIES = 3;
 /** Failure waits grow to four minutes, plus up to 25% jitter: five minutes. */
 const CATCH_UP_RETRY_BASE_MAX_MS = 240_000;
 /** How often a stream live does not cover is read again, and how many
@@ -691,10 +694,11 @@ export type RunnerHost = RunnerHandleHost & {
     channels: readonly string[],
     signal: AbortSignal,
   ): Promise<boolean>;
+  /** False when the agent's session is gone, so nothing was released. */
   abandonFollowUps?(
     agent: Agent,
     turns: Readonly<Record<string, string>>,
-  ): void;
+  ): boolean | undefined;
   /** Every saved record, whose watches' catch-up progress is kept. */
   records(): readonly AgentRecord[];
   /** Catch-up progress, as saved. */
@@ -941,6 +945,14 @@ export class AgentRunners {
    * whose sender can no longer direct the agent, or that is old, is left for
    * the owner to answer. */
   private readonly automatic = new Set<string>();
+  /** Failed automatic tries of each agent, until it settles or asks. */
+  private readonly autoTries = new Map<string, number>();
+  /** Automatic agents a try already gave turns to, and ones a try left
+   * turns for the owner, until the agent settles. */
+  private readonly autoKept = new Set<string>();
+  private readonly autoAsked = new Set<string>();
+  /** Agents whose follow-ups wait for their stopped turns, as given then. */
+  private readonly followUpHolds = new Map<string, Agent>();
   private workingNow = false;
   private readonly workingListeners = new Set<() => void>();
   constructor(private readonly host: RunnerHost) {
@@ -992,13 +1004,32 @@ export class AgentRunners {
   /** Follow-ups queued in the chats of `keys`' stopped turns wait for those
    * turns, until each settles or is forgotten: seeded for every agent of one
    * decision before any reads. */
-  holdFollowUps(keys: readonly AgentKey[]) {
+  holdFollowUps(keys: readonly AgentKey[], chats?: ReadonlySet<string>) {
     for (const key of keys) {
       const agent = this.host.agent(key);
-      const turns = this.left[key];
-      if (agent && turns && this.runners.get(key)?.type?.resumes)
-        this.host.resumeFollowUps?.(agent, interruptedChannels(turns));
+      const turns = Object.fromEntries(
+        Object.entries(interruptedChannels(this.left[key])).filter(
+          ([, channel]) => !chats || chats.has(channel),
+        ),
+      );
+      if (!agent || !Object.keys(turns).length) continue;
+      if (!this.runners.get(key)?.type?.resumes) continue;
+      this.followUpHolds.set(key, agent);
+      this.host.resumeFollowUps?.(agent, turns);
     }
+  }
+  /** Lets follow-ups go that waited for `key`'s turns still unanswered, as
+   * this copy will not resume or forget them: the agent is gone, or another
+   * copy holds it now. */
+  private releaseFollowUps(key: AgentKey) {
+    const agent = this.followUpHolds.get(key);
+    const turns = this.left[key];
+    if (!agent) return;
+    if (
+      !turns ||
+      this.host.abandonFollowUps?.(agent, interruptedChannels(turns)) !== false
+    )
+      this.followUpHolds.delete(key);
   }
   /** Forgets the turns the app left `keys` working on last time. */
   dismissInterrupted(keys: readonly AgentKey[]) {
@@ -1579,6 +1610,7 @@ export class AgentRunners {
     return !!pass && !pass.done && !pass.failedAt;
   }
   private retire(runner: Runner) {
+    this.releaseFollowUps(runner.key);
     for (const lane of PASSES) {
       const key = passKey(runner.key, lane);
       this.passes.get(key)?.controller.abort();
@@ -2257,8 +2289,18 @@ export class AgentRunners {
     };
     void read().then(
       ({ events, retry }) => {
+        // Without the owner's click, a few failed tries ask instead: a
+        // channel may never be confirmed, as when the owner left it.
+        const tries =
+          automatic && retry.length
+            ? (this.autoTries.get(runner.key) ?? 0) + 1
+            : 0;
+        const giveUp = tries >= AUTO_RESUME_TRIES;
+        if (tries && !giveUp) this.autoTries.set(runner.key, tries);
+        else this.autoTries.delete(runner.key);
+        const settled = !retry.length || giveUp;
         // Turns a failed read left back off until a try finds them all.
-        if (!retry.length) this.resumeRetries.delete(runner.key);
+        if (settled) this.resumeRetries.delete(runner.key);
         else {
           const delay = Math.min(
             (this.resumeRetries.get(runner.key)?.delay ??
@@ -2298,10 +2340,11 @@ export class AgentRunners {
               back.map((id) => [id, left[id] ?? ""]),
             ),
           };
+        if (asks.size) this.autoAsked.add(runner.key);
         // Once nothing is left to read, the notice asks about them.
-        if (!retry.length) {
+        if (settled) {
           this.automatic.delete(runner.key);
-          if (asks.size) {
+          if (back.length) {
             this.resuming.delete(runner.key);
             this.host.interrupted.changed();
           }
@@ -2327,9 +2370,18 @@ export class AgentRunners {
           });
           if (queued) kept.add(event.id);
         }
-        // One that still asks shows only in that notice.
-        if (automatic && kept.size && !asks.size)
-          this.host.interrupted.resumed?.(runner.key);
+        if (automatic && kept.size) this.autoKept.add(runner.key);
+        // Said once it settles; one that still asks shows only in that notice.
+        if (automatic && settled) {
+          if (
+            this.autoKept.has(runner.key) &&
+            !this.autoAsked.has(runner.key) &&
+            !back.length
+          )
+            this.host.interrupted.resumed?.(runner.key);
+          this.autoKept.delete(runner.key);
+          this.autoAsked.delete(runner.key);
+        }
         const forgotten = Object.fromEntries(
           Object.entries(channels).filter(
             ([id]) => !kept.has(id) && !back.includes(id),
@@ -4758,6 +4810,7 @@ export class AgentRunners {
     runner.mayHold = held;
     runner.asked = true;
     this.heldChanged(runner, before);
+    if (!this.runs(runner.key)) this.releaseFollowUps(runner.key);
     if (before !== this.runs(runner.key)) this.host.ownershipChanged?.();
     return held;
   }

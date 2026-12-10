@@ -1,6 +1,6 @@
 // Settings → Agent setup → Agent behavior: whether agents the app stopped by
 // closing or reloading carry on at the next start without asking.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "../../shared/design-system/ui/Button";
 import { SwitchPreferenceRow } from "../../shared/design-system/ui/SwitchPreferenceRow";
 import { ToastNotice } from "../../shared/design-system/ui/Toast";
@@ -16,10 +16,14 @@ export function AutoResumePreference({
 }) {
   const [checked, setChecked] = useState(() => autoResumes(store));
   const [failed, setFailed] = useState<boolean | null>(null);
+  /** Counts changes, so only the latest one's failure is shown. */
+  const latest = useRef(0);
   const change = (on: boolean) => {
+    const request = ++latest.current;
     setChecked(on);
     setFailed(null);
     setAutoResumes(store, on).catch(() => {
+      if (request !== latest.current) return;
       // The store holds the saved value again.
       setChecked(autoResumes(store));
       setFailed(on);

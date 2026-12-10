@@ -153,6 +153,46 @@ it("resumes interrupted agents without asking only once chosen, kept in the agen
   expect(autoResumes(storage)).toBe(false);
 });
 
+it("shows only the latest auto-resume choice's failure", async () => {
+  const user = userEvent.setup();
+  const local = localStore();
+  let refuse!: () => void;
+  const storage = {
+    ...local,
+    set: vi.fn(async (key: string, value: string | null) => {
+      if (value === "on") {
+        // The first choice is refused only after the second is saved.
+        await new Promise<void>((_, reject) => {
+          refuse = () => reject(new Error("refused"));
+        });
+      }
+      await local.set(key, value);
+    }),
+  };
+  const types: never[] = [];
+  const snapshot = { status: "ready", running: [] };
+  const agents = {
+    subscribe: () => () => {},
+    types: () => types,
+    snapshot: () => snapshot,
+    storage,
+  } as unknown as Agents;
+  render(<AgentSettings keepAwakeAvailable={false} agents={agents} active />, {
+    wrapper: ToastProvider,
+  });
+  const name = "Resume interrupted agents automatically";
+  await user.click(screen.getByRole("switch", { name }));
+  await user.click(screen.getByRole("switch", { name }));
+  await act(async () => {
+    refuse();
+    await Promise.resolve();
+  });
+  expect(screen.getByRole("switch", { name })).not.toBeChecked();
+  // A toast shows a moment after it is posted.
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(screen.queryByText("Agent preference wasn’t saved")).toBeNull();
+});
+
 it("says when the Mac can't be kept awake and retries the same choice", async () => {
   const user = userEvent.setup();
   vi.spyOn(console, "warn").mockImplementation(() => {});
