@@ -739,6 +739,62 @@ describe("a first hosted agent", () => {
     },
   );
 
+  it("keeps the provider welcome retryable when the greeted DM can't be saved", async () => {
+    const f = await hostedFirst();
+    const greetedDM = "44444444-4444-4444-8444-444444444444";
+    f.addDM(pollen, greetedDM, [["created_at", "1600000000"]]);
+    f.addDM(pollen, pollenDM, [["created_at", "1700000000"]]);
+    f.enqueue.mockResolvedValue({
+      agent: pollen,
+      channel: greetedDM,
+      state: "sent",
+    });
+    const set = Storage.prototype.setItem;
+    const full = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(function (this: Storage, key, value) {
+        if (key.includes("bestie-owner-welcome")) throw new Error("full");
+        return set.call(this, key, value);
+      });
+    f.mount();
+    await waitFor(() => expect(f.enqueue).toHaveBeenCalledOnce());
+    await screen.findByRole("textbox", { name: "Message Pollen" });
+    expect(readView(f.scope, welcomed, null)).toBeNull();
+    cleanup();
+    full.mockRestore();
+    f.mount();
+    await waitFor(() => expect(f.enqueue).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(readView(f.scope, welcomed, null)).toBe(greetedDM),
+    );
+  });
+
+  it("asks the provider again for the DM Bestie shows after the first one changed, not only for the one it first showed", async () => {
+    const f = await hostedFirst();
+    const second = "44444444-4444-4444-8444-444444444444";
+    f.addDM(pollen, pollenDM, [["created_at", "1700000000"]]);
+    f.addDM(pollen, second, [["created_at", "1600000000"]]);
+    f.enqueue.mockRejectedValueOnce(new Error("timed out"));
+    f.mount();
+    await waitFor(() => expect(f.enqueue).toHaveBeenCalledOnce());
+    await screen.findByRole("textbox", { name: "Message Pollen" });
+    cleanup();
+    const list = f.session.channels.list();
+    f.setChannelList({
+      ...list,
+      channels: list.channels.map((channel) =>
+        channel.id === pollenDM ? { ...channel, archived: true } : channel,
+      ),
+    });
+    f.mount();
+    await waitFor(() =>
+      expect(f.enqueue).toHaveBeenLastCalledWith(
+        expect.objectContaining({ pubkey: pollen, channel: second }),
+      ),
+    );
+    expect(f.enqueue).toHaveBeenCalledTimes(2);
+  });
+
   it("revalidates a receipt from before claimed DMs were verified, greeting once", async () => {
     const f = await hostedFirst();
     const greetedDM = "44444444-4444-4444-8444-444444444444";

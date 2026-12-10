@@ -11,12 +11,13 @@ export function welcomedChat(scope: string, agent: string) {
   return typeof channel === "string" ? channel : undefined;
 }
 
+/** Whether the greeted DM was saved. */
 export function rememberWelcomedChat(
   scope: string,
   agent: string,
   channel: string,
 ) {
-  writeView(scope, welcomedKey(agent), channel);
+  return writeView(scope, welcomedKey(agent), channel);
 }
 
 export function useWelcomedChat(

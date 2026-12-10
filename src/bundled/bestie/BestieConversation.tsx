@@ -129,7 +129,7 @@ export function BestieConversation({
     scope,
     community,
     agent: agent.pubkey,
-    channel: welcome && !channel.cached ? channel.id : undefined,
+    channel: channel.cached ? undefined : channel.id,
     welcome: provider,
   });
   const settingsTrigger = useRef<HTMLButtonElement>(null);

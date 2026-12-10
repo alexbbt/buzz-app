@@ -57,7 +57,9 @@ export function holdBestie(
 }
 
 /** Once the first hosted agent's verified DM `channel` is open, asks its
- * provider to greet the owner there, until this device has converged: the
+ * provider to greet the owner there, whichever DM Bestie shows meanwhile, until
+ * this device has converged (the greeted DM saved, which later visits then
+ * leave alone): the
  * claim names this agent in a DM verified here, which Bestie then shows, or
  * names another agent, or the provider names the owner's first agent from
  * another device, and that agent is saved as Bestie instead. A failure, or a
@@ -81,7 +83,7 @@ export function useOwnerWelcome({
   useEffect(() => {
     if (!welcome || !channel || !community) return;
     const id = JSON.stringify([scope, agent, channel]);
-    if (attempted.has(id) || welcomedChat(scope, agent) === channel) return;
+    if (attempted.has(id) || welcomedChat(scope, agent) !== undefined) return;
     attempted.add(id);
     // A greeting can arrive even when its answer is lost, and rename it.
     followProviderName(scope, agent);
@@ -125,7 +127,8 @@ export function useOwnerWelcome({
           )?.id !== greeted
         )
           throw new Error("The greeted DM isn't available here yet.");
-        rememberWelcomedChat(scope, agent, greeted);
+        if (!rememberWelcomedChat(scope, agent, greeted))
+          throw new Error("The greeted DM couldn't be saved.");
         return;
       }
       followProviderName(scope, claimed);
@@ -135,7 +138,8 @@ export function useOwnerWelcome({
       if (!unchanged()) throw new Error("The Bestie changed.");
       // Not greeted yet, so its own DM asks for the greeting.
       if (unclaimed) rememberFirstAgent(scope, claimed);
-      if (claimedChat) rememberWelcomedChat(scope, claimed, claimedChat);
+      if (claimedChat && !rememberWelcomedChat(scope, claimed, claimedChat))
+        throw new Error("The greeted DM couldn't be saved.");
       await chooseDefaultAgent(session, scope, claimed);
       forgetFirstAgent(scope, agent);
     })().catch(() => attempted.delete(id));
