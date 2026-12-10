@@ -479,6 +479,13 @@ export function AgentCreateDialog({
   // The provider named an agent from another device and no one took it on, so
   // creating again would only make a second agent.
   const [existing, setExisting] = useState(false);
+  // What a first agent's creation checks before it sends a request late.
+  const wanted = useRef<AbortController>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    wanted.current = controller;
+    return () => controller.abort();
+  }, []);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [configurationReady, setConfigurationReady] = useState(false);
   const avatarRef = useRef<AvatarPrepare>(null);
@@ -693,6 +700,9 @@ export function AgentCreateDialog({
         name: name.trim(),
         ...(picture ? { picture } : {}),
         ...(firstAgent && type.remote ? { firstAgent } : {}),
+        ...(firstAgent && type.remote && wanted.current
+          ? { signal: wanted.current.signal }
+          : {}),
         ...(settings
           ? { config: settings.config }
           : config !== undefined

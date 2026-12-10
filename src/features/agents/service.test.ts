@@ -16543,6 +16543,93 @@ describe("first-agent adoption", () => {
     expect(remote.activate).toHaveBeenCalledTimes(1);
   });
 
+  describe("after recovering an ordinary creation of the same name", () => {
+    const lost = "d".repeat(64);
+    const entries = (storage: ReturnType<typeof memoryStorage>) =>
+      JSON.parse(storage.getItem("buzz.agents.unfinished.v1") ?? "{}").agents;
+    const start = async (claim?: string) => {
+      const storage = memoryStorage();
+      const h = await setup({ storage });
+      const { type, remote } = cloud();
+      const recover = vi.fn(async () => ({ pubkey: lost }));
+      const claimed = vi.fn(async () =>
+        claim ? { agent: claim, channel: "dm", state: "queued" } : undefined,
+      );
+      Object.assign(remote, { recover, welcome: { claim: claimed } });
+      h.plugin.agents.register(type);
+      return { ...h, remote, recover, storage };
+    };
+    const first = (
+      h: Awaited<ReturnType<typeof start>>,
+      signal?: AbortSignal,
+    ) =>
+      h.service.create({
+        type: "example/cloud",
+        name: "My agent",
+        firstAgent: true,
+        ...(signal ? { signal } : {}),
+      });
+
+    it("keeps it as an unfinished ordinary agent, then sends the first agent's request", async () => {
+      const h = await start();
+      h.remote.activate.mockRejectedValueOnce(new Error("offline"));
+      await expect(first(h)).rejects.toThrow("offline");
+      expect(h.service.find(lost)).toMatchObject({
+        place: "hosted",
+        unfinished: true,
+        name: "My agent",
+      });
+      expect(h.remote.provision).toHaveBeenCalledWith(
+        expect.objectContaining({ firstAgent: true }),
+      );
+      expect(entries(h.storage)).toEqual([
+        expect.not.objectContaining({ firstAgent: true }),
+        expect.objectContaining({ pubkey: hostedKey, firstAgent: true }),
+      ]);
+    });
+
+    it("sends the first agent's request again on a retry, not finishing the recovered agent instead", async () => {
+      const h = await start();
+      h.remote.provision.mockRejectedValueOnce(new Error("offline"));
+      await expect(first(h)).rejects.toThrow("offline");
+      await first(h);
+      expect(h.remote.provision).toHaveBeenCalledTimes(2);
+      expect(h.remote.provision).toHaveBeenLastCalledWith(
+        expect.objectContaining({ firstAgent: true }),
+      );
+      expect(h.service.find(lost)?.unfinished).toBe(true);
+    });
+
+    it("converges on the first agent another device won, leaving the recovered one to finish", async () => {
+      const h = await start(winner);
+      await expect(first(h)).rejects.toMatchObject({ pubkey: winner });
+      expect(h.remote.provision).not.toHaveBeenCalled();
+      expect(h.service.find(lost)?.unfinished).toBe(true);
+      const again = await start();
+      again.remote.provision.mockRejectedValueOnce(
+        new AdoptExistingAgent(winner),
+      );
+      await expect(first(again)).rejects.toMatchObject({ pubkey: winner });
+      expect(again.service.find(lost)?.unfinished).toBe(true);
+    });
+
+    it("sends no first-agent request once it is no longer wanted, leaving its intent for later", async () => {
+      const cancelled = await start();
+      const stop = new AbortController();
+      cancelled.recover.mockImplementationOnce(async () => {
+        stop.abort();
+        return { pubkey: lost };
+      });
+      await expect(first(cancelled, stop.signal)).rejects.toThrow();
+      expect(cancelled.remote.provision).not.toHaveBeenCalled();
+      expect(cancelled.service.find(lost)?.unfinished).toBe(true);
+      const chosen = await start();
+      chosen.choosable.push(winner);
+      await expect(first(chosen)).rejects.toThrow();
+      expect(chosen.remote.provision).not.toHaveBeenCalled();
+    });
+  });
+
   describe("resuming a first agent's setup", () => {
     const fresh = "7".repeat(64);
     const unfinished = async (storage = memoryStorage()) => {

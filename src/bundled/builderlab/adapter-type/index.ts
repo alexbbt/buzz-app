@@ -15,6 +15,7 @@ import type { RelayData } from "../../../features/relay/service";
 import type { AgentClient } from "../agents/client";
 import {
   clearRegistration,
+  pendingOrdinary,
   registrationExpired,
   type RegistrationIntent,
 } from "../agents/registration";
@@ -197,6 +198,25 @@ export function builderlabType(
             ({ pubkey, id }, intent) => remember(pubkey, id, intent, first),
             picture,
             first,
+          );
+          return {
+            pubkey: agent.pubkey,
+            ...(agent.picture ? { picture: agent.picture } : {}),
+          };
+        }),
+      recover: ({ name, signal }) =>
+        pinned(signal, async (signal) => {
+          await session.ensureSignedIn(signal);
+          const { target, subject } = scope();
+          const pending = pendingOrdinary(target, subject, name.trim());
+          if (!pending) return undefined;
+          const agent = await client.register(
+            name,
+            signal,
+            ({ pubkey, id }, intent) => remember(pubkey, id, intent),
+            undefined,
+            undefined,
+            pending,
           );
           return {
             pubkey: agent.pubkey,

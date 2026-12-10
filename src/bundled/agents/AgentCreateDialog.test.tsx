@@ -2346,7 +2346,10 @@ it("marks only a hosted creation as the first agent, and hands an adopted agent 
   );
   expect(adopted.onCreated).not.toHaveBeenCalled();
   expect(within(adopted.dialog).queryByRole("alert")).not.toBeInTheDocument();
+  const wanted = adopted.agents.create.mock.calls[0]?.[0].signal;
+  expect(wanted.aborted).toBe(false);
   cleanup();
+  expect(wanted.aborted).toBe(true);
   const local = setup([localType], undefined, undefined, undefined, undefined, {
     onAdopted,
   });

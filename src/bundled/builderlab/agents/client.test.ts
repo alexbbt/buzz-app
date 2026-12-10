@@ -759,25 +759,6 @@ it("recovers a first agent whose response was lost when the same name is created
   expect(body(h, 1)).toEqual(body(h, 0));
   expect(h.retain).toHaveBeenCalledOnce();
 });
-it("replays a pending ordinary creation instead of starting a first agent's request for the same name", async () => {
-  const h = await fixture();
-  vi.mocked(h.host.request).mockRejectedValueOnce(new Error("offline"));
-  await expect(h.client.register("Helper", h.signal, h.retain)).rejects.toThrow(
-    "Retry the same name",
-  );
-  vi.mocked(h.host.request).mockResolvedValue(
-    response({
-      status: 1,
-      agent_id: row.agent_id,
-      agent_pubkey: row.agent_pubkey,
-    }),
-  );
-  await h.client.register("Helper", h.signal, h.retain, undefined, {
-    community,
-  });
-  expect(body(h, 1)).toEqual(body(h, 0));
-  expect(h.retain).toHaveBeenCalledOnce();
-});
 it.each([
   ["number", 7],
   ["name", "REGISTER_AGENT_STATUS_USE_EXISTING"],

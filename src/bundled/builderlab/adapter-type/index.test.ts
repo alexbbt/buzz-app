@@ -165,6 +165,21 @@ it("reserves a first agent for its community, and adopts the winner without conf
   ).toEqual(["register-agent", "attest-agent"]);
 });
 
+it("recovers an ordinary creation whose response was lost with its original key, and asks nothing when none is pending", async () => {
+  const h = await fixture();
+  const recover = { name: "Helper", ...removal };
+  expect(await h.remote.recover?.(recover)).toBeUndefined();
+  expect(h.request).not.toHaveBeenCalled();
+  h.request.mockRejectedValueOnce(new Error("offline"));
+  await expect(h.remote.provision(provision)).rejects.toThrow(
+    "Retry the same name",
+  );
+  h.request.mockResolvedValue(response(registration));
+  expect(await h.remote.recover?.(recover)).toEqual({ pubkey });
+  expect(h.bodies()[1]).toEqual(h.bodies()[0]);
+  expect(h.bodies()[1]).not.toHaveProperty("first_agent");
+});
+
 const other = "cd".repeat(32);
 const fresh = "12".repeat(32);
 

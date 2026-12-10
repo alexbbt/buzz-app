@@ -133,7 +133,11 @@ import {
   type AgentReads,
 } from "./reads";
 import { providerNamed, subscribeProviderNamed } from "./provider-name";
-import { adoption, AgentNotFound } from "./adopt-existing-agent";
+import {
+  AdoptExistingAgent,
+  adoption,
+  AgentNotFound,
+} from "./adopt-existing-agent";
 import { type CancelTurnStatus, ControlUnanswered } from "./agent-control";
 import { AgentInbox } from "./inbox";
 import { createToolOperation, type AgentToolProvider } from "./tool-operation";
@@ -393,6 +397,8 @@ const serializable = (value: unknown) => {
 };
 /** Bounds one cleanup attempt, whose relay steps otherwise wait on the outbox. */
 const CLEANUP_TIMEOUT_MS = 60_000;
+/** How long a first agent's check for one already claimed may take. */
+const CLAIM_TIMEOUT_MS = 10_000;
 /** How long this device's own relay attention writes show before a set
  * from the relay must show them. */
 const WRITTEN_MS = 60_000;
@@ -3241,6 +3247,7 @@ export class AgentsService extends Service implements Agents {
     config,
     community,
     firstAgent,
+    signal,
   }: NewAgent) {
     if (!name.trim()) throw new Error("Name the agent");
     // Checked against the store, not a rendered prop; every write below
@@ -3259,6 +3266,7 @@ export class AgentsService extends Service implements Agents {
       const pending = this.unfinished.find(
         (setup) =>
           setup.type === type &&
+          (!firstAgent || setup.firstAgent) &&
           setup.name === name.trim() &&
           setup.relay === wssOrigin(binding.origin) &&
           setup.owner === binding.viewer,
@@ -3285,6 +3293,7 @@ export class AgentsService extends Service implements Agents {
         listed,
         config,
         firstAgent,
+        signal,
       );
     }
     return this.add(
@@ -3708,9 +3717,12 @@ export class AgentsService extends Service implements Agents {
     picture: string | undefined,
     config?: unknown,
     firstAgent?: true,
+    wanted?: AbortSignal,
   ) {
     const binding = this.selectedBinding();
     const community = wssOrigin(binding.origin);
+    if (firstAgent && (await this.recovered(type, remote, name, binding)))
+      await this.assertFirstAgentWanted(remote, binding, community, wanted);
     const { pubkey, picture: made } = await remote
       .provision({
         name,
@@ -3743,6 +3755,71 @@ export class AgentsService extends Service implements Agents {
       },
     ]);
     return this.exclusive(pubkey, (hold) => this.setUp(pubkey, hold));
+  }
+
+  /** Keeps an ordinary creation of `name` that the provider made but whose
+   * response was lost, as an unfinished setup like any ordinary one, so a
+   * first agent's request for the same name doesn't leave it unknown. */
+  private async recovered(
+    type: string,
+    remote: RemoteAgentType,
+    name: string,
+    binding: Binding,
+  ) {
+    const relay = wssOrigin(binding.origin);
+    const found = await remote.recover?.({
+      name,
+      community: relay,
+      signal: binding.controller.signal,
+    });
+    if (!found) return false;
+    if (this.unfinished.some((setup) => setup.pubkey === found.pubkey))
+      return true;
+    this.assertNewKey(found.pubkey, binding);
+    const picture = recordPicture(found.picture);
+    if (found.picture && !picture)
+      throw new Error("The provider returned an invalid picture");
+    await this.writeUnfinished([
+      ...this.unfinished,
+      {
+        pubkey: found.pubkey,
+        type,
+        name,
+        relay,
+        owner: binding.viewer,
+        ...(picture ? { picture } : {}),
+      },
+    ]);
+    return true;
+  }
+
+  /** Before a first agent's request goes out after other work, whether its
+   * owner still needs it: it stops, its request kept to recover later, when
+   * the caller has gone, or the owner has another agent; and it ends in the
+   * agent another device was already claimed for them. */
+  private async assertFirstAgentWanted(
+    remote: RemoteAgentType,
+    binding: Binding,
+    community: string,
+    wanted?: AbortSignal,
+  ) {
+    wanted?.throwIfAborted();
+    const claim = await remote.welcome
+      ?.claim({
+        community,
+        signal: AbortSignal.any([
+          binding.controller.signal,
+          AbortSignal.timeout(CLAIM_TIMEOUT_MS),
+        ]),
+      })
+      .catch(() => undefined);
+    const winner = claim && adoption(new AdoptExistingAgent(claim.agent));
+    if (winner) throw winner;
+    const choices = binding.session.agentChoices;
+    await choices.refresh(true, { fresh: true });
+    if (choices.snapshot().selectable.length)
+      throw new Error("You already have an agent here. Choose it instead.");
+    wanted?.throwIfAborted();
   }
 
   private assertNewKey(pubkey: unknown, binding: Pick<Binding, "viewer">) {

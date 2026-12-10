@@ -1333,6 +1333,17 @@ export type RemoteAgentType = Readonly<{
       signal: AbortSignal;
     }>,
   ): Promise<Readonly<{ pubkey: string; picture?: string }>>;
+  /** Asks the provider again for an ordinary creation of `name` whose
+   * response was lost, replaying its original request, and resolves with the
+   * agent it made; with none pending it asks nothing and resolves without
+   * one. A first agent's request recovers it first, so it isn't made twice. */
+  recover?(
+    input: Readonly<{
+      name: string;
+      community: string;
+      signal: AbortSignal;
+    }>,
+  ): Promise<Readonly<{ pubkey: string; picture?: string }> | undefined>;
   /** Hands over the owner's attestation (NIP-OA), which the agent attaches to
    * what it signs. The provider publishes its profile with the name and
    * picture it was made with, and starts it. For a first agent that lost the
@@ -1658,6 +1669,9 @@ export type NewAgent = Readonly<{
   /** Onboarding an owner's first agent: a hosted provider may reserve it per
    * owner and community, so a second device ends in `AdoptExistingAgent`. */
   firstAgent?: true;
+  /** Aborts when the caller no longer wants the first agent, so one still to
+   * be requested isn't. Its request is kept to recover later. */
+  signal?: AbortSignal;
   /** The community the caller prepared it for, such as where `picture` was
    * uploaded. `create` writes nothing, with `CommunityChanged`, if another
    * one is selected. */
