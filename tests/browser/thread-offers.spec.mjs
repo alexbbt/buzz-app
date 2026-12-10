@@ -361,8 +361,16 @@ test.describe("Side-pane thread placement", () => {
       await expect(tab(/Thread root 1/)).toBeVisible();
       await expect(chosen).toHaveAttribute("aria-selected", "true");
 
-      // Chosen, its tab opens at the linked reply, not the thread's latest.
-      await tab(/Thread root 1/).click();
+      // Chosen from the keyboard, its tab opens at the linked reply, not the
+      // thread's latest, and focus stays on the tab.
+      await tab(/Other root/).click();
+      await page.keyboard.press("ArrowRight");
+      await expect(tab(/Thread root 1/)).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(tab(/Thread root 1/)).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
       const region = page.getByRole("region", {
         name: "Thread messages",
         exact: true,
@@ -375,6 +383,7 @@ test.describe("Side-pane thread placement", () => {
       await expect(
         region.locator(`[data-message-id="${replies.at(-1).id}"]`),
       ).not.toBeInViewport();
+      await expect(tab(/Thread root 1/)).toBeFocused();
     });
   });
 
@@ -434,6 +443,46 @@ test.describe("Side-pane thread placement", () => {
           exact: true,
         }),
       ).toBeFocused();
+    });
+
+    test("a reply link's thread revealed behind a launched side panel leaves focus on the launcher", async ({
+      page,
+      app,
+    }) => {
+      await open(page, app);
+      const [, second] = roots(app);
+      const linked = app.reply(second.id, false, false);
+      const url = `buzz://message?channel=alpha&id=${linked.id}&thread=${second.id}`;
+      app.append("primary", "alpha", `See <${url}>`);
+      const toggle = page.getByRole("button", {
+        name: "Toggle side panel fixture",
+        exact: true,
+      });
+      await page.evaluate(() => {
+        delete window.fixtureMessageLinks.release;
+        window.fixtureMessageLinks.mode = "hold";
+      });
+      await activate(page.locator(`[data-channel-timeline] a[href="${url}"]`));
+      await expect
+        .poll(() => page.evaluate(() => !!window.fixtureMessageLinks.release))
+        .toBe(true);
+      await toggle.click();
+      expect(
+        await page.evaluate(() => window.fixtureMessageLinks.signal.aborted),
+      ).toBe(true);
+      await page.evaluate(() => window.fixtureMessageLinks.release());
+      await expect.poll(async () => (await state(page)).status).toBe("opened");
+      await expect(destination(page)).toHaveCount(0);
+      // The thread's tab, behind, reveals the reply without taking focus.
+      const region = page.getByRole("region", {
+        name: "Thread messages",
+        exact: true,
+      });
+      await expect(
+        region.locator(`[data-message-id="${linked.id}"]`),
+      ).toBeVisible();
+      await settle(page, region);
+      await expect(toggle).toBeFocused();
     });
   });
 

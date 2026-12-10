@@ -1590,6 +1590,10 @@ function ThreadMessages({
     focus:
       revealFocus !== false &&
       !replyTakesFocus &&
+      // A visit that leaves focus with its opener still reveals and marks.
+      !(
+        navigation?.focus === "preserve" && revealSignal === navigation.signal
+      ) &&
       !(
         navigation?.target.kind === "conversation" &&
         navigation.target.panel === "members"
