@@ -3263,14 +3263,17 @@ export class AgentsService extends Service implements Agents {
       if (picture && !listed)
         console.warn(`Agent ${name.trim()} picture is not an HTTPS image URL`);
       const binding = this.selectedBinding();
-      const pending = this.unfinished.find(
-        (setup) =>
-          setup.type === type &&
-          (!firstAgent || setup.firstAgent) &&
-          setup.name === name.trim() &&
-          setup.relay === wssOrigin(binding.origin) &&
-          setup.owner === binding.viewer,
-      );
+      const named = (setup: Unfinished) =>
+        setup.type === type &&
+        setup.name === name.trim() &&
+        setup.relay === wssOrigin(binding.origin) &&
+        setup.owner === binding.viewer;
+      // A first agent's creation and an ordinary one may share a name, so
+      // each resumes its own kind. Only an ordinary one may resume the other.
+      const pending =
+        this.unfinished.find(
+          (setup) => named(setup) && Boolean(setup.firstAgent) === !!firstAgent,
+        ) ?? (firstAgent ? undefined : this.unfinished.find(named));
       if (pending) {
         if (config !== undefined || listed)
           await this.writeUnfinished(
@@ -3721,8 +3724,10 @@ export class AgentsService extends Service implements Agents {
   ) {
     const binding = this.selectedBinding();
     const community = wssOrigin(binding.origin);
-    if (firstAgent && (await this.recovered(type, remote, name, binding)))
+    if (firstAgent) {
+      await this.recover(type, remote, name, binding);
       await this.assertFirstAgentWanted(remote, binding, community, wanted);
+    }
     const { pubkey, picture: made } = await remote
       .provision({
         name,
@@ -3760,7 +3765,7 @@ export class AgentsService extends Service implements Agents {
   /** Keeps an ordinary creation of `name` that the provider made but whose
    * response was lost, as an unfinished setup like any ordinary one, so a
    * first agent's request for the same name doesn't leave it unknown. */
-  private async recovered(
+  private async recover(
     type: string,
     remote: RemoteAgentType,
     name: string,
@@ -3772,9 +3777,11 @@ export class AgentsService extends Service implements Agents {
       community: relay,
       signal: binding.controller.signal,
     });
-    if (!found) return false;
-    if (this.unfinished.some((setup) => setup.pubkey === found.pubkey))
-      return true;
+    if (
+      !found ||
+      this.unfinished.some((setup) => setup.pubkey === found.pubkey)
+    )
+      return;
     this.assertNewKey(found.pubkey, binding);
     const picture = recordPicture(found.picture);
     if (found.picture && !picture)
@@ -3790,13 +3797,13 @@ export class AgentsService extends Service implements Agents {
         ...(picture ? { picture } : {}),
       },
     ]);
-    return true;
   }
 
-  /** Before a first agent's request goes out after other work, whether its
-   * owner still needs it: it stops, its request kept to recover later, when
-   * the caller has gone, or the owner has another agent; and it ends in the
-   * agent another device was already claimed for them. */
+  /** Before a first agent's request goes out, whether its owner still needs
+   * it, as an earlier try or a recovery may have changed that. It stops, its
+   * request kept to recover later, when the caller has gone or the owner has
+   * another agent, and ends in the agent another device was already claimed
+   * for them. */
   private async assertFirstAgentWanted(
     remote: RemoteAgentType,
     binding: Binding,

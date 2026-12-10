@@ -16547,8 +16547,7 @@ describe("first-agent adoption", () => {
     const lost = "d".repeat(64);
     const entries = (storage: ReturnType<typeof memoryStorage>) =>
       JSON.parse(storage.getItem("buzz.agents.unfinished.v1") ?? "{}").agents;
-    const start = async (claim?: string) => {
-      const storage = memoryStorage();
+    const start = async (claim?: string, storage = memoryStorage()) => {
       const h = await setup({ storage });
       const { type, remote } = cloud();
       const recover = vi.fn(async () => ({ pubkey: lost }));
@@ -16598,6 +16597,77 @@ describe("first-agent adoption", () => {
         expect.objectContaining({ firstAgent: true }),
       );
       expect(h.service.find(lost)?.unfinished).toBe(true);
+    });
+
+    describe("on a retry after a restart", () => {
+      const restart = async (claim?: string) => {
+        const before = await start();
+        before.remote.provision.mockRejectedValueOnce(new Error("offline"));
+        await expect(first(before)).rejects.toThrow("offline");
+        const after = await start(claim, before.storage);
+        after.recover.mockResolvedValue(undefined as never);
+        await vi.waitFor(() =>
+          expect(after.service.find(lost)?.unfinished).toBe(true),
+        );
+        return after;
+      };
+
+      it("still converges on a winner", async () => {
+        const h = await restart(winner);
+        await expect(first(h)).rejects.toMatchObject({ pubkey: winner });
+        expect(h.remote.provision).not.toHaveBeenCalled();
+      });
+
+      it("still sends nothing once the first agent is no longer wanted", async () => {
+        const h = await restart();
+        await expect(first(h, AbortSignal.abort())).rejects.toThrow();
+        expect(h.remote.provision).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("when an ordinary and a first agent's setup share a name", () => {
+      const both = async (order: "ordinary first" | "first agent first") => {
+        const h = await start();
+        h.remote.activate.mockRejectedValueOnce(new Error("offline"));
+        await expect(first(h)).rejects.toThrow("offline");
+        h.remote.activate.mockClear();
+        if (order === "first agent first") {
+          const saved = JSON.parse(
+            h.storage.getItem("buzz.agents.unfinished.v1") ?? "{}",
+          );
+          h.storage.setItem(
+            "buzz.agents.unfinished.v1",
+            JSON.stringify({ ...saved, agents: saved.agents.reverse() }),
+          );
+        }
+        const again = await start(undefined, h.storage);
+        await vi.waitFor(() =>
+          expect(again.service.find(lost)?.unfinished).toBe(true),
+        );
+        return again;
+      };
+      const activated = (h: Awaited<ReturnType<typeof start>>) =>
+        h.remote.activate.mock.calls.map(([input]) => input.pubkey);
+
+      it.each(["ordinary first", "first agent first"] as const)(
+        "finishes the setup asked for, not another by its name (%s)",
+        async (order) => {
+          const h = await both(order);
+          await h.service.finish(lost);
+          await h.service.finish(hostedKey);
+          expect(activated(h)).toEqual([lost, hostedKey]);
+        },
+      );
+
+      it.each(["ordinary first", "first agent first"] as const)(
+        "resumes an ordinary creation with the ordinary setup and a first agent's with its own (%s)",
+        async (order) => {
+          const h = await both(order);
+          await h.service.create({ type: "example/cloud", name: "My agent" });
+          await first(h);
+          expect(activated(h)).toEqual([lost, hostedKey]);
+        },
+      );
     });
 
     it("converges on the first agent another device won, leaving the recovered one to finish", async () => {
