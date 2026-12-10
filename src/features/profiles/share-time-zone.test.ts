@@ -634,6 +634,22 @@ it("renames kind:0 at most once per community this session", async () => {
   expect(publish).toHaveBeenCalledOnce();
 });
 
+it("leaves a name sync unsettled when the accepted write did not land", async () => {
+  const { publish, run, content } = reconcile(
+    { name: "Rowan V", tz: "" },
+    { names: verified },
+  );
+  // Accepted, but the follow-up read still shows the old head.
+  publish.mockImplementationOnce(async () => {});
+  expect(await run()).toBe(false);
+  expect(await run()).toBe(true);
+  expect(publish).toHaveBeenCalledTimes(2);
+  expect(content()).toMatchObject({
+    name: "rvale",
+    display_name: "Rowan Vale",
+  });
+});
+
 it("tries a name sync again after it failed in transit", async () => {
   const { publish, run, content } = reconcile(
     { name: "Rowan V", tz: "" },
