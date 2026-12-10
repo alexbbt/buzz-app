@@ -46,7 +46,7 @@ buzz-agent-controller = { path = "../crates/agent-controller" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 buzz-audio-client = { git = "https://github.com/block/buzz.git", rev = "e21606bf968b561106d6ca7272d1c6be4031366d" }
-buzz-git-carrier = { git = "https://github.com/block/buzz.git", rev = "0c86dd82a869d1de71cb02dc31cbc53acb8f27f6" }
+buzz-git-carrier = { git = "https://github.com/block/buzz.git", rev = "f4647817d35409b865927db63516ee85d9397bbc" }
 rustls-native-certs = "0.8"
 tokio = { version = "1", features = ["sync", "time", "macros", "process", "io-util", "net", "signal", "fs"] }
 sha2 = "0.10"

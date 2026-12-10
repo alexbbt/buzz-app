@@ -20,7 +20,7 @@ export function buzzPin(manifest) {
   const match = carrierPin.exec(manifest) ?? pin.exec(manifest);
   if (!match)
     throw new Error(
-      "src-tauri/Cargo.toml has no buzz-audio-client git revision to build buzz from",
+      "src-tauri/Cargo.toml needs a buzz-git-carrier or buzz-audio-client git revision to build buzz",
     );
   return { git: match[1], rev: match[2] };
 }
