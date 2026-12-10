@@ -1,4 +1,5 @@
 import { viewerMember } from "../../features/relay/membership";
+import { splitPartition } from "../../features/relay/partition";
 import { useChannelHistoryFocus } from "./useChannelHistoryFocus";
 import type { Conversation } from "../../features/conversation/service";
 import { StartLinkedChat, canStartLinkedChat } from "./StartLinkedChat";
@@ -2672,9 +2673,7 @@ function ChannelWorkspace({
         navigation?.signal.aborted
       )
         return false;
-      const communityOrigin = viewer
-        ? scope.slice(0, -(viewer.length + 1))
-        : undefined;
+      const communityOrigin = splitPartition(scope)?.communityOrigin;
       const parsed = parseBuzzLink(url, communityOrigin);
       const linkedChat =
         parsed?.format === "legacy" &&

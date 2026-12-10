@@ -347,6 +347,7 @@ export function CanvasEditor({
             busy={busy}
             retry={() => recover(false, viewRetry.current)}
             openLink={openViewLink}
+            scope={scope}
             codeBlocks={codeBlocks}
             focusRef={view}
             retryRef={viewRetry}

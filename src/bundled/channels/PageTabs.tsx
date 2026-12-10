@@ -21,6 +21,7 @@ import {
 } from "../../features/navigation/buzz-links";
 import { LinkThreadTabContext } from "../../features/conversation/LinkLabelContext";
 import { useChannelList } from "../../features/relay/react";
+import { splitPartition } from "../../features/relay/partition";
 import { channelIcon } from "../../features/channels/channel-icon";
 import { PanelWorkspace } from "../../features/panels/PanelWorkspace";
 import { PanelDock } from "../../features/panels/PanelDock";
@@ -143,9 +144,7 @@ export function PageTabs({
     isLive: () => true,
     openLink(url, pane) {
       const viewer = session.viewer;
-      const communityOrigin = viewer
-        ? scope.slice(0, -(viewer.length + 1))
-        : undefined;
+      const communityOrigin = splitPartition(scope)?.communityOrigin;
       const target =
         viewer &&
         communityOrigin &&

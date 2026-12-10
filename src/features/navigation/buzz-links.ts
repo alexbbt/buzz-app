@@ -50,6 +50,7 @@ const OPEN_NAVIGATION_HOSTS = new Set([
   "repo",
   "pr",
   "issue",
+  "dm",
 ]);
 
 function normalizedOrigin(value: string): string | null {
@@ -63,7 +64,7 @@ function normalizedOrigin(value: string): string | null {
 /**
  * Translates a community's HTTPS `/open/<rest>` front URL into its canonical
  * `buzz://<rest>` form when it matches `communityOrigin` and one of the relay's
- * navigation forms (`message`, `channel`, `repo`, `pr`, `issue`).
+ * navigation forms (`message`, `channel`, `repo`, `pr`, `issue`, `dm/new`).
  */
 function openLinkToBuzzHref(
   href: string,
@@ -110,6 +111,8 @@ function openLinkToBuzzHref(
       })
     )
       return null;
+  } else if (host === "dm") {
+    if (segments.length !== 1 || segments[0] !== "new") return null;
   } else if (
     segments.length > 1 ||
     (segments.length === 1 && segments[0] !== "")
