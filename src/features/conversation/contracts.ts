@@ -110,7 +110,7 @@ export type AttachmentRendererProps = Readonly<{
   onRemove?: (() => void) | undefined;
   /** The slot the host draws the card in, present only when its renderer
    * sets `rail` and the card sits in a message's preview rail, as
-   * `LinkPreviewProps.size` is. Absent on hosts that predate it. */
+   * `LinkPreviewProps.size` is. Buzz 1.0.16 and later. */
   size?: "small" | undefined;
 }> &
   TargetOpener;
@@ -123,7 +123,8 @@ export type AttachmentRenderer = Readonly<{
   /** Opts a file or audio card into the message's preview rail, as
    * `LinkPreviewRenderer.rail` does: the host gives it the small slot, clips
    * whatever draws past it and passes `size`. Images and videos stay out of
-   * the rail. Hosts that predate it ignore it. */
+   * the rail. Buzz 1.0.16 and later; set `minBuzzVersion` rather than
+   * checking. */
   rail?: true | undefined;
   component: ComponentType<AttachmentRendererProps>;
 }>;
