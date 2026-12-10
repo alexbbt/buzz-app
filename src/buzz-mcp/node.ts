@@ -20,7 +20,7 @@ import {
 } from "../features/relay/artifact-event-limits.ts";
 import { eventsDto } from "../features/relay/events";
 import {
-  verifiedProfileAuthority,
+  verifiedProfileDiscovery,
   type VerifiedProfileAuthority,
 } from "../features/relay/verified-profile";
 import {
@@ -63,9 +63,18 @@ async function relayInfo(relay: string) {
     redirect: "error",
     signal: AbortSignal.timeout(10_000),
   });
-  if (!response.ok)
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
     throw new Error(`The relay answered ${response.status} for its key.`);
-  const nip11: unknown = await response.json();
+  }
+  let nip11: unknown;
+  try {
+    nip11 = JSON.parse(await readBoundedText(response, NIP11_MAX_BYTES));
+  } catch (error) {
+    if (error instanceof SyntaxError)
+      throw new Error("The relay returned an unreadable key document.");
+    throw error;
+  }
   const info =
     nip11 && typeof nip11 === "object" && !Array.isArray(nip11)
       ? (nip11 as Record<string, unknown>)
@@ -77,10 +86,13 @@ async function relayInfo(relay: string) {
     !(typeof author === "string" && /^[0-9a-f]{64}$/.test(author))
   )
     throw new Error("The relay advertises an unusable key.");
-  return {
-    author: author ?? undefined,
-    verified: verifiedProfileAuthority(info),
-  };
+  let verified: VerifiedProfileAuthority | null | "malformed";
+  try {
+    verified = verifiedProfileDiscovery(info);
+  } catch {
+    verified = "malformed";
+  }
+  return { author: author ?? undefined, verified };
 }
 
 /** The relay's own key from its NIP-11 document; see `relayInfo`. */
@@ -88,46 +100,60 @@ export async function relayAuthority(relay: string) {
   return (await relayInfo(relay)).author;
 }
 
-/** How long a relay found to advertise no verified profiles is believed. */
-const VERIFIED_ABSENT_TTL_MS = 60_000;
+/** How long one NIP-11 read is believed: its key, or its lack of one, and
+ * its verified-profile authority, or its lack of one. */
+const RELAY_INFO_TTL_MS = 60_000;
+/** How long a failed NIP-11 read is not retried. */
+const RELAY_INFO_FAILURE_BACKOFF_MS = 15_000;
 
 /** The relay's key and verified-profile authority, from one NIP-11 read
- * shared by both. The key is asked for again until the relay answers with
- * one, then kept: a relay unreachable at startup does not disable its tools
- * until restart. An authority is kept once found; a relay found to advertise
- * none is asked again after a minute, so a long-lived server notices one
- * that starts to. */
+ * shared by both and refreshed together each minute. The first key found is
+ * kept for the process, and an authority is believed only when signed by
+ * that key. A relay that validly stops advertising verified profiles clears
+ * the authority; a malformed advertisement keeps the last one. A failed
+ * read rejects and is not retried for 15 seconds. */
 export function relayAuthorityLookup(
   relay: string,
   { now = Date.now }: { now?: () => number } = {},
 ) {
-  let known: string | undefined;
-  let verified:
-    | { authority: VerifiedProfileAuthority | undefined; at: number }
-    | undefined;
+  let pinned: string | undefined;
+  let authority: VerifiedProfileAuthority | undefined;
+  let readAt: number | undefined;
+  let failed: { error: unknown; until: number } | undefined;
   let pending: Promise<void> | undefined;
-  const refresh = () =>
-    (pending ??= relayInfo(relay)
-      .then((info) => {
-        known ??= info.author;
-        verified = { authority: info.verified, at: now() };
-      })
-      .finally(() => (pending = undefined)));
+  const refresh = async () => {
+    if (readAt !== undefined && now() - readAt < RELAY_INFO_TTL_MS) return;
+    if (failed && now() < failed.until) throw failed.error;
+    pending ??= relayInfo(relay)
+      .then(
+        (info) => {
+          pinned ??= info.author;
+          if (info.verified !== "malformed")
+            authority =
+              info.verified && info.verified.pubkey === pinned
+                ? info.verified
+                : undefined;
+          readAt = now();
+          failed = undefined;
+        },
+        (error: unknown) => {
+          failed = { error, until: now() + RELAY_INFO_FAILURE_BACKOFF_MS };
+          throw error;
+        },
+      )
+      .finally(() => {
+        pending = undefined;
+      });
+    await pending;
+  };
   return {
     async author() {
-      if (known) return known;
-      await refresh().catch((error: unknown) => {
-        if (!known) throw error;
-      });
-      return known;
+      if (!pinned) await refresh();
+      return pinned;
     },
     async verifiedProfileAuthority() {
-      if (
-        !verified ||
-        (!verified.authority && now() - verified.at >= VERIFIED_ABSENT_TTL_MS)
-      )
-        await refresh();
-      return verified?.authority;
+      await refresh();
+      return authority;
     },
   };
 }
