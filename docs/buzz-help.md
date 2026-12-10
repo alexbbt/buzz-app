@@ -522,8 +522,8 @@ its author can edit, enable or run it. Your agents follow only workflows that
 you or your agents own.
 
 A workflow's messages show only to its owner (or, for an agent's workflow, the
-agent's owner), each as one quiet line that opens to the message. Several in a
-row fold into one line. Everyone else sees one only once someone replies in its
+agent's owner), each as one quiet line whose mentions and links work in place.
+Several in a row fold into one line. Everyone else sees one only once someone replies in its
 thread.
 
 ## Plugins

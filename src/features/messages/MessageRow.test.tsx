@@ -3357,38 +3357,31 @@ function renderWorkflowMessage(open = vi.fn(() => true)) {
   };
 }
 
-it("draws a workflow message as one quiet line that keeps its reply count", () => {
+it("draws a workflow message as one line whose links work in place", () => {
   const ownerId = "ab".repeat(32);
+  const open = vi.fn(() => true);
   try {
     renderMessage({
       row: {
         ...row,
         authorId: "cd".repeat(32),
         workflowOwnerId: ownerId,
-        content: "Check the release feed",
-        replyCount: 2,
+        content: "Check [the feed](https://example.org/feed)",
       },
       participantProfiles: new Map([[ownerId, { name: "Wes" }]]),
       canOpenLink: () => true,
+      onOpenLink: open,
       workflowLines: true,
     });
-    const line = screen.getByRole("button", {
-      name: "Workflow · owned by Wes: Check the release feed, 2 replies",
-    });
-    expect(line).toHaveAttribute("aria-expanded", "false");
-    expect(line).toHaveTextContent("2 replies");
-    // It is drawn as a quiet agents line, not a full message.
+    // A quiet line with nothing to open, not a full message.
     expect(document.querySelector("[data-audience='agents']")).not.toBeNull();
-    fireEvent.click(line);
-    expect(line).toHaveAttribute("aria-expanded", "true");
-    expect(line).not.toHaveTextContent("2 replies");
-    // Opened, it names its owner once, visibly, below the body.
-    expect(
-      screen.getAllByRole("button", { name: "Workflow message details" }),
-    ).toHaveLength(1);
-    expect(
-      screen.getByRole("button", { name: "View workflow owner Wes profile" }),
-    ).toBeVisible();
+    expect(document.querySelector("[aria-expanded]")).toBeNull();
+    expect(screen.getByText("Workflow · owned by Wes")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: "the feed" }));
+    expect(open).toHaveBeenCalledWith(
+      "https://example.org/feed",
+      expect.anything(),
+    );
   } finally {
     cleanup();
   }

@@ -249,6 +249,8 @@ type MessageContentProps = MessageRowProps & {
   shownRow?: ChannelMessage;
   /** Leave out the reactions row and its controls. */
   withoutReactions?: boolean;
+  /** Leave out link preview cards; the links stay in the text. */
+  withoutLinkPreviews?: boolean;
   /** The thread summary's avatars leave out the message's author. */
   summaryWithoutAuthor?: boolean;
   renderMessage?: (
@@ -330,6 +332,7 @@ function MessageRowContent({
   fullWidth = false,
   shownRow,
   withoutReactions = false,
+  withoutLinkPreviews = false,
   summaryWithoutAuthor = false,
   withToolbar = false,
   opensRow = false,
@@ -877,7 +880,10 @@ function MessageRowContent({
   const linkPreviewRegistry = extensions?.linkPreviews;
   const previewed = useMemo(
     () =>
-      linkPreviewRegistry && markdownBody && !row.agentEnvelope
+      linkPreviewRegistry &&
+      markdownBody &&
+      !row.agentEnvelope &&
+      !withoutLinkPreviews
         ? previewCards(
             displayRow.content,
             row.attachments.map((attachment) => attachment.url),
@@ -887,6 +893,7 @@ function MessageRowContent({
       linkPreviewRegistry,
       markdownBody,
       row.agentEnvelope,
+      withoutLinkPreviews,
       displayRow.content,
       row.attachments,
     ],
@@ -2042,12 +2049,6 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
         shape: "squircle" as const,
       }
     : person(row.authorId, props.profile);
-  const replies =
-    workflowOwner && row.replyCount > 0
-      ? row.replyCount === 1
-        ? "1 reply"
-        : `${row.replyCount} replies`
-      : undefined;
   const to = recipients.map((pubkey) =>
     person(pubkey, directory.profiles.get(pubkey)),
   );
@@ -2098,6 +2099,7 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
       layout="continuation"
       stackPrevious
       stackNext
+      withoutLinkPreviews={!!workflowOwner}
       renderMessage={(message, trigger) =>
         failure ? (
           <div data-message-id={row.id} data-message-notice="execution-failure">
@@ -2129,11 +2131,41 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
               {message}
             </ActivityDisclosure>
           </div>
+        ) : workflowOwner ? (
+          // A workflow line stays one line: its mentions and links work in
+          // place, so there is nothing to open.
+          <div
+            className={styles.audienceRow}
+            data-audience="agents"
+            data-workflow=""
+            data-layout={props.layout ?? "timeline"}
+            data-stack-previous={props.stackPrevious || undefined}
+            data-stack-next={props.stackNext || undefined}
+          >
+            {props.day && <DayDivider createdAt={row.createdAt} />}
+            <div
+              className={styles.workflowLine}
+              data-highlight-surface=""
+              data-thread-open={props.threadOpen || undefined}
+              aria-current={props.threadOpen ? true : undefined}
+              data-message-id={row.id}
+            >
+              {avatar(author)}
+              <div className={styles.workflowBody}>{message}</div>
+              {showTime && (
+                <span className={timeShown ? styles.workflowTime : "sr-only"}>
+                  <MessageTimestamp
+                    createdAt={row.createdAt}
+                    visible={timeShown}
+                  />
+                </span>
+              )}
+            </div>
+          </div>
         ) : (
           <div
             className={styles.audienceRow}
             data-audience="agents"
-            data-workflow={workflowOwner ? "" : undefined}
             data-coordination={to.length > 0 || undefined}
             data-layout={props.layout ?? "timeline"}
             data-stack-previous={props.stackPrevious || undefined}
@@ -2190,10 +2222,10 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
                 ref={trigger}
                 data-buzz-ui=""
                 className={styles.audienceLine}
-                aria-label={`${author.name}${to.length ? ` to ${to.map((who) => who.name).join(", ")}` : ""}: ${preview}${row.edited ? " (edited)" : ""}${replies ? `, ${replies}` : ""}`}
+                aria-label={`${author.name}${to.length ? ` to ${to.map((who) => who.name).join(", ")}` : ""}: ${preview}${row.edited ? " (edited)" : ""}`}
               >
                 {!bubble && avatar(author)}
-                {!open && !workflowOwner && (
+                {!open && (
                   <RemoteWorkIcon
                     session={session}
                     viewer={props.viewer ?? session?.viewer}
@@ -2209,12 +2241,6 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
                   </span>
                 )}
                 {!open && row.edited && <EditedMarker />}
-                {/* Opening the line shows the thread control and its unread cue. */}
-                {!open && replies && (
-                  <span className={styles.audienceReplies} aria-hidden="true">
-                    {replies}
-                  </span>
-                )}
               </Collapsible.Trigger>
               {/* Expanded, each line keeps its send time, so the gaps between
                   agents' messages stay readable. Outside the trigger: a
@@ -2234,21 +2260,6 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
               >
                 <div className={styles.activityExpansionContent}>
                   <div className={styles.audienceContent}>{message}</div>
-                  {workflowOwner && ownerName && (
-                    <p className={styles.workflowFooter}>
-                      <WorkflowByline
-                        ownerId={workflowOwner}
-                        ownerName={ownerName}
-                        canOpenLink={props.canOpenLink}
-                        onOpenLink={(url) =>
-                          props.onOpenLink(url, {
-                            rootId: row.threadRootId ?? row.id,
-                            ...(view && { view: { rootId: view.rootId } }),
-                          })
-                        }
-                      />
-                    </p>
-                  )}
                 </div>
               </Collapsible.Panel>
             </Collapsible.Root>
