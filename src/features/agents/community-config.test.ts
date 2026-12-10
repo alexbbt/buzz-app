@@ -112,6 +112,26 @@ async function discover(f: ReturnType<typeof setup>, id: string) {
   await f.configs.exclusive(agent.pubkey, async () => {});
 }
 
+/** Relay-signed metadata for the agent's config channel `id`, created at
+ * `createdAt`. */
+function configMetadata(id: string, createdAt: number) {
+  return signed(relayKey, {
+    kind: 39000,
+    content: "",
+    tags: [
+      ["d", id],
+      ["created_at", String(createdAt)],
+      ["t", "system"],
+      ["t", "agent-config"],
+      ["t", agent.pubkey],
+    ],
+  });
+}
+
+/** Lets exclusive() clear its slot, a tick after it resolves, and any
+ * attach begin. */
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 /** One agent's config channel on a relay that keeps a head per `d` and
  * refuses a create or update over the wrong head. */
 function setup(
@@ -555,39 +575,62 @@ describe("a newly selected channel", () => {
     const f = setup();
     Object.assign(f.room, { createdAt: 100 });
     await f.configs.attach([agent]);
-    const metadata = (id: string, createdAt: number) =>
-      signed(relayKey, {
-        kind: 39000,
-        content: "",
-        tags: [
-          ["d", id],
-          ["created_at", String(createdAt)],
-          ["t", "system"],
-          ["t", "agent-config"],
-          ["t", agent.pubkey],
-        ],
-      });
-    f.configs.discovered(metadata("1f0d1c52-3b5e-4c38-9d0b-5c1f8f1f6a7e", 200));
-    await f.configs.exclusive(agent.pubkey, async () => {});
+    f.configs.discovered(
+      configMetadata("1f0d1c52-3b5e-4c38-9d0b-5c1f8f1f6a7e", 200),
+    );
+    await tick();
     expect(f.ensure).toHaveBeenCalledOnce();
-    // exclusive() clears its slot a tick after it resolves.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    f.configs.discovered(metadata("0a0d1c52-3b5e-4c38-9d0b-5c1f8f1f6a7e", 50));
+    f.configs.discovered(
+      configMetadata("0a0d1c52-3b5e-4c38-9d0b-5c1f8f1f6a7e", 50),
+    );
     await f.configs.exclusive(agent.pubkey, async () => {});
     expect(f.ensure).toHaveBeenCalledTimes(2);
   });
 
-  it("a roster without the agent attaches it again", async () => {
+  it("only a connection's first roster without the agent attaches it again", async () => {
     const f = setup();
     await f.configs.attach([agent]);
-    f.configs.rosterChanged(channel, ["o", agent.pubkey]);
-    await f.configs.exclusive(agent.pubkey, async () => {});
+    // A removal heard live stays in effect.
+    f.configs.rosterChanged(channel, ["o"]);
+    await tick();
     expect(f.ensure).toHaveBeenCalledOnce();
-    // exclusive() clears its slot a tick after it resolves.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await f.configs.reconnected();
+    f.configs.rosterChanged(channel, ["o", agent.pubkey]);
+    f.configs.rosterChanged(channel, ["o"]);
+    await tick();
+    expect(f.ensure).toHaveBeenCalledOnce();
+    await f.configs.reconnected();
     f.configs.rosterChanged(channel, ["o"]);
     await f.configs.exclusive(agent.pubkey, async () => {});
     expect(f.ensure).toHaveBeenCalledTimes(2);
+  });
+
+  it("a retired channel lets a younger one discovery skipped win", async () => {
+    const f = setup();
+    Object.assign(f.room, { createdAt: 100 });
+    await f.configs.attach([agent]);
+    const younger = "1f0d1c52-3b5e-4c38-9d0b-5c1f8f1f6a7e";
+    f.configs.discovered(configMetadata(younger, 200));
+    await tick();
+    expect(f.ensure).toHaveBeenCalledOnce();
+    f.configs.retired(channel);
+    expect(f.configs.binding(agent.pubkey)).toBeUndefined();
+    Object.assign(f.room, { id: younger, createdAt: 200 });
+    f.configs.discovered(configMetadata(younger, 200));
+    await f.configs.exclusive(agent.pubkey, async () => {});
+    expect(f.ensure).toHaveBeenCalledTimes(2);
+    expect(f.bind.mock.lastCall?.[0]).toEqual(
+      expect.arrayContaining([expect.objectContaining({ channel: younger })]),
+    );
+  });
+
+  it("a connection selects again for a retired channel's agent", async () => {
+    const f = setup();
+    await f.configs.attach([agent]);
+    f.configs.retired(channel);
+    await f.configs.reconnected();
+    expect(f.ensure).toHaveBeenCalledTimes(2);
+    expect(f.configs.binding(agent.pubkey)?.instructions?.mode).toBe("synced");
   });
 
   it("a connection attaches again once an attach that began before it fails", async () => {
