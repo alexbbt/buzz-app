@@ -133,8 +133,13 @@ export function memberAuthority(
       channelVisibility(metadata) === "private" &&
       elevated.get(viewer) === "owner",
     canRemove: activeChannel && elevated.has(viewer),
+    // A writer may only leave.
     canRemoveOwnedAgent:
-      live && !solo && !!roles[viewer] && roles[viewer] !== "unknown",
+      live &&
+      !solo &&
+      !!roles[viewer] &&
+      roles[viewer] !== "unknown" &&
+      roles[viewer] !== "writer",
     canRemoveDmAgent:
       type === "dm" &&
       live &&
@@ -387,10 +392,12 @@ export function validateMemberAdministrationTemplate(
       !transfer &&
       (last?.length !== 2 ||
         last[0] !== "role" ||
-        !isEditableMemberRole(last[1]))) ||
+        !isEditableMemberRole(last[1]) ||
+        (soloRoleUpdate && last[1] === "writer"))) ||
     (soloRoleUpdate &&
       (expected?.length !== 2 ||
         expected[0] !== "expected_role" ||
+        expected[1] === "writer" ||
         !(expected[1] === "bot" || isEditableMemberRole(expected[1]))))
   )
     throw new Error("Invalid member administration command");

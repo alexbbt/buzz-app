@@ -1062,10 +1062,11 @@ export function ChannelMembersDialog({
     [channel?.members],
   );
   const largeRoster = (channel?.members?.length ?? 0) > MEMBER_PAGE_SIZE;
+  // A General access change also changes who may grant writer.
   const administration = useMemberAdministration(
     session,
     channelId,
-    memberKey,
+    `${memberKey}|${channel?.visibility ?? ""}`,
     !!channel && !channel.cached,
   );
   const canAdd =
@@ -2218,6 +2219,8 @@ export function ChannelMembersDialog({
         }
         canGrantWriter={
           !memberActions &&
+          // A writer can't join a Huddle, and people added to its room are there to join it.
+          !channel?.huddle &&
           administration.status === "ready" &&
           administration.authority.canGrantWriter
         }

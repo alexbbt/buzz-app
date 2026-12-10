@@ -73,14 +73,15 @@ async function setup(
     | "public"
     | "solo"
     | "view-only-solo"
-    | "dm" = "private",
+    | "dm"
+    | "huddle" = "private",
   targetPicture?: string,
   targetProfiled = true,
   libraryAgent = false,
 ) {
   const solo = visibility === "solo" || visibility === "view-only-solo";
   const visibilityFlag =
-    visibility === "solo" || visibility === "dm"
+    visibility === "solo" || visibility === "dm" || visibility === "huddle"
       ? "private"
       : visibility === "view-only-solo"
         ? "public"
@@ -140,7 +141,12 @@ async function setup(
         [visibilityFlag],
         ...(solo ? [["t", "buzz.solo"]] : []),
         ...(visibility === "view-only-solo" ? [["join_role", "guest"]] : []),
-        ["name", "Design"],
+        ...(visibility === "huddle"
+          ? [
+              ["name", `huddle-${id.slice(0, 8)}`],
+              ["ttl", "3600"],
+            ]
+          : [["name", "Design"]]),
       ],
     }),
     signed(relay, {
@@ -1337,6 +1343,7 @@ it.each([
   ["an admin of a private channel", "admin", "private", true],
   ["the owner of an open channel", "owner", "public", false],
   ["a member of a private channel", "member", "private", false],
+  ["the owner of a Huddle room", "owner", "huddle", false],
 ] as const)(
   "offers posting only to %s: %s",
   async (_, actor, visibility, offered) => {
