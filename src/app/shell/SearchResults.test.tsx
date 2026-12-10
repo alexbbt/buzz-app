@@ -13958,10 +13958,11 @@ it("previews a pasted buzz://message link, skips message search, and opens it on
   }
 });
 
-it("offers direct jump rows for other buzz:// link types, avoids channel previews for a new DM, and stays out of scoped search", async () => {
+it("offers direct jump rows for other buzz:// link types, opens existing DMs directly, avoids channel previews for a new DM, and stays out of scoped search", async () => {
   const relay = keypair(),
     viewer = keypair(),
-    sam = keypair();
+    sam = keypair(),
+    alex = keypair();
   const samChannelNote = message(
     sam,
     "design",
@@ -13973,17 +13974,30 @@ it("offers direct jump rows for other buzz:// link types, avoids channel preview
     query: async (filters) =>
       filters.flatMap((filter) => {
         if (filter.kinds?.includes(39000))
-          return [metadata(relay, "design", "design", 1_700_000_000)];
+          return [
+            metadata(relay, "design", "design", 1_700_000_000),
+            metadata(relay, "dm-alex", "dm-alex", 1_700_000_000, [["t", "dm"]]),
+          ];
         if (filter.kinds?.includes(39002))
-          return [roster(relay, "design", [viewer.pubkey, sam.pubkey])];
-        if (filter.kinds?.includes(0) && filter.authors?.includes(sam.pubkey))
-          return [profile(sam, { name: "Sam Rivera" })];
+          return [
+            roster(relay, "design", [viewer.pubkey, sam.pubkey]),
+            roster(relay, "dm-alex", [viewer.pubkey, alex.pubkey]),
+          ];
+        if (filter.kinds?.includes(0)) {
+          const out = [];
+          if (filter.authors?.includes(sam.pubkey))
+            out.push(profile(sam, { name: "Sam Rivera" }));
+          if (filter.authors?.includes(alex.pubkey))
+            out.push(profile(alex, { name: "Alex Chen" }));
+          return out;
+        }
         if (filter.kinds?.includes(9) && filter.authors?.includes(sam.pubkey))
           return [samChannelNote];
         return [];
       }),
   });
   const openLink = vi.fn();
+  const openConversation = vi.fn();
   const pages = [
     {
       key: "com.example.catalog/detail",
@@ -13998,7 +14012,7 @@ it("offers direct jump rows for other buzz:// link types, avoids channel preview
     input: createRef<HTMLInputElement>(),
     pages,
     openNewMessage: () => {},
-    openConversation: () => {},
+    openConversation,
     openLink,
   };
   try {
@@ -14020,6 +14034,20 @@ it("offers direct jump rows for other buzz:// link types, avoids channel preview
     expect(screen.queryByText("Unrelated channel message from Sam")).toBeNull();
     fireEvent.click(dmOption);
     expect(openLink).toHaveBeenLastCalledWith(dmHref);
+    expect(openConversation).not.toHaveBeenCalled();
+
+    const existingDmHref = `buzz://dm/new?to=${alex.pubkey}`;
+    view.rerender(<SearchResults {...baseProps} query={existingDmHref} />);
+    const existingDmOption = within(
+      await screen.findByRole("group", { name: "Link" }),
+    ).getByRole("option");
+    await waitFor(() =>
+      expect(existingDmOption).toHaveTextContent("Alex Chen"),
+    );
+    expect(existingDmOption).toHaveTextContent("Direct message");
+    fireEvent.click(existingDmOption);
+    expect(openConversation).toHaveBeenLastCalledWith("dm-alex");
+    expect(openLink).not.toHaveBeenCalledWith(existingDmHref);
 
     for (const [href, expected] of [
       ["buzz://plugin?id=com.example.catalog&page=detail", "Catalog"],

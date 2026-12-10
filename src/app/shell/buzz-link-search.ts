@@ -38,6 +38,7 @@ export function buildBuzzLinkGroup({
   resolveName,
   conversationName,
   onOpen,
+  onOpenConversation,
 }: {
   href: string;
   link: SearchBuzzLink;
@@ -51,6 +52,7 @@ export function buildBuzzLinkGroup({
   resolveName: (pubkey: string, fallback: string) => string;
   conversationName: (channel: ChannelSummary) => string;
   onOpen: (href: string) => void;
+  onOpenConversation: (channelId: string) => void;
 }): SearchGroup {
   const run = () => onOpen(href);
   const row = (
@@ -167,23 +169,26 @@ export function buildBuzzLinkGroup({
       identities: agentIdentities,
     }).has(link.to);
     const dm = directMessageWith(channels, link.to);
-    return row({
-      label: name,
-      detail: dm ? "Direct message" : "New direct message",
-      icon: UserIcon,
-      kind: "person",
-      avatar: {
-        src: avatarMedia(profile?.picture, media),
-        shape: isAgent ? "squircle" : "circle",
-        name,
+    return row(
+      {
+        label: name,
+        detail: dm ? "Direct message" : "New direct message",
+        icon: UserIcon,
+        kind: "person",
+        avatar: {
+          src: avatarMedia(profile?.picture, media),
+          shape: isAgent ? "squircle" : "circle",
+          name,
+        },
+        action: dm ? "Open direct message" : "Start direct message",
+        // Preview an existing DM with this person; never show unrelated channel
+        // messages when starting a brand-new DM.
+        peek: dm
+          ? { kind: "channel", channelId: dm.id, about: dm.description }
+          : undefined,
       },
-      action: dm ? "Open direct message" : "Start direct message",
-      // Preview an existing DM with this person; never show unrelated channel
-      // messages when starting a brand-new DM.
-      peek: dm
-        ? { kind: "channel", channelId: dm.id, about: dm.description }
-        : undefined,
-    });
+      dm ? () => onOpenConversation(dm.id) : run,
+    );
   }
 
   if (link.format === "plugin") {

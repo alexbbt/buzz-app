@@ -3058,6 +3058,10 @@ export function SearchResults({
             cancelPersonOpen();
             openLink(href);
           },
+          onOpenConversation: (channelId) => {
+            cancelPersonOpen();
+            openConversation(channelId);
+          },
         })
       : undefined;
   const resultGroups: readonly SearchGroup[] = buzzLinkGroup
