@@ -286,6 +286,27 @@ it("binds a verified handle to its holder over a tagged namesake, in any case", 
       verifiedLonger,
     ).filter((part) => part.target),
   ).toEqual([{ text: "@asmith jones", target: profileTarget(other) }]);
+  // Past the handle, a longer unverified name never binds, even beside a
+  // longer verified one it extends.
+  const captor = new Map(verifiedLonger)
+    .set(other, {
+      name: "Asmith Jones",
+      verified: {
+        displayName: "Asmith Jones",
+        username: "ajones",
+        status: "checked",
+      },
+    } as Profile)
+    .set(mic, { name: "asmith jones please" });
+  const captured = (content: string) =>
+    profileMentionParts(
+      { ...row, content, mentions: [alice, other, mic] },
+      captor,
+    ).filter((part) => part.target);
+  expect(captured("@Asmith Jones please")).toEqual([
+    { text: "@Asmith Jones", target: profileTarget(other) },
+  ]);
+  expect(captured("@asmith jones please")).toEqual([]);
   // A hyphen continues a username, so a longer handle-like word binds no one,
   // even when the handle's holder is the only person tagged.
   expect(bound("@asmith-jones")).toEqual([]);

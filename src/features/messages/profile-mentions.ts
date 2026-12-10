@@ -170,10 +170,21 @@ export function profileMentionParts(
           verifiedNames.has(name.toLowerCase()) &&
           reads(name),
       );
+    // Past the handle, only a verified name written in its own case binds.
+    const binding = longer
+      ? candidates.find(
+          ([name]) =>
+            name.length > (handle as string).length &&
+            verifiedNames.has(name.toLowerCase()) &&
+            text.startsWith(name, i + 1) &&
+            fits(name),
+        )
+      : undefined;
     const candidate: readonly [string, ReadonlySet<string>] | undefined = longer
-      ? named && named[0].length > (handle as string).length
-        ? named
-        : [text.slice(i + 1, i + 1 + longer[0].length), new Set<string>()]
+      ? (binding ?? [
+          text.slice(i + 1, i + 1 + longer[0].length),
+          new Set<string>(),
+        ])
       : handle
         ? [
             text.slice(i + 1, i + 1 + handle.length),
