@@ -246,12 +246,12 @@ if that desktop app is up and running.
   emoji when you press Space or Enter. ⌘Z brings back what you typed.
   Emoticons in code and links stay as typed. Turn this off in
   **Settings → Appearance → Convert emoticons to emoji**.
-- **Schedule send.** Where the community supports it, the clock beside the
-  formatting button posts the message later, even if your devices are off then.
-  A count on the clock means that conversation has scheduled messages:
-  **Scheduled messages** in its menu lists them by day to edit, reschedule,
-  send now or cancel, and shows ones that didn't send. **Scheduled** in the
-  sidebar lists them from every conversation.
+- **Schedule send.** Where the community supports it, the schedule-send button
+  beside the formatting button posts the message later, even if your devices are
+  off then. When that conversation has scheduled messages, a line above the
+  message box shows the count and next send time with **View** to edit,
+  reschedule, send now or cancel them, and shows ones that didn't send.
+  **Scheduled** in the sidebar lists them from every conversation.
 - **Drafts.** Every message box open on a conversation shares its draft. A box
   you aren't working in follows a draft edited, sent or cleared elsewhere. If
   that could lose your work, **This draft changed elsewhere** offers **Keep my
@@ -346,6 +346,11 @@ if that desktop app is up and running.
 - **Claude Code** runs from Buzz's own copy, which Buzz downloads, checks and
   updates on macOS, Windows and Linux. Windows needs nothing installed beyond
   Buzz: no Git for Windows or bash.
+- **A refused Builderlab identity link** means this device’s identity is linked
+  to another Builderlab account or was previously unlinked. Creating an agent
+  or finishing its setup then offers **Open Builderlab settings**, which keeps
+  the explanation visible and offers **Sign out in Identity**. Sign in with the account
+  used to set up the identity; contact support if it still fails.
 - **An agent's page** has its identity and instructions, settings, **Memory**,
   **Activity** (its past sessions) and plugin tabs such as **Attention**.
   Local Claude and Codex transcripts can open on recent activity. Choose
