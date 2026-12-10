@@ -94,6 +94,15 @@ export function useOwnerWelcome({
     // A greeting can arrive even when its answer is lost, and rename it.
     followProviderName(scope, agent);
     const unchanged = holdBestie(session, scope, agent);
+    // A choice made while this welcome is pending is recorded as it happens,
+    // before the request, the winner's adoption or the inventory read can
+    // fail, so a later visit never takes that choice for its own baseline.
+    const store = savedAgentStore(session, scope);
+    let settled = false;
+    const protect = () => {
+      if (!settled && !unchanged()) keepBestie(scope, agent, channel);
+    };
+    const stop = store.subscribe(protect);
     void (async () => {
       const { claimed, claimedChat, unclaimed } = await welcome
         .enqueue({
@@ -135,6 +144,7 @@ export function useOwnerWelcome({
           throw new Error("The greeted DM isn't available here yet.");
         if (!rememberWelcomedChat(scope, agent, greeted))
           throw new Error("The greeted DM couldn't be saved.");
+        settled = true;
         releaseBestie(scope, agent);
         return;
       }
@@ -150,8 +160,14 @@ export function useOwnerWelcome({
       if (unclaimed) rememberFirstAgent(scope, claimed);
       if (claimedChat && !rememberWelcomedChat(scope, claimed, claimedChat))
         throw new Error("The greeted DM couldn't be saved.");
+      settled = true;
       if (!kept) await chooseDefaultAgent(session, scope, claimed);
       forgetFirstAgent(scope, agent);
-    })().catch(() => attempted.delete(id));
+    })()
+      .catch(() => attempted.delete(id))
+      .finally(() => {
+        protect();
+        stop();
+      });
   }, [session, scope, community, agent, channel, welcome]);
 }

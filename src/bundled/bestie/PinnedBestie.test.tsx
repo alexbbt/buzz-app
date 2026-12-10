@@ -1101,13 +1101,18 @@ describe("a first hosted agent", () => {
       return f;
     };
     const reselect = async (f: Awaited<ReturnType<typeof start>>) => {
-      let answer!: (claim: {
+      let resolve!: (claim: {
         agent: string;
         channel: string;
         state: string;
       }) => void;
+      let reject!: (reason: unknown) => void;
       f.enqueue.mockImplementationOnce(
-        () => new Promise((resolve) => (answer = resolve)),
+        () =>
+          new Promise((done, fail) => {
+            resolve = done;
+            reject = fail;
+          }),
       );
       f.mount();
       await waitFor(() => expect(f.enqueue).toHaveBeenCalledOnce());
@@ -1115,7 +1120,7 @@ describe("a first hosted agent", () => {
         await chooseDefaultAgent(f.session, f.scope, libraryOnly);
         await chooseDefaultAgent(f.session, f.scope, pollen);
       });
-      return answer;
+      return { resolve, reject };
     };
     const full = () => {
       const set = Storage.prototype.setItem;
@@ -1131,7 +1136,7 @@ describe("a first hosted agent", () => {
     it("is never undone by a later visit while that welcome is unsettled", async () => {
       const f = await start();
       const blocked = full();
-      const answer = await reselect(f);
+      const answer = (await reselect(f)).resolve;
       await act(async () => answer(winner));
       await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
       expect(record.value).toBe(pollen);
@@ -1148,9 +1153,74 @@ describe("a first hosted agent", () => {
       ).toBeNull();
     });
 
+    it.each([
+      [
+        "the claimed agent is still unavailable",
+        async (f: Awaited<ReturnType<typeof start>>) => {
+          f.hide(fizz);
+          return {
+            fail: (answer: Awaited<ReturnType<typeof reselect>>) =>
+              answer.resolve(winner),
+            recover: () => f.reveal(fizz),
+          };
+        },
+      ],
+      [
+        "the request fails",
+        async () => ({
+          fail: (answer: Awaited<ReturnType<typeof reselect>>) =>
+            answer.reject(new Error("offline")),
+          recover: () => {},
+        }),
+      ],
+      [
+        "reading the inventory fails",
+        async (f: Awaited<ReturnType<typeof start>>) => {
+          const refresh = vi
+            .spyOn(f.session.agentChoices, "refresh")
+            .mockRejectedValue(new Error("inventory down"));
+          return {
+            fail: (answer: Awaited<ReturnType<typeof reselect>>) =>
+              answer.resolve(winner),
+            recover: () => refresh.mockRestore(),
+          };
+        },
+      ],
+    ])(
+      "survives a failed attempt, so the next visit doesn't replace it when %s",
+      async (_, route) => {
+        const f = await start();
+        const { fail, recover } = await route(f);
+        const answer = await reselect(f);
+        await act(async () => fail(answer));
+        await act(async () => new Promise((r) => setTimeout(r, 2_500)));
+        expect(record.value).toBe(pollen);
+        recover();
+        cleanup();
+        f.enqueue.mockResolvedValue(winner);
+        f.mount();
+        await waitFor(() => expect(f.enqueue).toHaveBeenCalledTimes(2));
+        await act(async () => new Promise((r) => setTimeout(r, 50)));
+        expect(record.value).toBe(pollen);
+        expect(readView(f.scope, "solo:default-agent", null)).toBe(pollen);
+        expect(
+          readView(f.scope, `bestie-welcome-kept.v1:${pollen}`, null),
+        ).toBeNull();
+      },
+      15_000,
+    );
+
+    it("is recorded when the choice is made, before the request answers", async () => {
+      const f = await start();
+      await reselect(f);
+      expect(readView(f.scope, `bestie-welcome-kept.v1:${pollen}`, null)).toBe(
+        pollenDM,
+      );
+    });
+
     it("ends with that welcome, so a later explicit choice is honoured", async () => {
       const f = await start();
-      const answer = await reselect(f);
+      const answer = (await reselect(f)).resolve;
       await act(async () => answer(winner));
       await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
       expect(record.value).toBe(pollen);
