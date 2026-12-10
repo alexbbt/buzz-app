@@ -194,6 +194,13 @@ test.describe("Side-pane thread placement", () => {
     expect(await drawn(page)).toEqual({ sheet: false, tab: false });
     await page.goBack();
     await expect.poll(async () => (await state(page)).entry.id).toBe(origin.id);
+    // Forward offers it again, before any tab.
+    await watchDrawn(page);
+    await page.goForward();
+    await expect(destination(page)).toBeVisible();
+    expect(await drawn(page)).toEqual({ sheet: false, tab: false });
+    await page.goBack();
+    await expect.poll(async () => (await state(page)).entry.id).toBe(origin.id);
 
     await decline(page);
     await activate(link);
@@ -203,7 +210,79 @@ test.describe("Side-pane thread placement", () => {
         .getByRole("tab", { name: /Thread root 0/ }),
     ).toBeVisible();
     await expect(destination(page)).toHaveCount(0);
-    expect(await offers(page)).toHaveLength(2);
+    expect(await offers(page)).toHaveLength(3);
+  });
+
+  test("an open thread's tab is offered again, another tab chosen meanwhile keeps the selection, and a page out of time gets none", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    const [first, second] = roots(app);
+    const tab = (name) =>
+      page.getByRole("tablist", { name: "Panel tabs" }).getByRole("tab", {
+        name,
+      });
+    const hold = () =>
+      page.evaluate(() => {
+        delete window.fixtureMessageLinks.release;
+        window.fixtureMessageLinks.mode = "hold";
+      });
+    const holding = () =>
+      expect
+        .poll(() => page.evaluate(() => !!window.fixtureMessageLinks.release))
+        .toBe(true);
+    const aborted = () =>
+      page.evaluate(() => window.fixtureMessageLinks.signal.aborted);
+    await decline(page);
+    await activate(viewThread(page, first));
+    await expect(tab(/Thread root 0/)).toBeVisible();
+    await activate(viewThread(page, second));
+    await expect(tab(/Thread root 1/)).toHaveAttribute("aria-selected", "true");
+    // A thread whose tab is open is offered again; declined, its tab shows.
+    await activate(viewThread(page, first));
+    await expect(tab(/Thread root 0/)).toHaveAttribute("aria-selected", "true");
+    expect(await offers(page)).toHaveLength(3);
+    await expect(destination(page)).toHaveCount(0);
+
+    // Choosing another tab while a page decides ends the offer: a late claim
+    // takes nothing, and the chosen tab keeps the selection and its reply box
+    // the focus.
+    const third = app.append("primary", "alpha", "Third root");
+    app.threadSummary(third.id, [app.viewer], 1);
+    await hold();
+    await activate(viewThread(page, third));
+    await holding();
+    await tab(/Thread root 1/).click();
+    await expect(tab(/Thread root 1/)).toHaveAttribute("aria-selected", "true");
+    expect(await aborted()).toBe(true);
+    await page.evaluate(() => window.fixtureMessageLinks.release());
+    await expect.poll(async () => (await state(page)).status).toBe("opened");
+    await expect(destination(page)).toHaveCount(0);
+    await expect(tab(/Third root/)).toBeVisible();
+    await expect(tab(/Thread root 1/)).toHaveAttribute("aria-selected", "true");
+    await expect(
+      page
+        .getByRole("textbox", { name: "Reply to thread", exact: true })
+        .and(page.locator(":focus")),
+    ).toBeVisible();
+
+    // A page out of time gets nothing; the thread's tab draws.
+    await tab(/Thread root 0/).click();
+    await page
+      .locator(
+        '.buzz-tabs-item:has([role="tab"][aria-selected="true"]) > button:not([role="tab"])',
+      )
+      .click();
+    await expect(tab(/Thread root 0/)).toHaveCount(0);
+    await hold();
+    await activate(viewThread(page, first));
+    await holding();
+    await expect(tab(/Thread root 0/)).toHaveAttribute("aria-selected", "true");
+    expect(await aborted()).toBe(true);
+    await page.evaluate(() => window.fixtureMessageLinks.release());
+    await expect(destination(page)).toHaveCount(0);
+    await expect(tab(/Thread root 0/)).toHaveAttribute("aria-selected", "true");
   });
 
   test("a declined thread opens in its tab as a choice does, and Reply opens it at once", async ({

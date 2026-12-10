@@ -72,20 +72,23 @@ export function ThreadLinkOffer({
   navigation: PageNavigation;
   onSettled(): void;
 }) {
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      spendMessageLinkOffer(navigation);
-      onSettled();
-    }, HOLD);
-    return () => clearTimeout(timer);
+  // However the hold ends, the visit's offer ends with it: the reader drawn
+  // next is never claimed once it shows.
+  const settle = useCallback(() => {
+    spendMessageLinkOffer(navigation);
+    onSettled();
   }, [navigation, onSettled]);
+  useEffect(() => {
+    const timer = setTimeout(settle, HOLD);
+    return () => clearTimeout(timer);
+  }, [settle]);
   // An offer spent elsewhere, as by Reply on the same thread, ends the hold.
   const spent = useSpentMessageLinkOffer(navigation);
   useEffect(() => {
     if (spent) onSettled();
   }, [spent, onSettled]);
   return confirmed && !spent ? (
-    <ThreadRootRead {...thread} navigation={navigation} onSettled={onSettled} />
+    <ThreadRootRead {...thread} navigation={navigation} onSettled={settle} />
   ) : null;
 }
 
@@ -98,6 +101,15 @@ function ThreadRootRead({
   onSettled,
 }: Omit<Parameters<typeof ThreadLinkOffer>[0], "confirmed">) {
   const [view, setView] = useState<ThreadView>();
+  // A link that names only its message reads it as the thread; a reply found
+  // there is read again exactly, under the root it names, to verify it.
+  const [found, setFound] = useState<{ from: string; root: string }>();
+  const rootId = found?.from === threadRootId ? found.root : threadRootId;
+  const exact = messageId !== rootId;
+  const foundRoot = useCallback(
+    (root: string) => setFound({ from: threadRootId, root }),
+    [threadRootId],
+  );
   // Allocated and disposed together, so a discarded render leaks no view. A
   // layout effect disposes before the thread's own reader allocates in the
   // commit that releases the hold: the reader resumes from what this read.
@@ -105,8 +117,8 @@ function ThreadRootRead({
     let next: ThreadView;
     try {
       next = session.thread(channelId, messageId, {
-        exact: messageId !== threadRootId,
-        openedRoot: threadRootId,
+        exact,
+        openedRoot: rootId,
         reading: true,
       });
     } catch {
@@ -119,11 +131,12 @@ function ThreadRootRead({
       next.dispose();
       setView((shown) => (shown === next ? undefined : shown));
     };
-  }, [session, channelId, messageId, threadRootId, onSettled]);
+  }, [session, channelId, messageId, rootId, exact, onSettled]);
   return view ? (
     <ThreadRootOffer
       view={view}
       messageId={messageId}
+      onReply={exact ? undefined : foundRoot}
       navigation={navigation}
       onSettled={onSettled}
     />
@@ -133,11 +146,15 @@ function ThreadRootRead({
 function ThreadRootOffer({
   view,
   messageId,
+  onReply,
   navigation,
   onSettled,
 }: {
   view: ThreadView;
   messageId: string;
+  /** Given while the message is read as its own thread: a reply found there
+   * is read again under its root. */
+  onReply?: ((root: string) => void) | undefined;
   navigation: PageNavigation;
   onSettled(): void;
 }) {
@@ -158,9 +175,23 @@ function ThreadRootOffer({
     false,
     onSettled,
   );
+  // Read as its own thread, a reply shows the root it belongs to.
+  const replyRoot =
+    onReply &&
+    snapshot.rootVerified &&
+    snapshot.root &&
+    snapshot.root.id !== messageId &&
+    !snapshot.root.delivery &&
+    !snapshot.root.threadRootId
+      ? snapshot.root.id
+      : undefined;
+  useEffect(() => {
+    if (replyRoot) onReply?.(replyRoot);
+  }, [replyRoot, onReply]);
   // A root that can't be verified, or a read that fails, has nothing to
   // offer: draw the thread, which explains it.
   const failed =
+    !replyRoot &&
     !offering &&
     !checkingThreadRoot(snapshot, messageId) &&
     (snapshot.status === "error" ||

@@ -712,6 +712,8 @@ export function useChannelTabState(
         messageId: string;
         rootId: string;
         pane?: TabPane | undefined;
+        /** Open its tab behind the selection the person has since chosen. */
+        behind?: boolean | undefined;
       },
       /** A new visit keeps the current selection instead of the conversation. */
       keep = false,
@@ -771,6 +773,13 @@ export function useChannelTabState(
             : keep || host
               ? next
               : { ...next, mainSelected: undefined };
+        if (routed?.behind)
+          return {
+            ...entered,
+            selected: state.selected,
+            mainSelected: state.mainSelected,
+            paneOpen: state.paneOpen,
+          };
         return host
           ? withThread(
               entered,

@@ -1967,6 +1967,12 @@ function ChannelWorkspace({
   // sheet's is: the conversation stays as it is until no page takes it.
   const [heldThread, setHeldThread] = useState<PageNavigation>();
   const releasedThread = useRef<PageNavigation>(undefined);
+  // The selection when the hold began. Choosing another tab during it ends
+  // the offer, and the visit then opens behind that choice.
+  const heldSelection = useRef<{ side: string; main: string | undefined }>(
+    undefined,
+  );
+  const supersededThread = useRef<PageNavigation>(undefined);
   // A thread chosen in this conversation and offered to pages first.
   const chosenThread = useRef<{
     channelId: string;
@@ -2054,7 +2060,13 @@ function ChannelWorkspace({
       ) &&
       holdsMessageLinkOffer(navigation)
     ) {
-      if (heldThread !== navigation) setHeldThread(navigation);
+      if (heldThread !== navigation) {
+        heldSelection.current = {
+          side: tabState.getSelected(),
+          main: tabState.getMainSelected(),
+        };
+        setHeldThread(navigation);
+      }
       return;
     }
     if (routedThread || !requestedMessage || exact?.inTimeline) {
@@ -2115,12 +2127,14 @@ function ChannelWorkspace({
           : undefined;
       // A thread opened from the side pane gets its tab there, whatever
       // pane the setting gives threads.
-      const fromSide =
+      const placed =
         routedThread &&
         !routedThread.pane &&
         openedFromSide(navigator, navigation.entryId)
           ? { ...routedThread, pane: "side" as const }
           : routedThread;
+      const behind = !!placed && supersededThread.current === navigation;
+      const fromSide = placed && behind ? { ...placed, behind } : placed;
       tabState.enterVisit(
         `${navigation.entryId}:${detail ? "detail" : routedThread ? "thread" : "channel"}`,
         detail && !detailReply ? undefined : fromSide,
@@ -2152,11 +2166,18 @@ function ChannelWorkspace({
           fromSide?.pane ?? threadPane,
         );
       }
+      // Its tab isn't shown, so no reader acknowledges the visit.
+      if (behind) navigation.complete({ status: "opened" });
       // A link to the visit on screen restarts it, and a visit is applied
       // once. The link asked for its thread, so that thread's tab takes the
       // selection back from whatever was chosen since.
       const repeated = repeatedOpening(navigator);
-      if (routedThread && repeated && repeated !== reselected.current) {
+      if (
+        routedThread &&
+        !behind &&
+        repeated &&
+        repeated !== reselected.current
+      ) {
         reselected.current = repeated;
         tabState.selectThread(routedThread.channelId, routedThread.rootId);
       }
@@ -2260,6 +2281,22 @@ function ChannelWorkspace({
     tabState.openThreadTab,
     threadPane,
   ]);
+  useLayoutEffect(() => {
+    const held = heldThread;
+    const from = heldSelection.current;
+    if (
+      !held ||
+      !from ||
+      (tabState.selected === from.side && tabState.mainSelected === from.main)
+    )
+      return;
+    // The person chose another tab while pages were offered the thread: no
+    // page takes it now, and it opens behind their choice.
+    supersededThread.current = held;
+    chosenThread.current = undefined;
+    spendMessageLinkOffer(held);
+    releaseThread();
+  }, [heldThread, tabState.selected, tabState.mainSelected, releaseThread]);
   const mounted = useRef(false);
   const channel = useRef(current?.id);
   useLayoutEffect(() => {

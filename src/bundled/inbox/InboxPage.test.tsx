@@ -4480,9 +4480,11 @@ it("lets a page claim a thread row before its tab opens, and opens the tab when 
   expect(h.open).toHaveBeenCalledOnce();
 });
 
-it("cancels a pending thread offer when the viewer acts again, as by selecting a tab", async () => {
-  let answer: (params: string) => void = () => {};
-  let signal: AbortSignal | undefined;
+const pendingThreadOffer = async () => {
+  const offer: {
+    answer: (params: string) => void;
+    signal?: AbortSignal;
+  } = { answer: () => {} };
   const pages: RegisteredPage[] = [
     {
       pluginId: "example",
@@ -4495,9 +4497,9 @@ it("cancels a pending thread offer when the viewer acts again, as by selecting a
         version: 1,
         validate: (params) => params === "board",
         resolveMessageLink(_link, aborted) {
-          signal = aborted;
+          offer.signal = aborted;
           return new Promise<string>((resolve) => {
-            answer = resolve;
+            offer.answer = resolve;
           });
         },
       },
@@ -4506,20 +4508,47 @@ it("cancels a pending thread offer when the viewer acts again, as by selecting a
   const h = fixture({
     pages: { snapshot: () => pages, subscribe: () => () => {} },
   });
-  render(h.view);
+  const view = render(h.view);
   await waitFor(() => expect(rows()).toHaveLength(2));
   const thread = rows().find((row) =>
     row.textContent?.includes("A thread update"),
   );
   if (!thread) throw Error("Missing thread row");
   fireEvent.click(within(thread).getByRole("button", { name: /^Open / }));
-  await waitFor(() => expect(signal).toBeDefined());
-  fireEvent.pointerDown(screen.getByRole("tab", { name: "Activity" }));
-  expect(signal?.aborted).toBe(true);
-  answer("board");
+  await waitFor(() => expect(offer.signal).toBeDefined());
+  return { h, offer, view };
+};
+
+it.each([
+  [
+    "selecting a tab",
+    () => fireEvent.pointerDown(screen.getByRole("tab", { name: "Activity" })),
+  ],
+  ["a tab shortcut", () => window.dispatchEvent(new Event("buzz:next-tab"))],
+])(
+  "cancels a pending thread offer and its open after %s",
+  async (_, choose) => {
+    const { h, offer } = await pendingThreadOffer();
+    choose();
+    expect(offer.signal?.aborted).toBe(true);
+    offer.answer("board");
+    await act(async () => {});
+    expect(h.open).not.toHaveBeenCalled();
+    expect(queryReader()).not.toBeInTheDocument();
+  },
+);
+
+it("opens the row at once when the viewer acts during a thread offer without choosing anything", async () => {
+  const { h, offer } = await pendingThreadOffer();
+  fireEvent.keyDown(document.body, { key: "Shift" });
+  fireEvent.keyDown(document.body, { key: "ArrowDown", repeat: true });
+  expect(offer.signal?.aborted).toBe(false);
+  fireEvent.pointerDown(document.body);
+  expect(offer.signal?.aborted).toBe(true);
+  await waitFor(() => expect(queryReader()).toBeInTheDocument());
+  offer.answer("board");
   await act(async () => {});
   expect(h.open).not.toHaveBeenCalled();
-  expect(queryReader()).not.toBeInTheDocument();
 });
 
 it("opens a reply whose thread root is gone in its tab, offering it to no page", async () => {

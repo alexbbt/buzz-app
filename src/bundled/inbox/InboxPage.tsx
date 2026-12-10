@@ -137,6 +137,20 @@ const targetOf = (item: InboxItem) => ({
  * others open at their message. A DM row opens as its thread only when that
  * thread alone shows its unread messages; its read then stops before any
  * message outside the thread. */
+// A press on one of these, or one of these keys, chooses something else.
+const CHOICES =
+  'a[href], button, input, select, textarea, summary, [contenteditable="true"], [contenteditable=""], [role="button"], [role="tab"], [role="link"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="checkbox"], [role="radio"], [role="switch"]';
+const CHOICE_KEYS = new Set(["Enter", " ", "Escape"]);
+const MODIFIER_KEYS = new Set([
+  "Shift",
+  "Control",
+  "Alt",
+  "Meta",
+  "CapsLock",
+  "Fn",
+  "AltGraph",
+]);
+
 const tabTarget = (
   item: Pick<
     InboxItem,
@@ -456,17 +470,46 @@ function InboxList({
     }
     offering.current = request;
     const access = new AbortController();
-    const live = () => current() && !access.signal.aborted && confirmed();
-    const cancel = () => request.abort();
+    // Once the person acts, no page takes the row. An act that chooses
+    // something else, such as another tab, drops the row's open too; any
+    // other opens the row at once.
+    const interrupt = new AbortController();
+    const live = () =>
+      current() &&
+      !access.signal.aborted &&
+      !interrupt.signal.aborted &&
+      confirmed();
+    const choose = () => request.abort();
+    const press = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest(CHOICES))
+        choose();
+      else interrupt.abort();
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.repeat || MODIFIER_KEYS.has(event.key)) return;
+      if (
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        CHOICE_KEYS.has(event.key)
+      )
+        choose();
+      else interrupt.abort();
+    };
     const stop = session.channels.subscribeList(() => {
       if (!confirmed()) access.abort();
     });
-    document.addEventListener("pointerdown", cancel, true);
-    document.addEventListener("keydown", cancel, true);
+    document.addEventListener("pointerdown", press, true);
+    document.addEventListener("keydown", key, true);
+    // Desktop tab shortcuts and menu items switch tabs with no key event.
+    window.addEventListener("buzz:next-tab", choose);
+    window.addEventListener("buzz:previous-tab", choose);
     const settle = () => {
       stop();
-      document.removeEventListener("pointerdown", cancel, true);
-      document.removeEventListener("keydown", cancel, true);
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("keydown", key, true);
+      window.removeEventListener("buzz:next-tab", choose);
+      window.removeEventListener("buzz:previous-tab", choose);
       if (offering.current === request) offering.current = undefined;
     };
     const decline = () => {
@@ -482,7 +525,7 @@ function InboxList({
           threadRootId: tab.threadId,
         },
         live,
-        AbortSignal.any([request.signal, access.signal]),
+        AbortSignal.any([request.signal, access.signal, interrupt.signal]),
       )
       .then((claimed) => {
         if (claimed) settle();

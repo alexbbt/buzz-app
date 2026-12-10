@@ -64,6 +64,7 @@ async function links(page, app) {
     href("beta", reply.id),
     `${href("alpha", root.id)}&thread=${root.id}`,
     `${href("alpha", reply.id)}&thread=${root.id}`,
+    href("alpha", reply.id),
   ];
   const source = app.append(
     "primary",
@@ -124,6 +125,33 @@ test("a verified link resolves in place and rechecks the message on reclick and 
   await expect(destination(page)).toBeVisible();
   expect((await state(page)).entry.id).toBe(resolved.id);
   expect(await offers(page)).toEqual([admitted, admitted, admitted]);
+});
+
+test("a link naming only a reply is offered under its verified root before any tab draws", async ({
+  page,
+  app,
+}) => {
+  const { root, reply, activate } = await links(page, app);
+  await page.evaluate(() => {
+    const drawn = { tab: false };
+    window.threadDrawn = drawn;
+    new MutationObserver(() => {
+      drawn.tab ||= !!document.querySelector(
+        '[role="tablist"][aria-label="Panel tabs"]',
+      );
+    }).observe(document.body, { subtree: true, childList: true });
+  });
+  await activate(5);
+  await expect(destination(page)).toBeVisible();
+  expect(await page.evaluate(() => window.threadDrawn)).toEqual({ tab: false });
+  expect(await offers(page)).toEqual([
+    {
+      scope: scope(app),
+      channelId: "alpha",
+      messageId: reply.id,
+      threadRootId: root.id,
+    },
+  ]);
 });
 
 test("declined, failed, invalid and disabled providers leave the ordinary reveal intact", async ({
