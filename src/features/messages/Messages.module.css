@@ -352,6 +352,19 @@ html[data-keyboard-navigation] .authorLink:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
 }
+.agentProfileButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+html[data-keyboard-navigation] .agentAvatarGroupItem:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
 .authorAgentIcon {
   display: inline-block;
   width: 1em;
@@ -914,6 +927,34 @@ html[data-keyboard-navigation] .attachmentImage:focus-visible {
 }
 .composer[data-editing] {
   overflow: hidden;
+}
+/* Trouble connecting: one small line above the composer, at its left edge. */
+.composerRecovery {
+  margin: 0 0 var(--space-1);
+  padding-inline: var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-secondary);
+}
+.composerRecovery > svg {
+  flex: none;
+}
+/* Over scrolling history: a surface, so it never sits on message text. */
+.composerRecovery[data-floating] {
+  @apply glass-secondary;
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+/* One line, so it never grows up into Jump to latest. */
+.composerRecovery[data-floating] > .composerRecoveryText {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .composerStatus {
   margin: 0;
@@ -2316,8 +2357,7 @@ html[data-keyboard-navigation] .replyBranchCollapse:focus-visible {
    A link preview or attachment under the bubble can be narrower than the
    payload, which media stretches to the row's width. The last of each takes
    the same name, and the last name in tree order wins, so the hook meets the
-   box that ends the row, at the avatar's height. A preview card's wrapper
-   draws no box, so the name goes to what it holds.
+   box that ends the row, at the avatar's height.
    Several files, and a grid of images, fill their box from the start and can
    leave its end empty. A reply on the start side meets its hook at that end,
    so there the last file or tile takes the name too. A reply on the end side
@@ -2341,17 +2381,6 @@ html[data-keyboard-navigation] .replyBranchCollapse:focus-visible {
     .relayedRow *
   )
   > :is([data-link-previews], .messageAttachments)
-  > :last-child:not([data-link-preview-card]),
-:where(.replyItem)
-  .messageContent
-  > .messagePayload:not(
-    [data-message-activity] *,
-    .messageBubble *,
-    .audienceRow *,
-    .relayedRow *
-  )
-  > [data-link-previews]
-  > [data-link-preview-card]:last-child
   > :last-child,
 :where(.replyItem)
   .messageContent
@@ -4969,4 +4998,10 @@ html[data-keyboard-navigation]
   .audienceEntry:has(> .audienceTime)
   > .audiencePanel {
   grid-row: 2;
+}
+
+/* Virtua's layout containment gives every item its own stacking context.
+   A seam's overflowing mark must paint and hit-test above adjacent messages. */
+.feed ol > li:has([data-gutter-run]) {
+  z-index: 2;
 }

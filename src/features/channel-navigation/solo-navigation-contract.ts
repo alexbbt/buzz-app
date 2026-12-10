@@ -100,8 +100,10 @@ export type SoloRegionHandle = Readonly<{
   draftContext: true;
   /** `ui.ChannelGroup` accepts `placement: "team-row"`. */
   teamRowChannelGroups: true;
-  /** `ui.ChannelGroup` renders `rowLead` in Team-row placement. */
-  teamRowLeadChips: true;
+  /** `ui.ChannelGroup` renders `rowControls` in Team-row placement. */
+  teamRowControls: true;
+  /** A Team-row group stays out of a channel tile, which shows `tileAttention`. */
+  teamRowTiles: true;
   /** The same device state as component props, available before mount. */
   state(binding: SoloRegionBinding): SoloRegionProps["state"];
   /** Open New chat for this region. Its first send creates the chat with this
@@ -153,20 +155,22 @@ export type SoloHeaderLeading = Readonly<{
   /** Render the intact controls in a non-interactive anchor, for example for a hover card. */
   wrapControls?(controls: ReactNode): ReactNode;
 }>;
-/** The channel Lead's chip on a Team sidebar row, right after the channel name. */
-export type SoloRowLead = Readonly<{
-  /** Non-interactive artwork: the Lead agent's avatar. */
-  icon: ReactNode;
-  /** Visible chip text, e.g. "Lead". The host never hardcodes it. */
-  text: string;
-  /** Accessible name and tooltip, e.g. "Open Lead: <task title>". */
+/** A plugin control on a Team sidebar row, right after the channel name. */
+export type SoloRowControl = Readonly<{
+  /** Stable within the group; the host keys and orders by array position. */
+  id: string;
+  /** Non-interactive artwork, drawn as given (the host does not clip it). */
+  icon?: ReactNode;
+  /** Visible text. At least one of icon or text. Dropped below 12rem when an icon exists. */
+  text?: string;
+  /** Accessible name and tooltip. */
   label: string;
-  /** The Team row Actions menu item that opens the Lead, e.g. "Open Lead". */
-  menuLabel: string;
-  /** The Lead task is the open destination: the chip takes the selected fill. */
+  /** The control's destination is open: aria-current="page" and the selected fill. */
   selected?: boolean;
   onActivate(): void;
-  /** Render the intact chip in a non-interactive anchor, e.g. for the agent hover card. */
+  /** Optional item in the Team row's Actions and context menus that runs onActivate. */
+  menuItem?: Readonly<{ label: string }>;
+  /** Render the intact control in a non-interactive anchor, e.g. a hover card. */
   wrapControls?(controls: ReactNode): ReactNode;
 }>;
 export type SoloHeaderMenuAction = Pick<
@@ -184,8 +188,8 @@ export type SoloChannelGroupProps = Readonly<{
   /** Offered only while the host permits starting a chat from this channel. */
   onNewTask?(): void;
   headerLeading?: SoloHeaderLeading | undefined;
-  /** Team-row placement only: a Lead chip after the channel name. Other placements ignore it. */
-  rowLead?: SoloRowLead | undefined;
+  /** Team-row placement only: controls after the channel name, in order. Other placements ignore them. */
+  rowControls?: readonly SoloRowControl[] | undefined;
   /** Entries in the Solo channel overflow, after View channel details.
    * The host ignores these in Team-row placement. */
   headerMenuActions?:
@@ -199,6 +203,11 @@ export type SoloChannelGroupProps = Readonly<{
   /** Shows the disclosure, task action and content with the channel's Team
    * sidebar row, which stays the heading, instead of in the region. */
   placement?: "team-row";
+  /** Team-row placement only. A card shown as icons draws the channel as a
+   * tile without the group: no disclosure, task action, row controls or
+   * content. While this is set, the tile shows a dot and gives this text, e.g.
+   * "2 tasks need you", in its hint and accessible description. */
+  tileAttention?: string | undefined;
   children?: ReactNode;
 }>;
 export type SoloWorkspaceProps = Readonly<{

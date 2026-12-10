@@ -59,6 +59,7 @@ it("offers appearance, clock, names, links and the message and agent preferences
     { key: "agents.remember_mentioned", value: true, saved: true },
     { key: "search.unread_first", value: true, saved: true },
     { key: "links.open_in_browser", value: false, saved: true },
+    { key: "sidebar.working_agents_in_previews", value: true, saved: true },
   ]);
   appearance.dispose();
 });
