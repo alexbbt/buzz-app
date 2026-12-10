@@ -255,6 +255,26 @@ it("keeps the device default name on a checked verified save", async () => {
   );
 });
 
+it("keeps the device default name beside a cached lock", async () => {
+  const { service, publish } = verifiedProfileSettings("Signed name", "cached");
+  publish.mockResolvedValue(undefined as never);
+  const user = userEvent.setup();
+
+  const about = await screen.findByLabelText("Profile description (optional)");
+  await waitFor(() => expect(about).toBeEnabled());
+  vi.mocked(communityApi.inspectProfile).mockResolvedValue({
+    exists: true,
+    existing: {},
+    profile: { name: "Signed name", picture: "", about: "Bio" },
+  });
+  await user.type(about, "Bio");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(service.saveProfile).toHaveBeenCalledTimes(1));
+  expect(service.saveProfile).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "Buzz User" }),
+  );
+});
+
 it("saves the checked verified name on a time zone change alone", async () => {
   const { publish } = verifiedProfileSettings("Signed name", "checked");
   const user = userEvent.setup();
