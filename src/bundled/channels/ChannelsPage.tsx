@@ -135,7 +135,10 @@ import { LinkThreadTabContext } from "../../features/conversation/LinkLabelConte
 import { placeExactOpening } from "../../features/conversation/exact-opening";
 import { confirmedChannel } from "../../features/conversation/ConfirmedChannel";
 import { ThreadLinkOffer } from "../../features/messages/thread-link-offer";
-import { holdsMessageLinkOffer } from "../../features/messages/use-message-link-offer";
+import {
+  holdsMessageLinkOffer,
+  spendMessageLinkOffer,
+} from "../../features/messages/use-message-link-offer";
 import { flushSync } from "react-dom";
 import {
   useCallback,
@@ -1964,10 +1967,16 @@ function ChannelWorkspace({
   // sheet's is: the conversation stays as it is until no page takes it.
   const [heldThread, setHeldThread] = useState<PageNavigation>();
   const releasedThread = useRef<PageNavigation>(undefined);
+  // A thread chosen in this conversation and offered to pages first.
+  const chosenThread = useRef<{
+    channelId: string;
+    messageId: string;
+    rootId: string;
+  }>(undefined);
   const releaseThread = useCallback(
     () =>
       setHeldThread((held) => {
-        releasedThread.current = held;
+        if (held) releasedThread.current = held;
         return undefined;
       }),
     [],
@@ -2028,14 +2037,20 @@ function ChannelWorkspace({
         navigation.target.kind === "conversation" && navigation.target.detail
       ) &&
       releasedThread.current !== navigation &&
-      // Back and Forward restore the thread's tab, and a tab already showing
-      // the thread is only selected again; its reader offers the visit as it
-      // reveals it.
-      !navigation.traversal &&
+      // A tab already showing the thread is only selected again; its reader
+      // offers the visit as it reveals it. Back and Forward to a claimed
+      // visit offer it again, before any tab, as its link did.
       !threadTab(
         routingTabs.current,
         routedThread.channelId,
         routedThread.rootId,
+      ) &&
+      // A tab whose root resolved elsewhere still hosts this message's visit.
+      !routingTabs.current.some(
+        (tab) =>
+          tab.kind === "thread" &&
+          tab.channelId === routedThread.channelId &&
+          tab.messageId === routedThread.messageId,
       ) &&
       holdsMessageLinkOffer(navigation)
     ) {
@@ -2115,6 +2130,28 @@ function ChannelWorkspace({
           : undefined,
         over,
       );
+      // A thread chosen here, which no page took, opens as a choice does:
+      // its reply box takes focus, so Escape closes its tab.
+      const chosen = chosenThread.current;
+      if (
+        chosen &&
+        routedThread &&
+        !navigation.traversal &&
+        navigation.target.kind === "conversation" &&
+        navigation.target.messageLink &&
+        chosen.channelId === routedThread.channelId &&
+        chosen.messageId === routedThread.messageId &&
+        chosen.rootId === routedThread.rootId
+      ) {
+        chosenThread.current = undefined;
+        tabState.openThreadTab(
+          chosen.channelId,
+          chosen.messageId,
+          chosen.rootId,
+          undefined,
+          fromSide?.pane ?? threadPane,
+        );
+      }
       // A link to the visit on screen restarts it, and a visit is applied
       // once. The link asked for its thread, so that thread's tab takes the
       // selection back from whatever was chosen since.
@@ -2220,6 +2257,8 @@ function ChannelWorkspace({
     panels,
     panelTrigger,
     heldThread,
+    tabState.openThreadTab,
+    threadPane,
   ]);
   const mounted = useRef(false);
   const channel = useRef(current?.id);
@@ -2258,10 +2297,24 @@ function ChannelWorkspace({
       tabState.leaveVisit();
       // Retire transient details first; selecting the thread is the last word.
       open(undefined);
+      chosenThread.current = undefined;
+      // Reply asks for this thread's reply box: no page takes a visit still
+      // being offered after it.
+      if (intent === "reply") spendMessageLinkOffer(linkNavigation.current);
       // A page may claim the thread, as it may a link to it. Its address
       // reads it here as a link's does, inline or in its tab, when none
-      // does. Reply stays here: it asks for this thread's reply box.
-      if (navigator && viewer && intent !== "reply" && linkClaims.current?.()) {
+      // does. Only a live, confirmed channel's thread is offered; one shown
+      // from the cache opens here at once.
+      const live = linkChannel.current;
+      if (
+        navigator &&
+        viewer &&
+        intent !== "reply" &&
+        live?.id === channelId &&
+        confirmedChannel("thread", live, viewer) &&
+        linkClaims.current?.()
+      ) {
+        chosenThread.current = { channelId, messageId, rootId: threadRootId };
         void navigator.open({
           version: 1,
           kind: "conversation",
@@ -2688,10 +2741,14 @@ function ChannelWorkspace({
   const linkTabs = useRef(tabState.tabs);
   const linkThreads = useRef(secondary.inlineThread);
   const linkClaims = useRef(claimsMessageLinks);
+  const linkNavigation = useRef(navigation);
+  const linkChannel = useRef(cached ? undefined : current);
   useLayoutEffect(() => {
     linkTabs.current = tabState.tabs;
     linkThreads.current = secondary.inlineThread;
     linkClaims.current = claimsMessageLinks;
+    linkNavigation.current = navigation;
+    linkChannel.current = cached ? undefined : current;
   });
   const openLink = useCallback(
     (
@@ -3387,8 +3444,11 @@ function ChannelWorkspace({
             key={current.id}
             cached={cached}
             // The composer below mounts TypingIndicator for members of a live channel.
+            // While a page is offered the thread, the visit isn't the
+            // timeline's to restore or settle.
             navigation={
               !inlineLinkNavigation &&
+              heldThread !== navigation &&
               (!requestedMessage ||
                 exact?.inTimeline ||
                 (contextTarget &&

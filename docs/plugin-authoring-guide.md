@@ -271,15 +271,17 @@ replies or reply count in Channels (not its Reply action), the channel
 activity card, Activity and its preview, a notification, and a search result.
 A thread is offered before Buzz draws its sheet or tab, and Activity offers
 its row before opening the row's tab, from the message and root it already
-holds, so a claimed thread opens straight to your page. A thread your page
+holds, so a claimed thread opens straight to your page. A reply whose root
+Activity can't find opens in its tab without an offer. A thread your page
 opens inside its own conversation workspace is never offered, so it opens
 there.
 
 Return JSON params for your own page, or `undefined` to decline. Buzz keeps the
 link's scope and checks the params with `route.validate`. Active pages get offers
 in contribution-key order, with a shared budget of up to one second. Honor the
-`AbortSignal` when the visit, reader, session, or page registration changes, or
-when the budget ends. Your page still checks access to its own data.
+`AbortSignal` when the visit, reader, session, or page registration changes,
+when the person makes another choice, or when the budget ends. Your page still
+checks access to its own data.
 
 If no resolver supplies a valid route in time, Channels opens the message or
 its thread, and Activity opens its tab. The original link address and history

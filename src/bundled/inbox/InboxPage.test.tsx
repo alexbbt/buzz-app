@@ -989,6 +989,8 @@ function fixture(
     guest?: boolean;
     /** Pages that may claim a row's thread. */
     pages?: PagesReader;
+    /** The reply mentions the viewer in a thread whose root is gone. */
+    missingRoot?: boolean;
   } = {},
 ) {
   const viewer = keypair(),
@@ -1072,9 +1074,18 @@ function fixture(
   const mention = message(alice, "room", "Please review **this**", 21, [
     ["p", viewer.pubkey],
   ]);
-  const reply = message(alice, "room", "A thread update", 22, [
-    ["e", roots[0]?.id ?? "", "", "reply"],
-  ]);
+  const reply = message(
+    alice,
+    "room",
+    "A thread update",
+    22,
+    options.missingRoot
+      ? [
+          ["e", "f".repeat(64), "", "reply"],
+          ["p", viewer.pubkey],
+        ]
+      : [["e", roots[0]?.id ?? "", "", "reply"]],
+  );
   const events = [
     roster(
       relayKey,
@@ -4467,6 +4478,83 @@ it("lets a page claim a thread row before its tab opens, and opens the tab when 
   expect(await findReader()).toBeInTheDocument();
   expect(seen).toEqual([offered, offered]);
   expect(h.open).toHaveBeenCalledOnce();
+});
+
+it("cancels a pending thread offer when the viewer acts again, as by selecting a tab", async () => {
+  let answer: (params: string) => void = () => {};
+  let signal: AbortSignal | undefined;
+  const pages: RegisteredPage[] = [
+    {
+      pluginId: "example",
+      id: "board",
+      key: "example/board",
+      revision: "one",
+      title: "Board",
+      component: () => null,
+      route: {
+        version: 1,
+        validate: (params) => params === "board",
+        resolveMessageLink(_link, aborted) {
+          signal = aborted;
+          return new Promise<string>((resolve) => {
+            answer = resolve;
+          });
+        },
+      },
+    },
+  ];
+  const h = fixture({
+    pages: { snapshot: () => pages, subscribe: () => () => {} },
+  });
+  render(h.view);
+  await waitFor(() => expect(rows()).toHaveLength(2));
+  const thread = rows().find((row) =>
+    row.textContent?.includes("A thread update"),
+  );
+  if (!thread) throw Error("Missing thread row");
+  fireEvent.click(within(thread).getByRole("button", { name: /^Open / }));
+  await waitFor(() => expect(signal).toBeDefined());
+  fireEvent.pointerDown(screen.getByRole("tab", { name: "Activity" }));
+  expect(signal?.aborted).toBe(true);
+  answer("board");
+  await act(async () => {});
+  expect(h.open).not.toHaveBeenCalled();
+  expect(queryReader()).not.toBeInTheDocument();
+});
+
+it("opens a reply whose thread root is gone in its tab, offering it to no page", async () => {
+  const resolveMessageLink = vi.fn(() => "board");
+  const pages: RegisteredPage[] = [
+    {
+      pluginId: "example",
+      id: "board",
+      key: "example/board",
+      revision: "one",
+      title: "Board",
+      component: () => null,
+      route: {
+        version: 1,
+        validate: (params) => params === "board",
+        resolveMessageLink,
+      },
+    },
+  ];
+  const h = fixture({
+    missingRoot: true,
+    pages: { snapshot: () => pages, subscribe: () => () => {} },
+  });
+  render(h.view);
+  const thread = await waitFor(() => {
+    const found = rows().find((row) =>
+      row.textContent?.includes("A thread update"),
+    );
+    if (!found) throw Error("Missing reply row");
+    return found;
+  });
+  fireEvent.click(within(thread).getByRole("button", { name: /^Open / }));
+  expect(await findReader()).toBeInTheDocument();
+  expect(resolveMessageLink).not.toHaveBeenCalled();
+  expect(h.open).not.toHaveBeenCalled();
 });
 
 it("opens a DM row's whole conversation in a tab", async () => {

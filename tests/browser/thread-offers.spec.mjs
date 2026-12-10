@@ -1,6 +1,7 @@
 import { test, expect } from "./fixture.mjs";
 import { activate, open } from "./timeline.mjs";
 import { openPage } from "./navigation.mjs";
+import { hoverMessage } from "./message-actions.mjs";
 
 // Browser-only: a page claims a thread the reader opens from a channel row,
 // the channel's activity card or Activity, as it claims a link to it, and
@@ -85,13 +86,21 @@ test("a page claims a thread opened from its row, and Back returns to the channe
   await expect.poll(async () => (await state(page)).entry.id).toBe(origin.id);
   await expect(destination(page)).toHaveCount(0);
   await expect(viewThread(page, root)).toBeVisible();
+  // Forward offers the visit again, before any sheet, as its opening did.
+  await watchDrawn(page);
+  await page.goForward();
+  await expect(destination(page)).toBeVisible();
+  expect(await drawn(page)).toEqual({ sheet: false, tab: false });
+  expect(await offers(page)).toHaveLength(2);
+  await page.goBack();
+  await expect.poll(async () => (await state(page)).entry.id).toBe(origin.id);
 
   // Declined, the thread reads inline over the channel as it always has.
   await decline(page);
   await activate(viewThread(page, root));
   await expect(sheet(page)).toBeVisible();
   await expect(destination(page)).toHaveCount(0);
-  expect(await offers(page)).toHaveLength(2);
+  expect(await offers(page)).toHaveLength(3);
 });
 
 test("a page claims a thread opened from the channel's activity card", async ({
@@ -195,5 +204,44 @@ test.describe("Side-pane thread placement", () => {
     ).toBeVisible();
     await expect(destination(page)).toHaveCount(0);
     expect(await offers(page)).toHaveLength(2);
+  });
+
+  test("a declined thread opens in its tab as a choice does, and Reply opens it at once", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    const [root] = roots(app);
+    const tabs = page.getByRole("tablist", { name: "Panel tabs" });
+    const reply = page.getByRole("textbox", {
+      name: "Reply to thread",
+      exact: true,
+    });
+    await decline(page);
+    await activate(viewThread(page, root));
+    await expect(
+      tabs.getByRole("tab", { name: /Thread root 0/ }),
+    ).toBeVisible();
+    await expect(reply).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(tabs).toHaveCount(0);
+
+    // Reply asks for the reply box: a page still deciding loses the visit.
+    await page.evaluate(() => {
+      window.fixtureMessageLinks.mode = "hold";
+    });
+    await activate(viewThread(page, root));
+    await expect.poll(async () => (await offers(page)).length).toBe(2);
+    const row = page.locator(
+      `[data-channel-timeline] [data-message-id="${root.id}"]`,
+    );
+    await hoverMessage(row);
+    await row.getByRole("button", { name: "Reply", exact: true }).click();
+    await expect(reply).toBeFocused();
+    expect(
+      await page.evaluate(() => window.fixtureMessageLinks.signal.aborted),
+    ).toBe(true);
+    await page.evaluate(() => window.fixtureMessageLinks.release());
+    await expect(destination(page)).toHaveCount(0);
   });
 });

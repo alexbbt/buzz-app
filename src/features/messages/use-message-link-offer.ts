@@ -1,16 +1,37 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { messageLinkOffer, type PageNavigation } from "../navigation/service";
 
 type Offer = NonNullable<ReturnType<typeof messageLinkOffer>>;
 // A visit is offered once: a reader that takes over from another (the inline
 // sheet after its held offer) reveals at once.
 const settledOffers = new WeakSet<Offer>();
+// Readers holding an offer hear when it is spent elsewhere, and stop.
+const spentListeners = new Set<() => void>();
+let spentVersion = 0;
+const subscribeSpent = (listener: () => void) => {
+  spentListeners.add(listener);
+  return () => void spentListeners.delete(listener);
+};
+const spentSnapshot = () => spentVersion;
 
-/** Ends a visit's offer without one, as when its hold runs out: the reader
- * drawn next reveals at once rather than offering it late. */
+/** Ends a visit's offer without one, as when its hold runs out or the person
+ * asks for the thread itself: a pending offer stops, so no page takes the
+ * visit late, and the reader drawn next reveals at once. */
 export function spendMessageLinkOffer(navigation: PageNavigation | undefined) {
   const source = messageLinkOffer(navigation);
-  if (source) settledOffers.add(source);
+  if (!source || settledOffers.has(source)) return;
+  settledOffers.add(source);
+  spentVersion++;
+  for (const listener of spentListeners) listener();
+}
+
+/** Whether this visit's offer has ended, re-rendering when it does. */
+export function useSpentMessageLinkOffer(
+  navigation: PageNavigation | undefined,
+) {
+  useSyncExternalStore(subscribeSpent, spentSnapshot, spentSnapshot);
+  const source = messageLinkOffer(navigation);
+  return !!source && settledOffers.has(source);
 }
 
 /** Whether a reader could hold this visit for a page's answer now. */
@@ -32,6 +53,7 @@ export function useMessageLinkOffer(
   checking = false,
   onSettled?: () => void,
 ) {
+  useSyncExternalStore(subscribeSpent, spentSnapshot, spentSnapshot);
   const source = messageLinkOffer(navigation);
   const offer =
     source?.available() && !settledOffers.has(source) ? source : undefined;

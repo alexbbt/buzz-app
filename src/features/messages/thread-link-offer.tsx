@@ -1,11 +1,20 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { PageNavigation } from "../navigation/service";
 import type { RelaySession } from "../relay/session";
 import type { ThreadSnapshot } from "../relay/threads";
 import {
   spendMessageLinkOffer,
   useMessageLinkOffer,
+  useSpentMessageLinkOffer,
 } from "./use-message-link-offer";
+
+type ThreadView = ReturnType<RelaySession["thread"]>;
 
 /** How long a held thread waits for pages before it is drawn anyway. */
 const HOLD = 1000;
@@ -70,7 +79,12 @@ export function ThreadLinkOffer({
     }, HOLD);
     return () => clearTimeout(timer);
   }, [navigation, onSettled]);
-  return confirmed ? (
+  // An offer spent elsewhere, as by Reply on the same thread, ends the hold.
+  const spent = useSpentMessageLinkOffer(navigation);
+  useEffect(() => {
+    if (spent) onSettled();
+  }, [spent, onSettled]);
+  return confirmed && !spent ? (
     <ThreadRootRead {...thread} navigation={navigation} onSettled={onSettled} />
   ) : null;
 }
@@ -83,22 +97,29 @@ function ThreadRootRead({
   navigation,
   onSettled,
 }: Omit<Parameters<typeof ThreadLinkOffer>[0], "confirmed">) {
-  const [view] = useState(() => {
+  const [view, setView] = useState<ThreadView>();
+  // Allocated and disposed together, so a discarded render leaks no view. A
+  // layout effect disposes before the thread's own reader allocates in the
+  // commit that releases the hold: the reader resumes from what this read.
+  useLayoutEffect(() => {
+    let next: ThreadView;
     try {
-      return session.thread(channelId, messageId, {
+      next = session.thread(channelId, messageId, {
         exact: messageId !== threadRootId,
         openedRoot: threadRootId,
         reading: true,
       });
     } catch {
-      return undefined;
+      onSettled();
+      return;
     }
-  });
-  useEffect(() => {
-    if (!view) return onSettled();
-    void view.refresh();
-    return () => view.dispose();
-  }, [view, onSettled]);
+    setView(next);
+    void next.refresh();
+    return () => {
+      next.dispose();
+      setView((shown) => (shown === next ? undefined : shown));
+    };
+  }, [session, channelId, messageId, threadRootId, onSettled]);
   return view ? (
     <ThreadRootOffer
       view={view}
@@ -115,7 +136,7 @@ function ThreadRootOffer({
   navigation,
   onSettled,
 }: {
-  view: NonNullable<ReturnType<RelaySession["thread"]>>;
+  view: ThreadView;
   messageId: string;
   navigation: PageNavigation;
   onSettled(): void;
@@ -125,8 +146,9 @@ function ThreadRootOffer({
     view.snapshot,
     view.snapshot,
   );
-  const [verifiedRoot] = useState(
-    () => () => verifiedThreadRoot(view.snapshot(), messageId),
+  const verifiedRoot = useCallback(
+    () => verifiedThreadRoot(view.snapshot(), messageId),
+    [view, messageId],
   );
   // Nothing is drawn while the root is checked, so wait for the relay's
   // answer within the hold, not the reader's short wait for a cached root.
