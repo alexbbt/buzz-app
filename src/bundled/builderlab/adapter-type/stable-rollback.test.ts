@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Host, HostResponse } from "../../../features/host/service";
 import type { RelayData } from "../../../features/relay/service";
 import { createAgentClient } from "../agents/client";
-import * as stable from "../agents/stable-1014/registration";
+import * as stable from "../../../../tests/fixtures/stable-v1.0.14-registration/registration";
 import { sessionTarget, type BuilderlabSession } from "../session";
 import { builderlabType } from "./index";
 

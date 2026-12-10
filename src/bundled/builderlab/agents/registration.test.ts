@@ -5,7 +5,7 @@ import {
   pendingFirstAgent,
   registrationIntent,
 } from "./registration";
-import * as stable from "./stable-1014/registration";
+import * as stable from "../../../../tests/fixtures/stable-v1.0.14-registration/registration";
 
 const ordinarySlot = (name: string) =>
   `buzz.builderlab.registration.v1:${JSON.stringify([target, "account", name])}`;
