@@ -976,6 +976,8 @@ it("refreshes the viewer through the real session after roster setup, not a stal
           ...strong.existing,
           tz: new Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
+        // A zone-only write hands kind:0's own name back unchanged.
+        "Current community name",
       ),
     );
     expect(inspect).toHaveBeenCalledExactlyOnceWith(

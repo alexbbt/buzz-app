@@ -80,6 +80,7 @@ it("adds the device zone to an existing profile that never had one, keeping its 
       website: "https://example.org",
       tz: zone,
     },
+    "Mic",
   );
   // Once per launch: a later fresh read in the same community publishes nothing.
   const again = share(Promise.resolve([profile(viewer, { name: "Mic" }, 3)]));
@@ -91,7 +92,7 @@ it.each([
   ["an opt-out", { name: "Mic", tz: "" }],
   ["a shared zone", { name: "Mic", tz: "Europe/Paris" }],
   ["a zone this engine rejects", { name: "Mic", tz: "Mars/Olympus" }],
-  ["a handle the writer would rename", { name: "mic", display_name: "Mic" }],
+  ["a handle the writer would rewrite", { name: " mic", display_name: "Mic" }],
 ])("leaves %s alone", async (_case, content) => {
   const { publish, shared } = share(
     Promise.resolve([profile(viewer, content)]),
@@ -125,13 +126,14 @@ it("publishes the strong read, not a lagging background read", async () => {
       website: "https://example.org",
       tz: zone,
     },
+    "Mic",
   );
 });
 
 it.each([
   ["has a zone by now", { name: "Mic", tz: "Europe/Paris" }],
   ["has opted out by now", { name: "Mic", tz: "" }],
-  ["the writer would now rename", { name: "mic", display_name: "Mic" }],
+  ["the writer would now rewrite", { name: " mic", display_name: "Mic" }],
 ])(
   "rechecks the strong read and leaves a profile that %s alone",
   async (_case, content) => {
@@ -323,11 +325,21 @@ function update(
   content: Record<string, unknown>,
   options: { communities?: Communities; to?: string } = {},
 ) {
-  // The hosts' profile writer: the display name is written to both names.
+  // The hosts' profile writer: `name` is the handle, if any, else the
+  // display name.
   const publish = vi.fn(
-    async (written: PersonalProfile, existing: Record<string, unknown>) => {
+    async (
+      written: PersonalProfile,
+      existing: Record<string, unknown>,
+      handle?: string,
+    ) => {
       const name = written.name.trim();
-      content = { ...existing, ...written, name, display_name: name };
+      content = {
+        ...existing,
+        ...written,
+        name: handle?.trim() ?? name,
+        display_name: name,
+      };
     },
   );
   return {
@@ -373,8 +385,8 @@ it.each([
 
 it.each([
   [
-    "the writer would rename a distinct handle",
-    { name: "mic", display_name: "Mic", tz: "Pacific/Honolulu" },
+    "the writer would rewrite an untrimmed handle",
+    { name: " mic", display_name: "Mic", tz: "Pacific/Honolulu" },
     {},
   ],
   ["the profile has no name", { tz: "Pacific/Honolulu" }, {}],
@@ -383,6 +395,20 @@ it.each([
   const { publish, updated } = update(content, options);
   await expect(updated).rejects.toThrow();
   expect(publish).not.toHaveBeenCalled();
+});
+
+it("keeps a distinct handle through a zone update", async () => {
+  const { content, updated } = update({
+    name: "wpfleger",
+    display_name: "Will Pfleger",
+    tz: "Pacific/Honolulu",
+  });
+  expect(await updated).toBe(true);
+  expect(content()).toMatchObject({
+    name: "wpfleger",
+    display_name: "Will Pfleger",
+    tz: zone,
+  });
 });
 
 it("publishes nothing and fails while a profile save is running", async () => {
@@ -407,14 +433,24 @@ function reconcile(
   content: Record<string, unknown>,
   options: { names?: typeof verified; zone?: string } = {},
 ) {
-  // The hosts' profile writer: the display name is written to both names.
+  // The hosts' profile writer: `name` is the handle, if any, else the
+  // display name.
   let event = profile(viewer, content, 1);
   const publish = vi.fn(
-    async (written: PersonalProfile, existing: Record<string, unknown>) => {
+    async (
+      written: PersonalProfile,
+      existing: Record<string, unknown>,
+      handle?: string,
+    ) => {
       const name = written.name.trim();
       event = profile(
         viewer,
-        { ...existing, ...written, name, display_name: name },
+        {
+          ...existing,
+          ...written,
+          name: handle?.trim() ?? name,
+          display_name: name,
+        },
         event.created_at + 1,
       );
     },
@@ -445,7 +481,7 @@ it("syncs a stale name to the verified name and shares the zone in one write", a
   expect(await run()).toBe(true);
   expect(publish).toHaveBeenCalledOnce();
   expect(content()).toMatchObject({
-    name: "Emma Youndtsmith",
+    name: "emma",
     display_name: "Emma Youndtsmith",
     website: "https://example.org",
     tz: zone,
@@ -455,28 +491,32 @@ it("syncs a stale name to the verified name and shares the zone in one write", a
   expect(publish).toHaveBeenCalledOnce();
 });
 
-it.each([
-  [
-    "the full name",
-    { name: "Emma Youndtsmith", display_name: "Emma Youndtsmith", tz: "" },
-  ],
-  ["the display name", { name: "Emma", display_name: " Emma ", tz: "" }],
-  ["the username", { name: "emma", display_name: "emma", tz: "" }],
-])("leaves a profile that already carries %s alone", async (_case, content) => {
-  const { publish, run } = reconcile(content, { names: verified });
+it("leaves a profile carrying the username and the verified name alone", async () => {
+  const { publish, run } = reconcile(
+    { name: "emma", display_name: " Emma Youndtsmith ", tz: "" },
+    { names: verified },
+  );
   expect(await run()).toBe(false);
   expect(publish).not.toHaveBeenCalled();
 });
 
 it.each([
-  ["a distinct handle", { name: "emma", display_name: "Emma Why", tz: "" }],
+  ["a stale display name", { name: "emma", display_name: "Emma Why", tz: "" }],
+  [
+    "the full name in both fields",
+    { name: "Emma Youndtsmith", display_name: "Emma Youndtsmith", tz: "" },
+  ],
+  [
+    "the username in both fields",
+    { name: "emma", display_name: "emma", tz: "" },
+  ],
   ["an empty name", { name: "", tz: "" }],
   ["no names", { tz: "" }],
 ])("syncs %s, keeping the zone opt-out", async (_case, content) => {
   const { run, content: saved } = reconcile(content, { names: verified });
   expect(await run()).toBe(true);
   expect(saved()).toMatchObject({
-    name: "Emma Youndtsmith",
+    name: "emma",
     display_name: "Emma Youndtsmith",
     tz: "",
   });
@@ -489,21 +529,22 @@ it("renames no one without a checked verified profile", async () => {
 });
 
 it("keeps the zone unsettled for a profile the writer cannot keep until its name syncs", async () => {
-  const stale = { name: "mic", display_name: "Mic" };
+  const stale = { name: " mic", display_name: "Mic" };
   const first = reconcile(stale);
   expect(await first.run()).toBe(false);
   // Verification arrives: the name sync can now share the zone too.
   const synced = reconcile(stale, { names: verified });
   expect(await synced.run()).toBe(true);
   expect(synced.content()).toMatchObject({
-    name: "Emma Youndtsmith",
+    name: "emma",
+    display_name: "Emma Youndtsmith",
     tz: zone,
   });
 });
 
 it("settles an opt-out on a profile the writer cannot keep", async () => {
   expect(
-    await reconcile({ name: "mic", display_name: "Mic", tz: "" }).run(),
+    await reconcile({ name: " mic", display_name: "Mic", tz: "" }).run(),
   ).toBe(false);
   // Another app strips `tz` and aligns the names: the opt-out still holds.
   const later = reconcile({ name: "Mic" });
@@ -522,9 +563,25 @@ it("does not retry a refused name sync for the same profile this session", async
   expect(publish).toHaveBeenCalledOnce();
 });
 
+it("shares the zone without touching the names after a refused sync", async () => {
+  const { publish, run, content } = reconcile(
+    { name: "emma", display_name: "Emma Why" },
+    { names: verified },
+  );
+  publish.mockRejectedValueOnce(new Error("refused"));
+  expect(await run()).toBe(false);
+  expect(await run()).toBe(true);
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({ name: "Emma Why" }),
+    expect.objectContaining({ tz: zone }),
+    "emma",
+  );
+  expect(content()).toMatchObject({ name: "emma", display_name: "Emma Why" });
+});
+
 it("writes nothing after a refused sync on a profile only the sync would keep", async () => {
   const { publish, run } = reconcile(
-    { name: "emma", display_name: "Emma Why" },
+    { name: " emma", display_name: "Emma Why" },
     { names: verified },
   );
   publish.mockRejectedValueOnce(new Error("refused"));
@@ -541,12 +598,21 @@ it("never interleaves a name sync with a time zone update", async () => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   const publish = vi.fn(
-    async (written: PersonalProfile, existing: Record<string, unknown>) => {
+    async (
+      written: PersonalProfile,
+      existing: Record<string, unknown>,
+      handle?: string,
+    ) => {
       await held;
       const name = written.name.trim();
       event = profile(
         viewer,
-        { ...existing, ...written, name, display_name: name },
+        {
+          ...existing,
+          ...written,
+          name: handle?.trim() ?? name,
+          display_name: name,
+        },
         event.created_at + 1,
       );
     },
@@ -575,7 +641,8 @@ it("never interleaves a name sync with a time zone update", async () => {
   expect(await synced).toBe(true);
   expect(await updated).toBe(true);
   expect(JSON.parse(event.content)).toMatchObject({
-    name: "Emma Youndtsmith",
+    name: "emma",
+    display_name: "Emma Youndtsmith",
     tz: zone,
   });
 });

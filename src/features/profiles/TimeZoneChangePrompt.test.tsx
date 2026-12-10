@@ -158,6 +158,7 @@ it("Update saves and publishes the device zone, keeping other fields", async () 
   expect(store.publish).toHaveBeenCalledExactlyOnceWith(
     { name: "Mic", picture: "", about: "" },
     { name: "Mic", website: "https://example.org", tz: "America/New_York" },
+    "Mic",
   );
   expect(await store.inspect()).toMatchObject({
     existing: { website: "https://example.org", tz: "America/New_York" },

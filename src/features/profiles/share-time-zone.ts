@@ -53,7 +53,7 @@ function chained<T>(key: string, run: () => Promise<T>): Promise<T> {
   });
   return current;
 }
-// Name syncs the writer refused this session, per kind:0 event and name.
+// Name syncs the writer refused this session, per kind:0 event and names.
 const refused = new Set<string>();
 
 type ProfileRead = ReturnType<typeof profileFromEvent>;
@@ -69,36 +69,50 @@ export type VerifiedNames = Readonly<{
 export const verifiedProfileName = (verified: VerifiedNames) =>
   verified.fullName ?? verified.displayName;
 
-/** Whether kind:0 already carries one of the verified names in both fields. */
+/** Whether kind:0 carries the verified username as `name` and the verified
+ * name as `display_name`. */
 function carriesVerifiedName(
-  existing: Record<string, unknown>,
+  { name, display_name }: Record<string, unknown>,
   verified: VerifiedNames,
 ) {
-  const { name, display_name } = existing;
-  if (typeof name !== "string" || typeof display_name !== "string")
-    return false;
-  const value = name.trim();
   return (
-    !!value &&
-    value === display_name.trim() &&
-    [verified.displayName, verified.fullName, verified.username].includes(value)
+    typeof name === "string" &&
+    typeof display_name === "string" &&
+    name.trim() === verified.username &&
+    display_name.trim() === verifiedProfileName(verified)
   );
 }
 
-/** Whether the profile writer, writing `name`, would leave the profile's
- * other fields as they are; it writes `name` to both name fields. */
-function preserved({ exists, existing, profile }: ProfileRead, name?: string) {
+/** kind:0's `name`, when a write that doesn't edit names can hand it back to
+ * the writer as the handle unchanged. */
+export function keptHandle({ name }: Record<string, unknown>) {
+  return typeof name === "string" &&
+    name &&
+    name.length <= 100 &&
+    name === name.trim()
+    ? name
+    : undefined;
+}
+
+/** Whether the profile writer would leave the profile's other fields as they
+ * are. Syncing, it writes both name fields; otherwise it writes the shown
+ * name as `display_name` and hands kind:0's `name` back as the handle. */
+function preserved(
+  { exists, existing, profile }: ProfileRead,
+  syncing = false,
+) {
   if (!exists) return false;
   const written: Record<string, unknown> = {
     picture: profile.picture,
     about: profile.about?.trim() ?? "",
   };
-  if (name === undefined) {
-    name = profile.name.trim();
-    written.name = written.display_name = name;
+  const name = profile.name.trim();
+  if (!syncing) {
+    written.display_name = name;
+    written.name = keptHandle(existing) ?? name;
   }
   return (
-    !!name &&
+    (syncing || !!name) &&
     !Object.entries(written).some(
       ([field, value]) => field in existing && existing[field] !== value,
     )
@@ -113,16 +127,17 @@ function plan(
   read: ProfileRead,
   zone: string | undefined,
   verified: VerifiedNames | undefined,
-  allowed: (name: string) => boolean,
+  allowed: (names: VerifiedNames) => boolean,
 ) {
-  const wanted =
-    verified && !carriesVerifiedName(read.existing, verified)
-      ? verifiedProfileName(verified)
+  const synced =
+    verified &&
+    !carriesVerifiedName(read.existing, verified) &&
+    allowed(verified)
+      ? verified
       : undefined;
-  const name = wanted && allowed(wanted) ? wanted : undefined;
-  const keeps = preserved(read, name);
+  const keeps = preserved(read, !!synced);
   return {
-    name,
+    synced,
     keeps,
     tz: !!zone && !("tz" in read.existing) && keeps,
   };
@@ -167,6 +182,7 @@ async function attemptReconcile({
   publish(
     profile: PersonalProfile,
     existing: Record<string, unknown>,
+    handle?: string,
   ): Promise<void>;
   signal?: AbortSignal;
   /** This device's zone, from `deviceTimeZone()`. */
@@ -200,10 +216,12 @@ async function attemptReconcile({
       current,
       deviceZone,
       verified(),
-      (name) => !refused.has(`${head.id}\n${name}`),
+      (names) => !refused.has(refusal(names)),
     );
-    return { ...next, sync: !!next.name && next.keeps };
+    return { ...next, sync: !!next.synced && next.keeps };
   };
+  const refusal = (names: VerifiedNames) =>
+    `${head.id}\n${names.username}\n${verifiedProfileName(names)}`;
   // The zone is settled on this device once kind:0 has a `tz` key, an
   // opt-out included, or once it is shared. A profile without one that the
   // writer cannot keep yet stays unsettled, so a later name sync can share it.
@@ -231,12 +249,14 @@ async function attemptReconcile({
   settle(current);
   const next = wanted(current);
   if (!next.sync && !next.tz) return false;
-  const name = next.sync ? next.name : undefined;
-  const profile = name ? { ...current.profile, name } : current.profile;
+  const synced = next.sync ? next.synced : undefined;
   try {
     const write = publish(
-      profile,
+      synced
+        ? { ...current.profile, name: verifiedProfileName(synced) }
+        : current.profile,
       next.tz ? withDeviceTimeZone(current.existing, zone) : current.existing,
+      synced ? synced.username : keptHandle(current.existing),
     );
     trackBackgroundProfileWrite(communities, write);
     await write;
@@ -248,7 +268,7 @@ async function attemptReconcile({
   } catch {
     // Unpublished: a zone is left for the next trigger, a name for the next
     // session or a changed profile.
-    if (name) refused.add(`${head.id}\n${name}`);
+    if (synced) refused.add(refusal(synced));
     return false;
   }
 }
@@ -284,6 +304,7 @@ async function attemptUpdate({
   publish(
     profile: PersonalProfile,
     existing: Record<string, unknown>,
+    handle?: string,
   ): Promise<void>;
 }): Promise<boolean> {
   // A background write already handed to the writer would land after this.
@@ -294,7 +315,11 @@ async function attemptUpdate({
   if (!saved || sameTimeZone(saved, zone)) return false;
   if (!preserved(current) || profileSavedSince(communities, saves))
     throw new Error("The profile cannot be updated from here");
-  const write = publish(current.profile, { ...current.existing, tz: zone });
+  const write = publish(
+    current.profile,
+    { ...current.existing, tz: zone },
+    keptHandle(current.existing),
+  );
   trackBackgroundProfileWrite(communities, write);
   await write;
   if ((await inspect()).existing.tz !== zone)

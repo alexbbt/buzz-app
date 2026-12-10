@@ -119,6 +119,7 @@ it("loads and publishes the selected community profile before updating the local
         about: "Community bio",
       },
       { website: "https://example.test", name: "legacy", tz: device },
+      undefined,
     ),
   );
   expect(service.saveProfile).toHaveBeenCalledWith({
@@ -213,6 +214,7 @@ it("shows the checked verified name read-only and saves it", async () => {
       "community-id",
       { name: "Verified Name", picture: "", about: "Bio" },
       { tz: device },
+      "verified",
     ),
   );
 });
@@ -232,6 +234,7 @@ it("saves the checked verified name on a time zone change alone", async () => {
       "community-id",
       { name: "Verified Name", picture: "", about: "" },
       { tz: "" },
+      "verified",
     ),
   );
 });
@@ -272,6 +275,7 @@ it("keeps the signed name when verification arrives after a name edit", async ()
       "community-id",
       { name: "Signed name", picture: "", about: "Bio" },
       { tz: device },
+      undefined,
     ),
   );
 });
@@ -293,8 +297,60 @@ it("locks an empty signed name under a checked verified name and saves it", asyn
       "community-id",
       { name: "Verified Name", picture: "", about: "Bio" },
       { tz: device },
+      "verified",
     ),
   );
+});
+
+it("keeps kind:0's own handle when saving under a cached verified name", async () => {
+  const { publish } = verifiedProfileSettings("Signed name", "cached");
+  const user = userEvent.setup();
+
+  await waitFor(() =>
+    expect(screen.getByLabelText("Display name")).toHaveAttribute("readonly"),
+  );
+  vi.mocked(communityApi.inspectProfile).mockResolvedValue({
+    exists: true,
+    existing: { name: "signed", display_name: "Signed name" },
+    profile: { name: "Signed name", picture: "", about: "" },
+  });
+  await user.type(
+    screen.getByLabelText("Profile description (optional)"),
+    "Bio",
+  );
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(publish).toHaveBeenCalledWith(
+      "community-id",
+      { name: "Signed name", picture: "", about: "Bio" },
+      { name: "signed", display_name: "Signed name", tz: device },
+      "signed",
+    ),
+  );
+});
+
+it("reports a save whose handle did not land as not current", async () => {
+  const { publish } = verifiedProfileSettings("Signed name", "checked");
+  publish.mockResolvedValue();
+  const user = userEvent.setup();
+
+  await waitFor(() =>
+    expect(screen.getByLabelText("Display name")).toHaveValue("Verified Name"),
+  );
+  // The relay holds the new display name, but `name` is not the username.
+  vi.mocked(communityApi.inspectProfile).mockResolvedValue({
+    exists: true,
+    existing: { name: "Verified Name", display_name: "Verified Name" },
+    profile: { name: "Verified Name", picture: "", about: "Bio" },
+  });
+  await user.type(
+    screen.getByLabelText("Profile description (optional)"),
+    "Bio",
+  );
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(
+    await screen.findByText(/Your profile change is not current/),
+  ).toBeVisible();
 });
 
 it("keeps a newer profile seed when an older community publication finishes last", async () => {
@@ -1148,6 +1204,7 @@ it("keeps a shared time zone through an unrelated save", async () => {
       "community-id",
       { name: "Community name", picture: "", about: "Hello" },
       { tz: "Asia/Kolkata" },
+      undefined,
     ),
   );
 });
@@ -1186,6 +1243,7 @@ it("records clearing a shared time zone as an opt-out", async () => {
       { name: "Community name", picture: "", about: "" },
       // An empty zone keeps sharing by default from bringing it back.
       { website: "https://example.test", tz: "" },
+      undefined,
     ),
   );
   expect(await screen.findByText("Profile updated")).toBeVisible();
@@ -1244,6 +1302,7 @@ it("saves after a background write already handed to the writer, from what it pu
       "community-id",
       { name: "Community name", picture: "", about: "New bio" },
       { website: "https://example.test", tz: "" },
+      undefined,
     ),
   );
   expect(await screen.findByText("Profile updated")).toBeVisible();
@@ -1326,6 +1385,7 @@ it("a time zone only save keeps fields another client changed since Settings ope
       "community-id",
       { name: "New", picture: newer.picture, about: "New bio" },
       { ...newer, tz: "" },
+      undefined,
     ),
   );
   await waitFor(() =>

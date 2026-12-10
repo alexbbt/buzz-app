@@ -177,12 +177,17 @@ export async function nativeCommunityRequest(
   if (route === "profile") {
     const profile = body as PersonalProfile & {
       existing?: Record<string, unknown>;
+      handle?: unknown;
     };
     if (
       !profile ||
       typeof profile.name !== "string" ||
       !profile.name.trim() ||
       profile.name.length > 100 ||
+      (profile.handle !== undefined &&
+        (typeof profile.handle !== "string" ||
+          !profile.handle.trim() ||
+          profile.handle.length > 100)) ||
       typeof profile.picture !== "string" ||
       profilePictureError(profile.picture) ||
       (profile.about !== undefined &&
@@ -191,7 +196,7 @@ export async function nativeCommunityRequest(
       throw new Error("Check your profile name, picture and description");
     const content = JSON.stringify({
       ...profile.existing,
-      name: profile.name.trim(),
+      name: ((profile.handle as string | undefined) ?? profile.name).trim(),
       display_name: profile.name.trim(),
       picture: profile.picture,
       about: (

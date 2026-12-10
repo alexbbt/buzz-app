@@ -49,6 +49,7 @@ import {
   answerTimeZone,
   forgetTimeZoneAnswers,
   deviceTimeZone,
+  keptHandle,
   withDeviceTimeZone,
 } from "../features/profiles/share-time-zone";
 
@@ -444,6 +445,13 @@ export function ProfileSettings({
                           // Never write the old name back over the checked one.
                           if (checkedName)
                             next = { ...next, name: checkedName };
+                          // A locked name keeps its handle: the checked
+                          // username, or kind:0's own under a cached head.
+                          const handle = checkedName
+                            ? verified?.username
+                            : lockedName
+                              ? keptHandle(latest.existing)
+                              : undefined;
                           setDispatched(true);
                           await communityApi.publishProfile(
                             community.id,
@@ -455,12 +463,15 @@ export function ProfileSettings({
                                 tzByDefault
                                 ? withDeviceTimeZone(latest.existing, tz)
                                 : latest.existing,
+                            handle,
                           );
                           // Once dispatched, finish on this session even if Settings closes.
                           const confirmed = await inspect(community.id);
                           if (
                             !confirmed.exists ||
                             !profilesEqual(confirmed.profile, next) ||
+                            (handle !== undefined &&
+                              confirmed.existing.name !== handle.trim()) ||
                             (tzChanged &&
                               profileTimeZone(confirmed.existing.tz) !== tz)
                           )

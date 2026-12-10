@@ -3316,6 +3316,10 @@ export function relayBrokerPlugin({
               typeof filters?.name !== "string" ||
               !filters.name.trim() ||
               filters.name.length > 100 ||
+              (filters.handle !== undefined &&
+                (typeof filters.handle !== "string" ||
+                  !filters.handle.trim() ||
+                  filters.handle.length > 100)) ||
               typeof filters?.picture !== "string" ||
               !validProfilePicture(filters.picture) ||
               (filters.about !== undefined &&
@@ -3329,7 +3333,7 @@ export function relayBrokerPlugin({
             // Preserve fields this small editor does not expose.
             const content = {
               ...(filters.existing ?? {}),
-              name: filters.name.trim(),
+              name: (filters.handle ?? filters.name).trim(),
               display_name: filters.name.trim(),
               picture: filters.picture,
               about:

@@ -286,6 +286,25 @@ it("restores a signed community profile and preserves extra fields when publishi
     picture: "",
     nip05: "person@example.test",
   });
+  // A handle goes to `name`; the shown name stays in `display_name`.
+  requests.length = 0;
+  await publishProfile(
+    community,
+    { ...found.profile, name: "Will Pfleger" },
+    found.existing,
+    " wpfleger ",
+  );
+  const handled = requests.find((r) => r.path === "/events")?.body as {
+    content: string;
+  };
+  expect(JSON.parse(handled.content)).toMatchObject({
+    name: "wpfleger",
+    display_name: "Will Pfleger",
+  });
+  for (const handle of ["", "  ", "x".repeat(101)])
+    await expect(
+      publishProfile(community, found.profile, found.existing, handle),
+    ).rejects.toThrow("Check your profile name");
   respond = () => ({ body: { accepted: true, event_id: "unrelated" } });
   await expect(
     publishProfile(community, found.profile, found.existing),

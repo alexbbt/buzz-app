@@ -110,12 +110,18 @@ export async function publishProfile(
   id: string,
   profile: PersonalProfile,
   existing: Record<string, unknown>,
+  /** kind:0 `name` when it differs from the display name: a verified username. */
+  handle?: string,
 ) {
   const receipt = await communityRequest<{
     accepted: boolean;
     event_id: string;
     message?: string;
-  }>(id, "profile", { ...profile, existing });
+  }>(id, "profile", {
+    ...profile,
+    existing,
+    ...(handle === undefined ? {} : { handle }),
+  });
   if (!receipt.accepted || !receipt.event_id)
     throw new Error(receipt.message ?? "Profile publication was not confirmed");
 }

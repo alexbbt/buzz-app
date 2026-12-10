@@ -222,8 +222,8 @@ export function ProfileButton({
         signal,
         zone: deviceTimeZone(),
         verified: checkedVerified,
-        publish: (profile, existing) =>
-          communityApi.publishProfile(selected, profile, existing),
+        publish: (profile, existing, handle) =>
+          communityApi.publishProfile(selected, profile, existing, handle),
       });
     },
   );
@@ -630,8 +630,8 @@ export function ProfileButton({
             saved={communityProfile?.tz}
             hidden={settingsOpen}
             inspect={() => communityApi.inspectProfile(selected, session)}
-            publish={(profile, existing) =>
-              communityApi.publishProfile(selected, profile, existing)
+            publish={(profile, existing, handle) =>
+              communityApi.publishProfile(selected, profile, existing, handle)
             }
           />
         )}
