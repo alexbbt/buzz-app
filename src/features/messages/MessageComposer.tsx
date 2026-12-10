@@ -130,6 +130,7 @@ import {
   type AttachmentDraft,
 } from "./attachment-draft";
 import {
+  markBackgroundDraftEdited,
   sendInBackground,
   useBackgroundSendPending,
 } from "./background-upload";
@@ -271,18 +272,19 @@ const cannotOpen = () => false;
 
 type DraftSaveResult = "saved" | "changed" | "failed";
 type FlushDraft = () => DraftSaveResult | undefined;
-const pendingDraftSaves = new Map<string, Set<FlushDraft>>();
+type DraftEditor = { flush: FlushDraft; channelSelected: () => boolean };
+const draftEditors = new Map<string, Set<DraftEditor>>();
 
-function registerDraftSave(key: string, flush: FlushDraft) {
-  let pending = pendingDraftSaves.get(key);
-  if (!pending) {
-    pending = new Set();
-    pendingDraftSaves.set(key, pending);
+function registerDraftEditor(key: string, editor: DraftEditor) {
+  let editors = draftEditors.get(key);
+  if (!editors) {
+    editors = new Set();
+    draftEditors.set(key, editors);
   }
-  pending.add(flush);
+  editors.add(editor);
   return () => {
-    pending.delete(flush);
-    if (!pending.size) pendingDraftSaves.delete(key);
+    editors.delete(editor);
+    if (!editors.size) draftEditors.delete(key);
   };
 }
 
@@ -291,7 +293,7 @@ const typingThroughRelease = new Set<string>();
 
 /** Operations that retire or replace a saved draft must see pending edits. */
 export function flushPendingDraft(scope: string, key: string) {
-  for (const flush of pendingDraftSaves.get(`${scope}:${key}`) ?? []) {
+  for (const { flush } of draftEditors.get(`${scope}:${key}`) ?? []) {
     const result = flush();
     if (result === "changed" || result === "failed") return false;
   }
@@ -312,6 +314,8 @@ const acceptedDrafts = new WeakMap<
 >();
 type RecoveredSend = {
   draft: MentionDraft;
+  retirementCursor: number | undefined;
+  attachmentIds: readonly string[];
   picks?: DraftPicks;
   broadcast: boolean;
   preparationError?: unknown;
@@ -532,7 +536,7 @@ function TargetComposer({
   const empty = () =>
     !!heldKey &&
     viewRevision(props.scope, heldKey) == null &&
-    !pendingDraftSaves.has(`${props.scope}:${heldKey}`);
+    !draftEditors.has(`${props.scope}:${heldKey}`);
   const [carried, setCarried] = useState(() => (empty() ? release : undefined));
   const carrying = release !== undefined && carried !== release;
   // A held composer stays, with its focus, until its text has moved. So does
@@ -864,6 +868,9 @@ function Composer({
   const threadSeed = pluginSeeds && defaultMention ? undefined : historySeed;
   const recoveryKey = `${scope}:${draftKey}`;
   const sendPending = useBackgroundSendPending(session, recoveryKey);
+  const [alsoSendToChannel, setAlsoSendToChannel] = useState(false);
+  const channelSelected = useRef(alsoSendToChannel);
+  channelSelected.current = alsoSendToChannel;
   const [accepted, setAccepted] = useState(() => {
     if (submission) return;
     const recovery = recoveryFor(session);
@@ -1598,7 +1605,10 @@ function Composer({
     if (!presented) flushDraft();
   }, [presented, flushDraft]);
   useLayoutEffect(() => {
-    const unregister = registerDraftSave(recoveryKey, flushDraft);
+    const unregister = registerDraftEditor(recoveryKey, {
+      flush: flushDraft,
+      channelSelected: () => channelSelected.current,
+    });
     const hide = () => {
       if (document.visibilityState === "hidden") flushDraft();
     };
@@ -1647,6 +1657,7 @@ function Composer({
       submission.onDraftChange?.(next);
       return;
     }
+    markBackgroundDraftEdited(session, recoveryKey);
     cancelDraftSave();
     dirty.current = true;
     edited.current = true;
@@ -2230,6 +2241,8 @@ function Composer({
         .snapshot()
         .slice(before)
         .map((item) => item.id);
+      if (added.length && store === attachments.store)
+        markBackgroundDraftEdited(session, recoveryKey);
       const refused = files.length - added.length;
       setAttachmentError(
         left.length
@@ -2272,10 +2285,9 @@ function Composer({
     !replyHeld &&
     !!outbox?.supports(9);
   const canBroadcastReply = broadcastEligible && active && shown;
-  const [alsoSendToChannel, setAlsoSendToChannel] = useState(false);
   useEffect(() => {
-    if (!broadcastEligible) setAlsoSendToChannel(false);
-  }, [broadcastEligible]);
+    if (!broadcastEligible || !active || !shown) setAlsoSendToChannel(false);
+  }, [broadcastEligible, active, shown]);
   const emojiCatalog = useSyncExternalStore(
     session.emoji.subscribe,
     session.emoji.snapshot,
@@ -2344,6 +2356,15 @@ function Composer({
     if (!stickyPicks) setPicks(recovered.picks ?? {});
     setAlsoSendToChannel(broadcastEligible && recovered.broadcast);
   }
+  const ownsRecoveredDraft = useCallback(
+    (current: string | null, recovered: RecoveredSend) =>
+      current === JSON.stringify(recovered.draft) &&
+      !draftWasRetired(scope, draftKey, current, recovered.retirementCursor) &&
+      attachments.store
+        .snapshot()
+        .some((file) => recovered.attachmentIds.includes(file.id)),
+    [scope, draftKey, attachments.store],
+  );
   const reconcileDraft = useEffectEvent(
     (
       recovered?: RecoveredSend,
@@ -2373,15 +2394,14 @@ function Composer({
         if (current !== undefined) {
           setAccepted(undefined);
           loadSaved(current);
-          if (recovered && current === JSON.stringify(recovered.draft))
+          if (recovered && ownsRecoveredDraft(current, recovered))
             restoreRecoveredOptions(recovered);
         }
         return;
       }
       const current = viewRevision(scope, draftKey);
       if (current === undefined) return;
-      const recovering =
-        recovered && current === JSON.stringify(recovered.draft);
+      const recovering = recovered && ownsRecoveredDraft(current, recovered);
       if (visibleDraftWasRetired(current, deletedRevision)) {
         loadSaved(current);
         if (recovering) restoreRecoveredOptions(recovered);
@@ -2458,19 +2478,32 @@ function Composer({
     );
     wasEditing.current = editingDraft;
     if (!editingDraft && deferredRecovery.current) {
+      const recovered = deferredRecovery.current;
       takeMissedRecovery(session, recoveryKey);
-      setError(errorForRecovery(deferredRecovery.current.preparationError));
+      const current = viewRevision(scope, draftKey);
+      if (current !== undefined && ownsRecoveredDraft(current, recovered))
+        setError(errorForRecovery(recovered.preparationError));
       deferredRecovery.current = undefined;
     }
     return stop;
-  }, [scope, submission, editingDraft, session, recoveryKey, draftKey]);
+  }, [
+    scope,
+    submission,
+    editingDraft,
+    session,
+    recoveryKey,
+    draftKey,
+    ownsRecoveredDraft,
+  ]);
   const receiveRecovery = useEffectEvent((recovered: RecoveredSend) => {
     const hidden = editing.target || replacingRef.current;
     if (hidden) deferredRecovery.current = recovered;
     reconcileDraft(recovered);
     if (!hidden) {
       takeMissedRecovery(session, recoveryKey);
-      setError(errorForRecovery(recovered.preparationError));
+      const current = viewRevision(scope, draftKey);
+      if (current !== undefined && ownsRecoveredDraft(current, recovered))
+        setError(errorForRecovery(recovered.preparationError));
     }
   });
   useEffect(() => {
@@ -2482,12 +2515,13 @@ function Composer({
     // to a replacement written while the composer was away.
     const missed = missedRecovery.get(session)?.get(recoveryKey);
     if (missed) {
-      if (viewRevision(scope, draftKey) === JSON.stringify(missed.draft))
+      const current = viewRevision(scope, draftKey);
+      if (current !== undefined && ownsRecoveredDraft(current, missed))
         receiveRecovery(missed);
       else takeMissedRecovery(session, recoveryKey);
     }
     return stop;
-  }, [session, recoveryKey, scope, draftKey]);
+  }, [session, recoveryKey, scope, draftKey, ownsRecoveredDraft]);
   function resolveDraft(keep: boolean) {
     cancelDraftSave();
     const current = viewRevision(scope, draftKey);
@@ -2496,6 +2530,7 @@ function Composer({
       setStorageFailed(true);
       return;
     }
+    markBackgroundDraftEdited(session, recoveryKey);
     if (keep && !visibleDraftWasRetired(current)) {
       dirty.current = true;
       persist(valueRef.current, current);
@@ -4583,10 +4618,13 @@ function Composer({
             if (sent) answered(sent);
             if (sent && live.current) onSend?.(sent);
           },
-          (files, preparationError) => {
+          (files, preparationError, recovery, draftEdited) => {
             // Only the original saved draft or the untouched follow-up can be
             // restored. A later edit belongs to its author, not this job.
             if (!flushPendingDraft(scope, draftKey)) return "conflict";
+            if (recovery === "automatic" && draftEdited) return "conflict";
+            for (const editor of draftEditors.get(recoveryKey) ?? [])
+              if (editor.channelSelected()) return "conflict";
             const current = viewRevision(scope, draftKey);
             const capturedRevision = JSON.stringify(captured);
             const cleared = (raw: string | null | undefined) => {
@@ -4603,6 +4641,21 @@ function Composer({
                 return false;
               }
             };
+            // Retry may take an explicitly cleared draft. Once the original
+            // was retired, recreating its caption does not make it the owner.
+            const originalStillSaved =
+              current === savedRevision &&
+              !(
+                current &&
+                draftWasRetired(scope, draftKey, current, retirementCursor)
+              );
+            if (
+              (draftEdited && current !== null && !cleared(current)) ||
+              (!originalStillSaved &&
+                current === capturedRevision &&
+                !cleared(current))
+            )
+              return "conflict";
             if (
               live.current &&
               !cleared(JSON.stringify(valueRef.current)) &&
@@ -4619,9 +4672,8 @@ function Composer({
             )
               return "conflict";
             if (
-              current !== savedRevision &&
+              !originalStillSaved &&
               current !== followup &&
-              current !== capturedRevision &&
               !(
                 cleared(current) &&
                 (!live.current || cleared(JSON.stringify(valueRef.current)))
@@ -4660,6 +4712,8 @@ function Composer({
             // recipient filter above applies again on the next send.
             notifyRecovered(session, recoveryKey, {
               draft: captured,
+              retirementCursor: draftRetirementCursor(scope, draftKey),
+              attachmentIds: files.map(({ id }) => id),
               picks: capturedPicks,
               broadcast,
               preparationError,
@@ -5256,6 +5310,8 @@ function Composer({
                   const item = composerFiles.items.find(
                     (candidate) => candidate.id === id,
                   );
+                  if (item && !replacing)
+                    markBackgroundDraftEdited(session, recoveryKey);
                   composerFiles.store.remove(id);
                   if (item?.status === "error" && item.error === error)
                     setError(undefined);
@@ -5588,7 +5644,8 @@ function Composer({
             </div>
           )}
           {voice.element}
-          {canBroadcastReply &&
+          {/* The retained thread keeps its history viewport while covered. */}
+          {broadcastEligible &&
             !editing.target &&
             !replacing &&
             !voice.capturing && (
@@ -5596,9 +5653,13 @@ function Composer({
                 size="sm"
                 label={broadcastLabel}
                 aria-label={broadcastLabel}
+                aria-hidden={!presented || undefined}
                 checked={alsoSendToChannel}
-                disabled={editingDisabled}
-                onCheckedChange={setAlsoSendToChannel}
+                disabled={!presented || editingDisabled}
+                onCheckedChange={(checked) => {
+                  markBackgroundDraftEdited(session, recoveryKey);
+                  setAlsoSendToChannel(checked);
+                }}
               />
             )}
           <div className={styles.composerActions} hidden={voice.capturing}>

@@ -3398,6 +3398,75 @@ async function startThreadUpload(broadcast: boolean) {
   return h;
 }
 
+it.each([
+  "same caption",
+  "destination only",
+  "same caption and destination toggles",
+] as const)(
+  "keeps the new draft after a failed thread upload when the edit is %s",
+  async (edit) => {
+    const sameCaption = edit !== "destination only";
+    const h = await startThreadUpload(sameCaption);
+    if (sameCaption) await userEvent.type(h.input(), "original caption");
+    if (edit !== "same caption") await userEvent.click(uploadBroadcastChoice());
+    if (edit === "same caption and destination toggles")
+      await userEvent.click(uploadBroadcastChoice());
+
+    await act(async () =>
+      h.uploadCalls[0]?.result.reject(new Error("offline")),
+    );
+    expect(h.input()).toHaveValue(sameCaption ? "original caption" : "");
+    const fileRetry = () =>
+      within(h.form()).queryByRole("button", { name: "Retry original.txt" });
+    expect(fileRetry()).toBeNull();
+    const retry = await screen.findByRole("button", {
+      name: "Retry failed send recovery",
+    });
+    await userEvent.click(retry);
+    expect(fileRetry()).toBeNull();
+
+    if (!sameCaption) await userEvent.type(h.input(), "later work");
+    fireEvent.click(h.send());
+    await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
+    const sent = h.publish.mock.calls[0]?.[0];
+    expect(sent?.content).toBe(sameCaption ? "original caption" : "later work");
+    expect(sent?.tags).toContainEqual(["e", uploadThreadRoot, "", "reply"]);
+    expect(sent?.tags.some(([name]) => name === "imeta")).toBe(false);
+    expect(sent?.tags.filter(([name]) => name === "broadcast")).toEqual(
+      sameCaption ? [] : [["broadcast", "1"]],
+    );
+    await userEvent.click(retry);
+    await waitFor(() => expect(fileRetry()).toBeVisible());
+    expect(h.input()).toHaveValue("original caption");
+    if (sameCaption) expect(uploadBroadcastChoice()).toBeChecked();
+    else expect(uploadBroadcastChoice()).not.toBeChecked();
+  },
+);
+
+it("does not replay recovered routing after an unmounted draft is discarded and recreated", async () => {
+  const h = await startThreadUpload(true);
+  h.rerender(null);
+  await act(async () => h.uploadCalls[0]?.result.reject(new Error("offline")));
+  const key = `draft:channel:thread:${uploadThreadRoot}`;
+  const restored = readView(h.scope, key, null);
+  expect(restored).toMatchObject({ text: "original caption" });
+  act(() => {
+    clearDraft(h.owner.session, key);
+    writeView(h.scope, key, restored);
+  });
+  h.present(true);
+  expect(h.input()).toHaveValue("original caption");
+  expect(uploadBroadcastChoice()).not.toBeChecked();
+  fireEvent.click(h.send());
+  await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
+  const sent = h.publish.mock.calls[0]?.[0];
+  expect(sent?.content).toBe("original caption");
+  expect(sent?.tags).toContainEqual(["e", uploadThreadRoot, "", "reply"]);
+  expect(
+    sent?.tags.some(([name]) => name === "broadcast" || name === "imeta"),
+  ).toBe(false);
+});
+
 it.each([false, true])(
   "keeps the follow-up's own channel choice (%s) when the first thread upload fails",
   async (broadcast) => {
@@ -3456,6 +3525,7 @@ it.each([
   { broadcast: true, view: "hidden" },
   { broadcast: true, view: "remounted" },
   { broadcast: false, view: "mounted" },
+  { broadcast: true, view: "continued" },
 ])(
   "restores a thread upload's channel choice on file Retry ($broadcast, $view)",
   async ({ broadcast, view }) => {
@@ -3478,6 +3548,7 @@ it.each([
     if (view === "remounted") h.rerender(composer());
     if (view === "hidden") h.present(true);
     await waitFor(() => expect(h.input()).toHaveValue("original caption"));
+    if (view === "continued") h.fill("original caption continued");
     const retry = await screen.findByRole("button", {
       name: "Retry original.txt",
     });
@@ -3490,8 +3561,10 @@ it.each([
     fireEvent.click(h.send());
     await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
     const sent = h.publish.mock.calls[0]?.[0];
+    const caption =
+      view === "continued" ? "original caption continued" : "original caption";
     expect(sent?.content).toBe(
-      `original caption\n\n[original.txt](<${uploaded.url}>)`,
+      `${caption}\n\n[original.txt](<${uploaded.url}>)`,
     );
     expect(sent?.tags).toContainEqual(["e", uploadThreadRoot, "", "reply"]);
     expect(sent?.tags).toContainEqual([

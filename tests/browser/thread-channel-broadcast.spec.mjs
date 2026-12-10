@@ -94,6 +94,21 @@ test("optionally publishes one channel thread reply, then resets for the next re
   ).toBeVisible();
   await openThread(page, root);
   await expect(checkbox).not.toBeChecked();
+  const afterReturn = "I found another packet of labels.";
+  await editor.fill(afterReturn);
+  await editor.press("Enter");
+  await expect(thread.getByText(afterReturn, { exact: true })).toBeVisible();
+  await expect.poll(() => publications(afterReturn).length).toBe(1);
+  expect(publications(afterReturn)[0].tags).toContainEqual([
+    "e",
+    root.id,
+    "",
+    "reply",
+  ]);
+  expect(
+    publications(afterReturn)[0].tags.some(([name]) => name === "broadcast"),
+  ).toBe(false);
+  await expect(channel.getByText(afterReturn, { exact: true })).toHaveCount(0);
 
   await editor.fill(shared);
   await expect(checkbox).toHaveAccessibleName("Also send to #Alpha");
