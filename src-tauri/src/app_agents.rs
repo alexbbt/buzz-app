@@ -1410,10 +1410,31 @@ fn bundled_git_carrier<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     #[cfg(not(windows))]
     {
         use tauri::Manager;
-        app.path()
-            .resource_dir()
-            .is_ok_and(|root| root.join("bin/git-remote-buzz").is_file())
+        // Enable this alongside the bundle pin that first includes `buzz git`.
+        const BUNDLED_BUZZ_HAS_GIT_CARRIER: bool = false;
+        BUNDLED_BUZZ_HAS_GIT_CARRIER
+            && app
+                .path()
+                .resource_dir()
+                .is_ok_and(|root| bundled_git_carrier_at(&root))
     }
+}
+
+#[cfg(not(windows))]
+fn bundled_git_carrier_at(root: &std::path::Path) -> bool {
+    root.join("bin/buzz").is_file()
+}
+
+#[cfg(all(test, not(windows)))]
+#[test]
+fn bundled_git_carrier_requires_the_buzz_launcher() {
+    let resources = tempfile::tempdir().unwrap();
+    let bin = resources.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    std::fs::write(bin.join("git-remote-buzz"), b"helper").unwrap();
+    assert!(!bundled_git_carrier_at(resources.path()));
+    std::fs::write(bin.join("buzz"), b"launcher").unwrap();
+    assert!(bundled_git_carrier_at(resources.path()));
 }
 
 /// How long the Git headers must stay valid: the minute the `repo` tool

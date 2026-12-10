@@ -172,7 +172,7 @@ impl CredentialService {
             .sign_built(&key, HTTP_AUTH, String::new(), tags, unix_now()?)
             .map_err(Failure::unavailable)?;
         admission.dispatch().map_err(Failure::unavailable)?;
-        paired_headers(&caller.pubkey, signed, admission.header())
+        self.provider_headers(&caller.relay, &caller.pubkey, signed, admission.header())
     }
 
     pub(super) async fn owner_git_proof(
@@ -183,10 +183,10 @@ impl CredentialService {
     ) -> Result<Headers, Failure> {
         let identity = &self.0.identity;
         let session = &self.0.session;
-        let relay = url::Url::parse(relay)
+        let relay_url = url::Url::parse(relay)
             .map_err(|_| Failure::unavailable("Invalid paired relay".into()))?;
         let admission = session
-            .assertion_for_relay(identity, &relay)
+            .assertion_for_relay(identity, &relay_url)
             .await
             .map_err(Failure::unavailable)?;
         let signed = identity
@@ -202,7 +202,35 @@ impl CredentialService {
             .admit_authorization(identity, &admission)
             .await
             .map_err(Failure::unavailable)?;
-        paired_headers(pubkey, signed, admission.header())
+        self.provider_headers(relay, pubkey, signed, admission.header())
+    }
+
+    fn provider_headers(
+        &self,
+        relay: &str,
+        pubkey: &str,
+        signed: Value,
+        assertion: Option<&str>,
+    ) -> Result<Headers, Failure> {
+        if assertion.is_none() {
+            let server = self
+                .0
+                .session
+                .server_for(relay)
+                .map_err(Failure::unavailable)?;
+            let configured = server
+                .config()
+                .map(|config| config.matches_relay(relay))
+                .transpose()
+                .map_err(Failure::unavailable)?
+                .unwrap_or(false);
+            if configured {
+                return Err(Failure::unavailable(
+                    "Git sign-in requires federated identity evidence".into(),
+                ));
+            }
+        }
+        signed_headers(pubkey, signed, assertion)
     }
 }
 
@@ -222,20 +250,17 @@ impl Headers {
     }
 }
 
-fn paired_headers(pubkey: &str, event: Value, assertion: Option<&str>) -> Result<Headers, Failure> {
+fn signed_headers(pubkey: &str, event: Value, assertion: Option<&str>) -> Result<Headers, Failure> {
     if event["pubkey"].as_str() != Some(pubkey) {
         return Err(Failure::revoked());
     }
-    let assertion = assertion.ok_or_else(|| {
-        Failure::unavailable("Git sign-in requires federated identity evidence".into())
-    })?;
     let id = event["id"]
         .as_str()
         .ok_or_else(|| Failure::unavailable("Missing Git proof ID".into()))?;
     Ok(Headers {
         event_id: id.into(),
         authorization: format!("Nostr {}", STANDARD.encode(event.to_string())),
-        federated_identity: assertion.into(),
+        federated_identity: assertion.unwrap_or_default().into(),
     })
 }
 
@@ -252,6 +277,7 @@ impl Trace {
             .0
             .get_or_init(|| {
                 std::env::var_os(TRACE_FILE)
+                    .filter(|path| !path.is_empty())
                     .map(|path| trace_file(Path::new(&path)))
                     .transpose()
             })

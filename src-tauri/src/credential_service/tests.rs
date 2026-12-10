@@ -1251,11 +1251,11 @@ async fn an_expired_git_scope_cannot_fall_back_to_its_live_parent() {
     let token = scope["token"].as_str().unwrap();
     let rpc = format!("{repo}/git-receive-pack");
 
-    // A valid scope on a relay without evidence fails closed.
-    assert_eq!(
-        error(&ask(&fixture, token, "git_http_auth", &["POST", &rpc]).await),
-        (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
-    );
+    // Ordinary relays have no FI assertion. The scoped NIP-98 proof still works.
+    let proof = ask(&fixture, token, "git_http_auth", &["POST", &rpc]).await;
+    assert_eq!(proof.0, StatusCode::OK, "{}", proof.1);
+    let proof: Value = serde_json::from_str(proof.1["result"].as_str().unwrap()).unwrap();
+    assert_eq!(proof["federated_identity"], "");
     tokio::time::advance(Duration::from_secs(10 * 60)).await;
     assert_eq!(
         error(&ask(&fixture, token, "git_http_auth", &["POST", &rpc]).await),
@@ -1268,6 +1268,25 @@ async fn an_expired_git_scope_cannot_fall_back_to_its_live_parent() {
     assert_eq!(
         ask(&fixture, &parent, "get_public_key", &[]).await.0,
         StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn scoped_git_requires_evidence_for_a_configured_fi_community() {
+    let identity = crate::federated_identity::testing::restoring();
+    // Discovery yields no assertion, but the Desktop config still covers this host.
+    identity.discovered(RELAY, false);
+    let fixture = fixture_signed_in(identity);
+    let (_issued, parent) = bound(&fixture).await;
+    let repo = format!("https://relay.example/git/{}/widgets", fixture.agent.owner);
+    let scope = ask(&fixture, &parent, "git_scope", &[&repo, "git-upload-pack"]).await;
+    assert_eq!(scope.0, StatusCode::OK, "{}", scope.1);
+    let scope: Value = serde_json::from_str(scope.1["result"].as_str().unwrap()).unwrap();
+    let token = scope["token"].as_str().unwrap();
+    let url = format!("{repo}/info/refs?service=git-upload-pack");
+    assert_eq!(
+        error(&ask(&fixture, token, "git_http_auth", &["GET", &url]).await),
+        (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     );
 }
 
