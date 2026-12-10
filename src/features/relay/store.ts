@@ -4117,7 +4117,7 @@ export function createChannelStore(
       throw new Error("Invalid group lookup");
     await listReady(read.signal);
     read.signal?.throwIfAborted();
-    const generation = epoch;
+    let generation = epoch;
     const consistency = read.consistency
       ? { consistency: read.consistency }
       : {};
@@ -4195,13 +4195,28 @@ export function createChannelStore(
         rosters.set(id, event);
     }
     // `resolve` skips groups discovery already holds, so another person's
-    // rename would never reach them: newer metadata replaces what it holds.
-    const newer = metadata.filter((event) => {
-      const id = relaySigned(event, 39000);
-      const held = id && found.has(id) && discovery.metadataVersion(id);
-      return !!held && event.created_at > held.created_at;
-    });
-    if (newer.length) applyDiscovery(newer, { exact: true });
+    // rename, or the viewer's removal, would never reach them: newer metadata
+    // and rosters replace what it holds. Rosters go first, as in `resolve`.
+    const fresher = (event: RelayEvent, kind: 39000 | 39002) => {
+      const id = relaySigned(event, kind);
+      const held =
+        id &&
+        found.has(id) &&
+        (kind === 39000
+          ? discovery.metadataVersion(id)
+          : discovery.rosterVersion(id));
+      return !!held && held.id !== event.id && newer(held, event) === event;
+    };
+    const updates = [
+      ...[...rosters.values()].filter((event) => fresher(event, 39002)),
+      ...metadata.filter((event) => fresher(event, 39000)),
+    ];
+    if (updates.length) {
+      applyDiscovery(updates, { exact: true });
+      // A removal this applied purges access, which moves the epoch on; that
+      // is this lookup's own doing, not a reason to call it stale.
+      generation = epoch;
+    }
     await resolve(ids, { ...read, viewerLookup: true }, true);
     stale();
     return ids

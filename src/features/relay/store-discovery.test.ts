@@ -2281,6 +2281,74 @@ it("takes the viewer's group role from the fresh roster, not discovery", async (
   expect(found?.viewerRole).toBe("member");
 });
 
+it("drops the viewer's membership when a fresh group roster no longer lists them", async () => {
+  const h = setup({}, { groups: true });
+  h.channels.ensureList();
+  const id = "40000000-0000-4000-8000-00000000000a";
+  const other = keypair();
+  const groupRoster = (members: readonly string[], created: number) =>
+    signed(relay, {
+      kind: 39002,
+      content: "",
+      created_at: created,
+      tags: [
+        ["d", id],
+        ["t", "group"],
+        ...members.map((key) => ["p", key, "", "owner"]),
+      ],
+    });
+  const groupMetadata = metadata(relay, id, "Release", 1_700_000_000, [
+    ["public"],
+    ["t", "group"],
+    ["created_at", "100"],
+  ]);
+  // Discovery first holds the viewer as one of the group's owners.
+  (await h.next(39002)).respond([
+    groupRoster([viewer.pubkey, other.pubkey], 1_700_000_000),
+  ]);
+  for (;;) {
+    await vi.waitFor(() => expect(h.pending.length).toBeGreaterThan(0));
+    const request = h.pending.shift();
+    assert.exists(request);
+    if (request.filters[0]?.kinds?.[0] === 39000)
+      request.respond([groupMetadata]);
+    else request.respond([]);
+    if (h.channels.get?.(id)?.viewerMembership?.joined) break;
+  }
+  const done = h.channels.findGroups?.();
+  assert.exists(done);
+  for (;;) {
+    await vi.waitFor(() => expect(h.pending.length).toBeGreaterThan(0));
+    const request = h.pending.shift();
+    assert.exists(request);
+    const kind = request.filters[0]?.kinds?.[0];
+    if (kind === 39002 && request.filters[0]?.["#t"])
+      // Since then, the other owner removed the viewer.
+      request.respond([groupRoster([other.pubkey], 1_700_000_100)]);
+    else if (kind === 39000) request.respond([groupMetadata]);
+    else request.respond([]);
+    if (kind === 39002 && request.filters[0]?.["#t"]) break;
+  }
+  for (;;) {
+    const settled = await Promise.race([
+      done.then(() => true),
+      new Promise<false>((resolve) => setTimeout(() => resolve(false), 20)),
+    ]);
+    if (settled) break;
+    const request = h.pending.shift();
+    if (request?.filters[0]?.kinds?.[0] === 39000)
+      request.respond([groupMetadata]);
+    else request?.respond([]);
+  }
+  const [found] = await done;
+  expect(found?.members).toEqual([other.pubkey]);
+  expect(found?.viewerRole).toBeUndefined();
+  expect(found?.viewerMembership?.joined).not.toBe(true);
+  expect(found?.owners ?? []).not.toContain(viewer.pubkey);
+  // The store forgets the membership too, not just this answer.
+  expect(h.channels.get?.(id)?.viewerMembership?.joined).not.toBe(true);
+});
+
 it("reads groups only into a ready channel list, starting discovery first", async () => {
   const h = setup({}, { groups: true });
   // Nothing has asked for the list yet: the lookup starts discovery, and a
