@@ -349,19 +349,46 @@ export const test = base.extend({
     let identityArchives = sign(13535, [["-"]]);
     const scheduleTime = Math.floor(Date.now() / 1000);
     const scheduledInstructions = Array.from(
-      { length: scheduledSends },
+      { length: typeof scheduledSends === "number" ? scheduledSends : 0 },
       (_, index) => {
         const notBefore = scheduleTime + 3600 * (index + 1);
+        // Files only, as the composer writes uploads.
+        const photo = `https://primary.example/media/${"a".repeat(64)}.png`;
+        const notes = `https://primary.example/media/${"b".repeat(64)}.pdf`;
+        const [content, tags = []] = [
+          [`Scheduled fixture message ${index + 1}`],
+          // Formatting and a channel link render as they will once sent.
+          [`**Bold**, \`code\` and [#Beta](buzz://channel/${channels[1]})`],
+          // A long message collapses until opened.
+          [
+            `Long scheduled message\n\n\`\`\`js\n${Array.from({ length: 30 }, (_, line) => `const line${line} = ${line};`).join("\n")}\n\`\`\``,
+          ],
+          [
+            `![photo.png](<${photo}>)\n\n[notes.pdf](<${notes}>)`,
+            [
+              [
+                "imeta",
+                `url ${photo}`,
+                "m image/png",
+                "size 68",
+                `x ${"a".repeat(64)}`,
+                "filename photo.png",
+              ],
+              [
+                "imeta",
+                `url ${notes}`,
+                "m application/pdf",
+                "size 120",
+                `x ${"b".repeat(64)}`,
+                "filename notes.pdf",
+              ],
+            ],
+          ],
+        ][index % 4];
         const inner = sign(
           9,
-          [["h", channels[0]]],
-          [
-            `Scheduled fixture message ${index + 1}`,
-            // Formatting and a channel link render as they will once sent.
-            `**Bold**, \`code\` and [#Beta](buzz://channel/${channels[1]})`,
-            // A long message collapses until opened.
-            `Long scheduled message\n\n\`\`\`js\n${Array.from({ length: 30 }, (_, line) => `const line${line} = ${line};`).join("\n")}\n\`\`\``,
-          ][index % 3],
+          [["h", channels[0]], ...tags],
+          content,
           userKey,
           notBefore,
         );
@@ -2115,13 +2142,17 @@ export const test = base.extend({
         return;
       }
       if (scheduledSends && event.kind === 30360) {
-        // A changed instruction replaces the one with its address.
+        // A changed instruction replaces the one with its address; boolean
+        // fixtures also accept newly scheduled messages.
         const d = event.tags.find(([key]) => key === "d")?.[1];
         const index = scheduledInstructions.findIndex((item) =>
           item.tags.some(([key, value]) => key === "d" && value === d),
         );
-        expect(index).toBeGreaterThanOrEqual(0);
-        scheduledInstructions[index] = event;
+        if (index >= 0) scheduledInstructions[index] = event;
+        else {
+          expect(scheduledSends).toBe(true);
+          scheduledInstructions.push(event);
+        }
         report.scheduledPublications ??= [];
         report.scheduledPublications.push(event);
         relay?.publish(community, event, { requireSubscriber: false });

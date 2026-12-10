@@ -840,11 +840,17 @@ describe("NIP-SL status trust, NIP-11 refresh, live delivery & refusals", () => 
     const root = "1".repeat(64);
     const parent = "2".repeat(64);
     const imeta = ["imeta", "url https://example.org/a.png", "m image/png"];
+    const other = [
+      "imeta",
+      "url https://example.org/b.pdf",
+      "m application/pdf",
+    ];
     const tags = [
       ["h", "c1"],
       ["e", root, "", "root"],
       ["e", parent, "", "reply"],
       imeta,
+      other,
     ];
     const inner = signAs(authorSk, {
       kind: 9,
@@ -865,6 +871,47 @@ describe("NIP-SL status trust, NIP-11 refresh, live delivery & refusals", () => 
     expect(
       openScheduledInstruction(edited, authorPk)?.message?.tags,
     ).toContainEqual(imeta);
+
+    // The composer removed one file: it goes, and the kept one stays as it was.
+    await h.client.edit(
+      id,
+      {
+        kind: 9,
+        content: "edited ![a.png](https://example.org/a.png)",
+        tags: tags.filter((value) => value[0] !== "imeta"),
+      },
+      ["https://example.org/a.png"],
+    );
+    const removed = h.published.at(-1);
+    if (!removed) throw new Error("Expected edited instruction");
+    expect(
+      openScheduledInstruction(removed, authorPk)?.message?.tags.filter(
+        ([name]) => name === "imeta",
+      ),
+    ).toEqual([imeta]);
+
+    // The composer added a file: its imeta joins the kept one, which stays as it was.
+    const added = ["imeta", "url https://example.org/c.txt", "m text/plain"];
+    await h.client.edit(
+      id,
+      {
+        kind: 9,
+        content: "edited",
+        tags: [
+          ...tags.filter((value) => value[0] !== "imeta"),
+          ["imeta", "url https://example.org/a.png", "m changed"],
+          added,
+        ],
+      },
+      ["https://example.org/a.png", "https://example.org/c.txt"],
+    );
+    const joined = h.published.at(-1);
+    if (!joined) throw new Error("Expected edited instruction");
+    expect(
+      openScheduledInstruction(joined, authorPk)?.message?.tags.filter(
+        ([name]) => name === "imeta",
+      ),
+    ).toEqual([imeta, added]);
 
     await expect(
       h.client.edit(id, {
