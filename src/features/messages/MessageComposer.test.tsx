@@ -123,6 +123,7 @@ import type {
   Profile,
 } from "../relay/contracts";
 import {
+  clearView,
   clearViewScope,
   conflictDraftKey,
   readView,
@@ -3380,6 +3381,7 @@ it("does not overwrite a later local edit when a background upload fails", async
 });
 
 const uploadThreadRoot = "b".repeat(64);
+const uploadThreadDraftKey = `draft:channel:thread:${uploadThreadRoot}`;
 const uploadBroadcastChoice = () =>
   screen.getByRole("checkbox", { name: "Also send to #General" });
 
@@ -3398,6 +3400,212 @@ async function startThreadUpload(broadcast: boolean, editable = false) {
   expect(h.sign).not.toHaveBeenCalled();
   return h;
 }
+
+async function retryThreadFile(
+  h: Awaited<ReturnType<typeof startThreadUpload>>,
+) {
+  const retry = await screen.findByRole("button", {
+    name: "Retry original.txt",
+  });
+  expect(h.sign).not.toHaveBeenCalled();
+  const index = h.uploadCalls.length;
+  await userEvent.click(retry);
+  await waitFor(() => expect(h.uploadCalls).toHaveLength(index + 1));
+  const uploaded = uploadDescriptor("original.txt");
+  await act(async () => h.uploadCalls[index]?.result.resolve(uploaded));
+  return uploaded;
+}
+
+async function expectSignedThreadFile(
+  h: Awaited<ReturnType<typeof startThreadUpload>>,
+  caption: string,
+  uploaded: ReturnType<typeof uploadDescriptor>,
+  broadcast: boolean,
+) {
+  await waitFor(() => expect(h.send()).toBeEnabled());
+  fireEvent.click(h.send());
+  await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
+  const sent = h.publish.mock.calls[0]?.[0];
+  expect(sent?.content).toBe(
+    `${caption}\n\n[${uploaded.name}](<${uploaded.url}>)`,
+  );
+  expect(sent?.tags).toContainEqual(["e", uploadThreadRoot, "", "reply"]);
+  expect(sent?.tags.filter(([name]) => name === "imeta")).toEqual([
+    [
+      "imeta",
+      `url ${uploaded.url}`,
+      "m text/plain",
+      "size 5",
+      `x ${uploaded.sha256}`,
+      `filename ${uploaded.name}`,
+    ],
+  ]);
+  expect(sent?.tags.filter(([name]) => name === "broadcast")).toEqual(
+    broadcast ? [["broadcast", "1"]] : [],
+  );
+}
+
+async function conflictAfterThreadRecovery() {
+  const h = await startThreadUpload(true);
+  await act(async () => h.uploadCalls[0]?.result.reject(new Error("offline")));
+  await waitFor(() => expect(uploadBroadcastChoice()).toBeChecked());
+  h.fill("Local caption");
+  act(() => writeView(h.scope, uploadThreadDraftKey, "Peer caption"));
+  expect(h.input()).toHaveValue("Local caption");
+  expect(screen.getByRole("button", { name: "Keep my draft" })).toBeVisible();
+  return h;
+}
+
+it.each([
+  ["checked", true],
+  ["unchecked", false],
+  ["rechecked", true],
+  ["unchecked after keep", false],
+  ["when a failed write is retried", true],
+] as const)(
+  "keeps the recovered thread upload destination through a conflicting save (%s)",
+  async (choice, broadcast) => {
+    const h = await conflictAfterThreadRecovery();
+    const keep = () => screen.getByRole("button", { name: "Keep my draft" });
+    if (choice === "unchecked" || choice === "rechecked")
+      await userEvent.click(uploadBroadcastChoice());
+    if (choice === "rechecked") await userEvent.click(uploadBroadcastChoice());
+    if (choice === "when a failed write is retried") {
+      const write = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementationOnce(() => {
+          throw new DOMException(
+            "Storage quota exceeded",
+            "QuotaExceededError",
+          );
+        });
+      try {
+        fireEvent.click(keep());
+        expect(screen.getByText(/could not save/i)).toBeVisible();
+        expect(readView(h.scope, uploadThreadDraftKey, null)).toBe(
+          "Peer caption",
+        );
+        expect(h.input()).toHaveValue("Local caption");
+        expect(uploadBroadcastChoice()).toBeChecked();
+      } finally {
+        write.mockRestore();
+      }
+    }
+    fireEvent.click(keep());
+    if (choice === "unchecked after keep")
+      await userEvent.click(uploadBroadcastChoice());
+    expect(readView(h.scope, uploadThreadDraftKey, null)).toMatchObject({
+      text: "Local caption",
+    });
+    h.rerender(null);
+    h.present(true);
+    await expectSignedThreadFile(
+      h,
+      "Local caption",
+      await retryThreadFile(h),
+      broadcast,
+    );
+  },
+);
+
+it("does not give a peer the recovered thread upload destination after Keep fails", async () => {
+  const h = await conflictAfterThreadRecovery();
+  let attempted = "";
+  const write = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementationOnce((_name, value) => {
+      attempted = value;
+      throw new DOMException("Storage quota exceeded", "QuotaExceededError");
+    });
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Keep my draft" }));
+  } finally {
+    write.mockRestore();
+  }
+  expect(screen.getByText(/could not save/i)).toBeVisible();
+  expect(JSON.parse(attempted)).toMatchObject({ text: "Local caption" });
+  act(() => writeView(h.scope, uploadThreadDraftKey, JSON.parse(attempted)));
+  await userEvent.click(
+    screen.getByRole("button", { name: "Load saved draft" }),
+  );
+  h.rerender(null);
+  h.present(true);
+  await expectSignedThreadFile(
+    h,
+    "Local caption",
+    await retryThreadFile(h),
+    false,
+  );
+});
+
+it.each(["superseded", "retired"] as const)(
+  "does not transfer the recovered thread upload destination when the kept save is %s",
+  async (outcome) => {
+    const h = await conflictAfterThreadRecovery();
+    const stop = subscribeView(
+      h.scope,
+      () => {
+        stop();
+        if (outcome === "superseded") {
+          writeView(h.scope, uploadThreadDraftKey, "Later peer caption");
+        } else {
+          const kept = readView(h.scope, uploadThreadDraftKey, null);
+          // An external window retires the draft but cannot remove this tab's file.
+          clearView(h.scope, uploadThreadDraftKey);
+          writeView(h.scope, uploadThreadDraftKey, kept);
+        }
+      },
+      uploadThreadDraftKey,
+    );
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Keep my draft" }));
+    } finally {
+      stop();
+    }
+    if (outcome === "superseded")
+      await userEvent.click(
+        screen.getByRole("button", { name: "Load saved draft" }),
+      );
+    h.rerender(null);
+    h.present(true);
+    await expectSignedThreadFile(
+      h,
+      outcome === "superseded" ? "Later peer caption" : "Local caption",
+      await retryThreadFile(h),
+      false,
+    );
+  },
+);
+
+it.each(["original.txt", "extra.txt"])(
+  "uses the recovered thread upload destination only when an original file remains after removing %s",
+  async (removed) => {
+    const h = await startThreadUpload(true);
+    await act(async () =>
+      h.uploadCalls[0]?.result.reject(new Error("offline")),
+    );
+    await waitFor(() => expect(uploadBroadcastChoice()).toBeChecked());
+    attachByPaste(h.input(), attachmentFile("extra.txt"));
+    await waitFor(() => expect(h.uploadCalls).toHaveLength(2));
+    const extra = {
+      ...uploadDescriptor("extra.txt"),
+      url: `https://relay.example.test/media/${"b".repeat(64)}.txt`,
+      sha256: "b".repeat(64),
+    };
+    await act(async () => h.uploadCalls[1]?.result.resolve(extra));
+    await userEvent.click(
+      screen.getByRole("button", { name: `Remove ${removed}` }),
+    );
+    const originalRemains = removed === "extra.txt";
+    const uploaded = originalRemains ? await retryThreadFile(h) : extra;
+    await expectSignedThreadFile(
+      h,
+      "original caption",
+      uploaded,
+      originalRemains,
+    );
+  },
+);
 
 it.each([
   "same caption",

@@ -1688,15 +1688,21 @@ function Composer({
     }
     const store = attachments.store;
     const recovered = store.recoveredDestination();
-    // Carry the route across a successful save of this editor's draft. Update
-    // before the write notifies sibling composers that load the new revision.
+    const localRevision = revision.current;
+    // Keep my draft compares against the peer's saved revision. The recovered
+    // route belongs to the local edit. Publish the proposed route before the
+    // write notifies sibling composers, then check that the write kept it.
     const nextDestination =
       !acceptedDraft &&
       current === expected &&
       current !== serialized &&
       recovered &&
-      ownsRecoveredDestination(current, recovered)
-        ? { ...recovered, revision: serialized }
+      ownsRecoveredDestination(localRevision, recovered)
+        ? {
+            ...recovered,
+            revision: serialized,
+            retirementCursor: draftRetirementCursor(scope, draftKey),
+          }
         : undefined;
     if (nextDestination) store.setRecoveredDestination(nextDestination);
     writing.current = true;
@@ -1718,6 +1724,8 @@ function Composer({
           : replaceViewRevision(scope, draftKey, expected, serialized);
     writing.current = false;
     const observed = viewRevision(scope, draftKey);
+    if (nextDestination && result === "saved" && observed !== serialized)
+      result = observed === undefined ? "failed" : "changed";
     if (
       result === "failed" &&
       observed !== undefined &&
@@ -1726,11 +1734,17 @@ function Composer({
     )
       result = "changed";
     if (
-      result !== "saved" &&
+      recovered &&
       nextDestination &&
       store.recoveredDestination() === nextDestination
-    )
-      store.setRecoveredDestination(recovered);
+    ) {
+      if (
+        !ownsRecoveredDestination(localRevision, recovered) ||
+        !ownsRecoveredDestination(serialized, nextDestination)
+      )
+        store.setRecoveredDestination(undefined);
+      else if (result !== "saved") store.setRecoveredDestination(recovered);
+    }
     diagnose(result, expected, observed, serialized);
     if (result === "saved") {
       revision.current = serialized;
