@@ -36,7 +36,7 @@ await page.waitForFunction(
     return (
       !document.querySelector('#decide [aria-busy="true"]') &&
       document.querySelectorAll("#decide [data-link-preview-card] img")
-        .length >= 6 &&
+        .length >= 8 &&
       images.every((img) => img.complete && img.naturalWidth > 0)
     );
   },

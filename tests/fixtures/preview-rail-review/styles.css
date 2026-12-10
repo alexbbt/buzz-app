@@ -97,6 +97,10 @@ body {
   border-radius: var(--radius-container);
 }
 
+/* Fixture-only: D's photo tiles at the small card's height. */
+.one-small-rail .buzz-scroll-row {
+  --rail-large-height: var(--rail-small-height);
+}
 /* Not a design option: wraps the rail so a screenshot shows every item. */
 .unrolled .buzz-scroll-row {
   flex-wrap: wrap;

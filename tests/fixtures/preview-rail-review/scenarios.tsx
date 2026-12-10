@@ -30,7 +30,7 @@ type Content = Readonly<{
   pluginLinks?: readonly string[];
 }>;
 
-type Layout = "A" | "B" | "C" | "today";
+type Layout = "A" | "B" | "C" | "D" | "today";
 const layouts: Record<Layout, { label: string; note: string }> = {
   A: {
     label: "A. Two rows, media first",
@@ -43,6 +43,10 @@ const layouts: Record<Layout, { label: string; note: string }> = {
   C: {
     label: "C. Adaptive grid",
     note: "Composed: 4×2 grid (2×2 at 480px) with +N, then the small rail.",
+  },
+  D: {
+    label: "D. One small rail",
+    note: "Composed: photos as small-card-height tiles, then the small link cards, in the row's one rail.",
   },
   today: { label: "Today", note: "The real row, unchanged." },
 };
@@ -218,6 +222,60 @@ function Placed({
   );
 }
 
+/** The real row's small link rail, with the photos' rail tiles put first in
+ * it at small-card height. */
+function OneSmallRail({
+  example,
+  items,
+}: Readonly<{
+  example: Example;
+  items: readonly Attachment[];
+}>) {
+  const frame = useRef<HTMLDivElement>(null);
+  const [host, setHost] = useState<HTMLElement>();
+  useLayoutEffect(() => {
+    let slot: HTMLElement | undefined;
+    const place = () => {
+      const rail = frame.current?.querySelector("[data-link-previews]");
+      if (!rail || slot) return;
+      slot = document.createElement("span");
+      slot.className = "placed-media";
+      rail.prepend(slot);
+      setHost(slot);
+    };
+    place();
+    const observer = new MutationObserver(place);
+    if (frame.current)
+      observer.observe(frame.current, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      slot?.remove();
+    };
+  }, []);
+  return (
+    <div ref={frame} className="one-small-rail">
+      <Message example={example} />
+      {host &&
+        createPortal(
+          <MessageAttachments
+            row={row({ ...example, attachments: items })}
+            groups={[items]}
+            drawn={() => false}
+            session={session}
+            extensions={conversation}
+            media={media}
+            onOpenLink={() => true}
+            onOpenMediaReview={(_id, attachment) =>
+              openMedia(items, attachment)
+            }
+            layout="rail"
+          />,
+          host,
+        )}
+    </div>
+  );
+}
+
 function Draw({
   layout,
   content,
@@ -283,6 +341,8 @@ function Draw({
           />
         </div>
       );
+    case "D":
+      return <OneSmallRail example={example(extras)} items={content.media} />;
     case "A":
       return (
         <div className="media-first">
@@ -337,7 +397,9 @@ export function Decide() {
   const panels: readonly { label: string; layout: Layout }[] = [
     { label: "Today", layout: "today" },
     { label: "A · Large photo rail", layout: "A" },
+    { label: "B · One large rail", layout: "B" },
     { label: "C · Bigger grid", layout: "C" },
+    { label: "D · One small rail", layout: "D" },
   ];
   return (
     <div className="decide" id="decide">
