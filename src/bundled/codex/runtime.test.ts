@@ -3569,6 +3569,33 @@ it("starts a turn on the model its owner picked, at an effort that model support
     { model: "test-model", effort: "low" },
   ]);
 });
+it.each(["channel", "community"] as const)(
+  "uses the calling Codex session's scope for workspace tools: %s",
+  async (scope) => {
+    const f = fixture();
+    const delivery = f.delivery("Look up my workspaces");
+    const { config } = scoped(delivery, scope);
+    const agent = {
+      ...delivery.agent,
+      workspaces: (channel: string | undefined) => {
+        if (channel !== "channel") throw new Error("Private chat required");
+        return { list: async () => [{ id: "work", name: "Filing Example" }] };
+      },
+    } as unknown as Delivery["agent"];
+    try {
+      await f.runtime.run({ ...delivery, config, agent });
+      await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
+      const result = JSON.stringify(await f.tool("workspace_list", {}, 0));
+      expect(result).toContain(
+        scope === "channel" ? "Filing Example" : "Private chat required",
+      );
+      await f.complete(0);
+    } finally {
+      f.runtime.dispose();
+    }
+  },
+);
+
 it("starts a routed turn on its route's choice, and nothing when it was stopped", async () => {
   const f = fixture();
   const route = vi.fn(async () => ({ model: "deep-model", effort: "xhigh" }));
@@ -3599,45 +3626,6 @@ it("shows a saved route no router offers as Codex's default", async () => {
   } as Agent;
   expect((await f.runtime.preview(agent)).current).toBe("test-model");
 });
-it.each([true, false])(
-  "queues a workspace authority change in Codex (owner first: %s)",
-  async (ownerFirst) => {
-    const f = fixture();
-    const deliver = (text: string, owner: boolean) => {
-      const delivery = f.delivery(text);
-      const agent = owner
-        ? {
-            ...delivery.agent,
-            workspaces: {
-              list: async () => [{ id: "work", name: "Project Filing Test" }],
-            },
-          }
-        : { ...delivery.agent, workspaceOwnerRequired: true };
-      return f.runtime.run({
-        ...delivery,
-        agent: agent as unknown as Delivery["agent"],
-      });
-    };
-    const expectAccess = async (owner: boolean, index: number) => {
-      const result = JSON.stringify(await f.tool("workspace_list", {}, index));
-      expect(result).toContain(
-        owner ? "Project Filing Test" : "direct request",
-      );
-    };
-    await deliver("First request", ownerFirst);
-    await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
-    await deliver("Second request", !ownerFirst);
-    await expectAccess(ownerFirst, 0);
-    expect(f.sent.filter((wire) => wire.method === "turn/steer")).toHaveLength(
-      0,
-    );
-    await f.complete(0);
-    await vi.waitFor(() => expect(f.starts()).toHaveLength(2));
-    await expectAccess(!ownerFirst, 1);
-    await f.complete(1);
-  },
-);
-
 it("runs a mid-turn pick that differs from the running turn as the next turn instead of steering", async () => {
   const f = fixture();
   const settings = (wire: Wire) => {
@@ -11786,39 +11774,6 @@ it("steers community follow-ups received while Codex starts the first turn", asy
     starting.resolve();
     f.runtime.dispose();
   }
-});
-
-it("keeps the community queue in order when workspace authority changes", async () => {
-  const f = fixture();
-  const first = f.delivery("First owner request");
-  const { config } = scoped(first);
-  const owner = {
-    ...first.agent,
-    workspaces: { list: async () => [] },
-  } as unknown as Delivery["agent"];
-  const steers = () => f.sent.filter((wire) => wire.method === "turn/steer");
-  const otherRoot = "e".repeat(64);
-  await f.runtime.run({ ...first, config, agent: owner });
-  await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
-  const second = f.runtime.run({
-    ...f.delivery("Queued request", otherRoot),
-    config,
-  });
-  const third = f.runtime.run({
-    ...f.delivery("Next owner request", otherRoot),
-    config,
-    agent: owner,
-  });
-  await second;
-  await f.complete(0);
-  await vi.waitFor(() => expect(f.starts()).toHaveLength(2));
-  expect(inputText(f.starts()[1])).toContain("Queued request");
-  expect(steers()).toHaveLength(0);
-  await f.complete(1);
-  await third;
-  await vi.waitFor(() => expect(f.starts()).toHaveLength(3));
-  expect(inputText(f.starts()[2])).toContain("Next owner request");
-  await f.complete(2);
 });
 
 it("steers community follow-ups into an earlier queued human turn", async () => {

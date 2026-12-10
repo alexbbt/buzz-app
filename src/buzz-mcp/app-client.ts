@@ -2,7 +2,13 @@
 // reads through its Agents handle, files are read as its plugin reads them, and
 // memory is read back through the owner's own session, to whom it is
 // encrypted.
-import type { BuzzClient, Memories, PublishOptions, Template } from "./client";
+import type {
+  BuzzClient,
+  Context,
+  Memories,
+  PublishOptions,
+  Template,
+} from "./client";
 import { nativeToolClient } from "../features/agents/tool-operation";
 import { prepareAttachment } from "../features/messages/prepare-attachment";
 import { imageType } from "../features/relay/attachment-limits";
@@ -38,9 +44,8 @@ export function appClient(
     /** The file at `path`, absolute, `~/…` or relative to the agent's working
      * directory. */
     read(path: string): Promise<Uint8Array>;
-    /** Set by runtimes that resolve workspace access separately from the agent handle. */
-    workspaceTurn?: Pick<AgentHandle, "workspaces">;
-    workspaceUnavailableReason?: string;
+    /** The calling session's place. An empty context denies workspace access. */
+    workspaceContext?: Pick<Context, "channel">;
     relayAuthor?: string | undefined;
     /** As `BuzzClient.signingAuthority`; undefined when unknown. */
     signingAuthority?: string | null | undefined;
@@ -104,18 +109,15 @@ export function appClient(
   const threadsApart = agent.threadsApart;
   const isTaskThread = agent.isTaskThread;
   const plugins = agent.plugins;
-  const { settings } = agent;
-  const workspaces = options.workspaceTurn?.workspaces;
+  const { settings, workspaces: workspaceTools } = agent;
+  const workspaceContext = options.workspaceContext;
+  const workspaces =
+    workspaceTools && workspaceContext
+      ? () => workspaceTools(workspaceContext.channel)
+      : undefined;
   const signal = options.callSignal ?? options.signal;
   const readArtifactSummaries = agent.artifactSummaries;
   const client: BuzzClient = {
-    ...(options.workspaceUnavailableReason && {
-      workspaceUnavailableReason: options.workspaceUnavailableReason,
-    }),
-    ...(!workspaces &&
-      (agent.workspaceOwnerRequired || agent.workspaces) && {
-        workspaceOwnerRequired: true,
-      }),
     ...(signal ? { signal } : {}),
     ...(options.contextTokens ? { contextTokens: options.contextTokens } : {}),
     ...(agent.settle
@@ -175,13 +177,13 @@ export function appClient(
       workspaces: {
         list: async () => {
           check();
-          const result = await workspaces.list(options.signal);
+          const result = await workspaces().list(options.signal);
           check();
           return result;
         },
         conversations: async (workspace: string, includeArchived: boolean) => {
           check();
-          const result = await workspaces.conversations(
+          const result = await workspaces().conversations(
             workspace,
             includeArchived,
             signal,
@@ -191,13 +193,13 @@ export function appClient(
         },
         locate: async (channel: string) => {
           check();
-          const result = await workspaces.locate(channel, signal);
+          const result = await workspaces().locate(channel, signal);
           check();
           return result;
         },
         defaults: async (workspace: string, chat: WorkspaceChat) => {
           check();
-          const result = await workspaces.defaults(
+          const result = await workspaces().defaults(
             workspace,
             chat,
             options.signal,
@@ -211,7 +213,7 @@ export function appClient(
           channelId: string,
         ) => {
           check();
-          const file = await workspaces.prepare(
+          const file = await workspaces().prepare(
             workspace,
             audience,
             channelId,
@@ -227,29 +229,29 @@ export function appClient(
         },
         move: async (id: string, workspace?: string) => {
           check();
-          const result = await workspaces.move(id, workspace, options.signal);
+          const result = await workspaces().move(id, workspace, options.signal);
           check();
           return result;
         },
         create: async (name: string) => {
           check();
-          const result = await workspaces.create(name, options.signal);
+          const result = await workspaces().create(name, options.signal);
           check();
           return result;
         },
         rename: async (workspace: string, name: string) => {
           check();
-          await workspaces.rename(workspace, name, options.signal);
+          await workspaces().rename(workspace, name, options.signal);
           check();
         },
         remove: async (workspace: string) => {
           check();
-          await workspaces.remove(workspace, options.signal);
+          await workspaces().remove(workspace, options.signal);
           check();
         },
         order: async (keys?: readonly string[]) => {
           check();
-          const result = await workspaces.order(keys, options.signal);
+          const result = await workspaces().order(keys, options.signal);
           check();
           return result;
         },

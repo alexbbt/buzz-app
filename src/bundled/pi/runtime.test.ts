@@ -1186,99 +1186,6 @@ it("shows a conversation only the messages it was not shown, nor its own replies
   expect(text).not.toContain("Earlier from Pi");
 });
 
-it.each([
-  [true, "thread"],
-  [false, "thread"],
-  [true, "community"],
-  [false, "community"],
-] as const)(
-  "queues a workspace authority change in Pi (owner first: %s, %s)",
-  async (ownerFirst, scope) => {
-    const finished = deferred<unknown>();
-    const f = setup({
-      wait: () =>
-        f.host.requests("deliver").length === 1
-          ? finished.promise
-          : new Promise(() => {}),
-    });
-    const deliver = (id: string, owner: boolean) => {
-      const event = reply(id, "Find workspaces");
-      const agent = owner
-        ? {
-            ...f.agent,
-            workspaces: {
-              list: async () => [{ id: "work", name: "Project Filing Test" }],
-            },
-          }
-        : { ...f.agent, workspaceOwnerRequired: true };
-      const publish = vi.fn((event: Parameters<typeof f.agent.publish>[0]) =>
-        f.agent.publish(event),
-      );
-      const turn = f.deliver(
-        { type: "mention", event },
-        {
-          agent: { ...agent, publish } as unknown as Delivery["agent"],
-          config: { ...DEFAULT_CONFIG, scope },
-        },
-      );
-      return { event, turn, publish };
-    };
-    const place = (event: RelayEvent) =>
-      f.runtime.event({
-        agent: self,
-        conversation: CONVERSATION,
-        type: "placed",
-        request: event.id,
-        entry: 1,
-      });
-    const access = async (owner: boolean) => {
-      const result = await f.runtime.tool({
-        agent: self,
-        conversation: CONVERSATION,
-        context: { channel, root: root.id },
-        name: "workspace_list",
-        arguments: {},
-      });
-      expect(JSON.stringify(result)).toContain(
-        owner ? "Project Filing Test" : "direct request",
-      );
-    };
-    try {
-      const first = deliver("2", ownerFirst);
-      await first.turn.run;
-      await vi.waitFor(() =>
-        expect(f.host.requests("deliver")).toHaveLength(1),
-      );
-      place(first.event);
-      const second = deliver("3", !ownerFirst);
-      await second.turn.run;
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
-      await access(ownerFirst);
-      expect(f.host.requests("deliver")).toHaveLength(1);
-      await f.runtime.tool({
-        agent: self,
-        conversation: CONVERSATION,
-        context: { channel, root: root.id },
-        name: "send",
-        arguments: { audience: "everyone", text: "Still on the first request" },
-      });
-      expect(first.publish.mock.calls[0]?.[0]).toMatchObject({
-        content: "Still on the first request",
-      });
-      expect(second.publish).not.toHaveBeenCalled();
-      finished.resolve({ status: "done", answer: 1, text: "" });
-      await vi.waitFor(() =>
-        expect(f.host.requests("deliver")).toHaveLength(2),
-      );
-      place(second.event);
-      await access(!ownerFirst);
-    } finally {
-      finished.resolve(undefined);
-      f.runtime.dispose();
-    }
-  },
-);
-
 it("keeps steering a busy run's effort through a follow-up without a pick", async () => {
   const finished = deferred<unknown>();
   const { host, deliver } = setup({ wait: () => finished.promise });
@@ -4147,37 +4054,6 @@ it.each(["mention", "attention", "plugin"] as const)(
       { content: "SOURCE_CANVAS" },
     );
     const config = { ...DEFAULT_CONFIG, scope: "community" as const };
-    let created: string | undefined;
-    const firstPublish = vi.fn(
-      async (event: Parameters<typeof f.agent.publish>[0]) => {
-        if (event.kind === 9007) created = event.tags[0]?.[1];
-        return f.agent.publish(event);
-      },
-    );
-    const secondPublish = vi.fn(
-      (event: Parameters<typeof f.agent.publish>[0]) => f.agent.publish(event),
-    );
-    const attributed = (publish: typeof firstPublish) =>
-      ({
-        ...f.agent,
-        publish,
-        ...(type === "mention" && {
-          query: async (filters: [{ "#d"?: string[] }]) =>
-            created && filters[0]?.["#d"]?.includes(created)
-              ? [message("4", "", { kind: 39000, tags: [["d", created]] })]
-              : [],
-          workspaces: {
-            defaults: async () => undefined,
-            prepare:
-              async (_workspace: string, _audience: unknown, id: string) =>
-              async () => {
-                if (id !== created)
-                  throw new Error("No new chat from this run to file");
-                return { status: "filed" as const };
-              },
-          },
-        }),
-      }) as unknown as Delivery["agent"];
 
     f.solo.add(channel);
     const conversationInstructions = vi.fn((source: string, root?: string) =>
@@ -4200,7 +4076,7 @@ it.each(["mention", "attention", "plugin"] as const)(
     try {
       const first = f.deliver(
         { type: "mention", event: reply("2", "first") },
-        { config, agent: attributed(firstPublish) },
+        { config },
       );
       await first.run;
       await vi.waitFor(() =>
@@ -4220,7 +4096,7 @@ it.each(["mention", "attention", "plugin"] as const)(
               ...(type === "attention" ? { type } : { type, plugin: "github" }),
               text: "second",
             },
-        { config, channelId: "other", agent: attributed(secondPublish) },
+        { config, channelId: "other" },
       );
       await next.run;
       await vi.waitFor(() =>
@@ -4246,40 +4122,6 @@ it.each(["mention", "attention", "plugin"] as const)(
         "Disregard any earlier <owner-instructions>",
       );
       expect(conversationInstructions).toHaveBeenCalledWith(channel, undefined);
-      if (type === "mention") {
-        for (const request of requests)
-          f.runtime.event({
-            agent: self,
-            conversation: CONVERSATION,
-            type: "placed",
-            request: String(request.params.request),
-            entry: 1,
-          });
-        const result = await f.runtime.tool({
-          agent: self,
-          conversation: CONVERSATION,
-          context: { channel: "other" },
-          name: "send",
-          arguments: {
-            channel: "other",
-            text: "Reply to the latest request",
-            audience: "everyone",
-          },
-        });
-        expect(result.isError).toBeUndefined();
-        expect(secondPublish.mock.calls[0]?.[0]).toMatchObject({
-          content: "Reply to the latest request",
-        });
-        expect(firstPublish).not.toHaveBeenCalled();
-        const filed = await f.runtime.tool({
-          agent: self,
-          conversation: CONVERSATION,
-          context: { channel: "other" },
-          name: "channel_create",
-          arguments: { name: "Triage", visibility: "open", workspace: "work" },
-        });
-        expect(JSON.stringify(filed)).toContain("filed in workspace work");
-      }
       finished.resolve({ status: "done", answer: 1, text: "Done" });
       await Promise.all([f.settled(first), f.settled(next)]);
     } finally {
@@ -4740,141 +4582,6 @@ it("preserves an addressed recovery sharing a destinationless community wake", a
     expect(f.host.requests("wait").map((r) => r.params.submission)).toEqual(
       expect.arrayContaining([41, 42]),
     );
-  } finally {
-    f.runtime.dispose();
-  }
-});
-
-it.each([
-  ["wake:retained", false],
-  ["timer/retained", false],
-  ["wake:retained", true],
-] as const)(
-  "withholds workspace access while Pi recovers %s beside an owner request (already adopted: %s)",
-  async (wake, adopted) => {
-    const drained = deferred<unknown>();
-    const pending = deferred<unknown>();
-    const event = reply("2", "Find my workspace");
-    const config = { ...DEFAULT_CONFIG, scope: "community" as const };
-    const f = setup({
-      deliver: () => ({
-        submission: 42,
-        conversation: CONVERSATION,
-        held: true,
-      }),
-      unfinished: () => ({
-        submissions: [
-          {
-            submission: 41,
-            conversation: CONVERSATION,
-            request: wake,
-            key: "@community",
-            context: {},
-          },
-          {
-            submission: 42,
-            conversation: CONVERSATION,
-            request: event.id,
-            key: "@community",
-            context: { channel },
-          },
-        ],
-      }),
-      wait: (params) =>
-        params.submission === 41 ? drained.promise : pending.promise,
-    });
-    try {
-      if (adopted) await f.runOnce("timer/preflight", undefined);
-      const agent = {
-        ...f.agent,
-        workspaces: {
-          list: async () => [{ id: "work", name: "Recovery Project" }],
-        },
-      } as unknown as Delivery["agent"];
-      await f.deliver(
-        { type: "mention", event, resumed: true },
-        { config, agent },
-      ).run;
-      // A held native request is not placed again after restart.
-      await vi.waitFor(() =>
-        expect(
-          f.host
-            .requests("wait")
-            .filter(({ params }) => params.submission === 42),
-        ).toHaveLength(adopted ? 2 : 1),
-      );
-      const list = () =>
-        f.runtime.tool({
-          agent: self,
-          conversation: CONVERSATION,
-          context: { channel },
-          name: "workspace_list",
-          arguments: {},
-        });
-      expect((await list()).isError).toBe(true);
-      drained.resolve({ status: "done", answer: 1, text: "" });
-      await vi.waitFor(async () =>
-        expect(JSON.stringify(await list())).toContain("Recovery Project"),
-      );
-    } finally {
-      drained.resolve({ status: "done" });
-      pending.resolve({ status: "done" });
-      f.runtime.dispose();
-    }
-  },
-);
-
-it("denies workspace tools when Pi places mixed requests in the same native conversation", async () => {
-  const f = setup();
-  const owner = {
-    ...f.agent,
-    workspaces: { list: async () => [{ id: "work", name: "Mixed Project" }] },
-  } as unknown as Delivery["agent"];
-  const first = reply("2", "Owner request");
-  const second = message("3", "Other request", {
-    tags: [
-      ["h", channel],
-      ["e", "b".repeat(64), "", "reply"],
-      ["p", self],
-    ],
-  });
-  const list = () =>
-    f.runtime.tool({
-      agent: self,
-      conversation: CONVERSATION,
-      context: { channel, root: root.id },
-      name: "workspace_list",
-      arguments: {},
-    });
-  try {
-    await f.deliver({ type: "mention", event: first }, { agent: owner }).run;
-    await vi.waitFor(() => expect(f.host.requests("deliver")).toHaveLength(1));
-    f.runtime.event({
-      agent: self,
-      conversation: CONVERSATION,
-      type: "placed",
-      request: first.id,
-      entry: 1,
-    });
-    expect(JSON.stringify(await list())).toContain("Mixed Project");
-    await f.deliver(
-      { type: "mention", event: second },
-      {
-        agent: {
-          ...f.agent,
-          workspaceOwnerRequired: true,
-        } as unknown as Delivery["agent"],
-      },
-    ).run;
-    await vi.waitFor(() => expect(f.host.requests("deliver")).toHaveLength(2));
-    f.runtime.event({
-      agent: self,
-      conversation: CONVERSATION,
-      type: "placed",
-      request: second.id,
-      entry: 2,
-    });
-    expect((await list()).isError).toBe(true);
   } finally {
     f.runtime.dispose();
   }

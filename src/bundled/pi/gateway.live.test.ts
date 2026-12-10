@@ -816,11 +816,8 @@ const refusal=()=>new Response('{"error":{"message":"denied"}}',{status:401,head
   await pi.stop();pi=start();
   await pi.rpc('open',{agent:who,tools});
   const again=requests.length;
-  const replayAnswer=Promise.withResolvers();
-  replies.push(async(init,url)=>{await replayAnswer.promise;return say('ok')(init,url);});
   const replayed=await pi.rpc('deliver',turn('f10',{agent:who,...ordinary}));
-  assert.deepEqual(replayed,{...held,held:true});
-  replayAnswer.resolve();
+  assert.deepEqual(replayed,held);
   assert.equal((await pi.rpc('wait',{agent:who,submission:held.submission,request:'f10'})).status,'done');
   assert.deepEqual(await pi.rpc('deliver',turn('f10',{agent:who,key,gatewayTurn:undefined})),held);
   assert.ok(requests.length>again);

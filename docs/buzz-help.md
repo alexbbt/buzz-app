@@ -328,8 +328,9 @@ if that desktop app is up and running.
   The avatar is saved as an ordinary image, so later renames don't change it.
 - **Workspace lookup.** An agent running in Buzz Desktop can find the workspace
   you filed the current conversation in and list the conversations it can read
-  in one of your workspaces. Workspace lookups and filing require a direct
-  request from the local agent’s owner.
+  in one of your workspaces. Ask from your direct message with the agent or
+  from a private Solo chat you created where you are the only person. To file a
+  shared chat, ask from one of those private conversations.
 - **Claude Code** runs from Buzz's own copy, which Buzz downloads, checks and
   updates on macOS, Windows and Linux. Windows needs nothing installed beyond
   Buzz: no Git for Windows or bash.

@@ -1776,9 +1776,12 @@ export function serve({
         closing: false,
       };
       const places = (await harness.snapshot(Places, context)) ?? {};
-      for (const place of Object.values(places)) {
+      for (const [key, place] of Object.entries(places)) {
         conversations.add(place.conversation);
-        opened.contexts.set(place.conversation, place.context);
+        opened.contexts.set(place.conversation, {
+          ...place.context,
+          workspaceConversation: key !== "@community",
+        });
       }
       const live = await harness.inspect(context);
       for (const submission of live.submissions)
@@ -2817,13 +2820,17 @@ export function serve({
       agent,
       key,
       at,
-      context: tools,
+      context: toolContext,
       reply,
       notice,
       refresh,
       gatewayTurn,
       ...turn
     }) {
+      const tools = {
+        ...toolContext,
+        workspaceConversation: key !== "@community",
+      };
       // Listed as it arrives, so an Interrupt or a Stop that comes while it
       // waits, or while it is prepared, withdraws a gateway one.
       const waiting = { request: turn.request };
@@ -2917,14 +2924,7 @@ export function serve({
           if (held) {
             opened.cores.set(conversation.id, turn.core?.text);
             opened.contexts.set(conversation.id, tools);
-            // A completed submission or one still queued has no active grant.
-            const active =
-              held.entry !== undefined &&
-              (await opened.harness.inspect(context)).submissions.some(
-                ({ id }) => id === held.id,
-              );
             return placed({
-              ...(active && { held: true }),
               submission: held.id,
               conversation: conversation.id,
             });

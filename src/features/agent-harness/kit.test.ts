@@ -723,11 +723,14 @@ describe("harnessKit.tools", () => {
     expect(started.result.instructions).toContain("Read and act in Buzz");
   });
 
-  it("requires explicit workspace access on the calling turn", async () => {
-    const f = setup();
+  it("requires explicit workspace access for a conversation", async () => {
+    const f = setup({ type: "solo" });
     const agent = {
       ...f.agent,
-      workspaces: { list: async () => [{ id: "work", name: "Kit Project" }] },
+      workspaces: (channel: string | undefined) => {
+        if (!channel) throw new Error("Private chat required");
+        return { list: async () => [{ id: "work", name: "Kit Project" }] };
+      },
     } as unknown as typeof f.agent;
     const call = (handler: ReturnType<typeof f.kit.tools>) =>
       handler({
@@ -737,11 +740,20 @@ describe("harnessKit.tools", () => {
         params: { name: "workspace_list", arguments: {} },
       });
     expect(JSON.stringify(await call(f.kit.tools(agent)))).toContain(
-      "direct request",
+      "unavailable on this host",
     );
     expect(
       JSON.stringify(
         await call(f.kit.tools(agent, undefined, { workspaceAccess: true })),
+      ),
+    ).toContain("Private chat required");
+    const conversation = await f.kit.conversation(
+      f.delivery({ type: "mention", event: message("2", "@Ampy go") }),
+      "channel",
+    );
+    expect(
+      JSON.stringify(
+        await call(f.kit.tools(agent, conversation, { workspaceAccess: true })),
       ),
     ).toContain("Kit Project");
   });

@@ -1,3 +1,5 @@
+import type { AgentHandle } from "../features/agents/service";
+import { appClient } from "./app-client";
 import { LIVE_CANVAS_BYTES } from "../features/channel-templates/model";
 import {
   CANVAS_HISTORY_PAGE,
@@ -2948,22 +2950,23 @@ it.each([
     await expect(
       callTool(client, { channel: "chat" }, tool, args),
     ).rejects.toThrow("Workspaces are unavailable on this host");
+    const denial =
+      "Workspace tools are available in your owner’s private chat with you";
+    const guarded = appClient(
+      {
+        workspaces: () => {
+          throw new Error(denial);
+        },
+      } as unknown as AgentHandle,
+      {
+        workspaceContext: {},
+        read: async () => new Uint8Array(),
+        memories: async () => ({ entries: [], partial: false }),
+      },
+    );
     await expect(
-      callTool(
-        { ...client, workspaceOwnerRequired: true },
-        { channel: "chat" },
-        tool,
-        args,
-      ),
-    ).rejects.toThrow("direct request");
-    await expect(
-      callTool(
-        { ...client, workspaceUnavailableReason: "Background work is active" },
-        { channel: "chat" },
-        tool,
-        args,
-      ),
-    ).rejects.toThrow("Background work is active");
+      callTool(guarded, { channel: "chat" }, tool, args),
+    ).rejects.toThrow(denial);
   },
 );
 

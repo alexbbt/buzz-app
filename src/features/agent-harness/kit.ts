@@ -118,8 +118,7 @@ export type HarnessKit = Readonly<{
     conversation?: HarnessConversation,
     options?: Readonly<{
       read?(path: string): Promise<Uint8Array>;
-      /** Enable workspace tools using the handle for the calling turn. Pass
-       * this only when `agent` is bound to that exact turn. */
+      /** Opt in for tools bound to this session's own conversation. */
       workspaceAccess?: true;
       /** The calling session's context size now: the tokens of its last
        * model call, which each message it posts carries; undefined when
@@ -509,7 +508,7 @@ export function harnessKit(sources: Sources): HarnessKit {
         const client = () => {
           const ready = session(agent.key);
           return appClient(agent, {
-            ...(options.workspaceAccess && { workspaceTurn: agent }),
+            ...(options.workspaceAccess && { workspaceContext: context }),
             ...(options.contextTokens
               ? { contextTokens: () => contextSize(options.contextTokens?.()) }
               : {}),

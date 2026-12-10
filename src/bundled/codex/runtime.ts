@@ -3050,7 +3050,6 @@ export class CodexRuntime {
         // Reserve incompatible deliveries immediately so later admissions
         // can see the actual queue while the current turn is still running.
         incomingGateway !== targetGateway ||
-        !!request.agent.workspaces !== !!communityTarget.agent.workspaces ||
         (request.model && request.model !== targetModel) ||
         (request.effort && request.effort !== targetEffort));
     entry.waiting.add(request);
@@ -3108,8 +3107,6 @@ export class CodexRuntime {
               if (
                 active.finished ||
                 active.stopped ||
-                !!request.agent.workspaces !==
-                  !!active.reply.agent.workspaces ||
                 (!communityLane && !request.solo !== !active.reply.solo) ||
                 (request.model && request.model !== active.model) ||
                 (request.effort && request.effort !== active.effort) ||
@@ -4025,7 +4022,8 @@ export class CodexRuntime {
     const { agent } = owner;
     const client = () =>
       appClient(agent, {
-        workspaceTurn: agent,
+        workspaceContext:
+          request?.conversation.community || spanning ? {} : context,
         // Each message it posts carries its thread's context size.
         contextTokens: () => contextTokens,
         // Its tool registry reviews every call, Buzz's dynamic tools included.

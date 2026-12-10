@@ -642,17 +642,12 @@ export type Reply =
   | Readonly<{ data: string; type: string; text?: string }>;
 type Handler = (tools: Tools, args: Args) => Promise<Reply>;
 
-/** Runs tool `name` for an agent working in `context`. A throw is a tool
- * error for the agent to correct. */
-function workspaceUnavailable(client: BuzzClient): Error {
-  return new Error(
-    client.workspaceUnavailableReason ??
-      (client.workspaceOwnerRequired
-        ? "Workspace tools require a direct request from the agent’s owner"
-        : "Workspaces are unavailable on this host"),
-  );
+function workspaceUnavailable(): Error {
+  return new Error("Workspaces are unavailable on this host");
 }
 
+/** Runs tool `name` for an agent working in `context`. A throw is a tool
+ * error for the agent to correct. */
 export function callTool(
   client: BuzzClient,
   context: Context,
@@ -1406,11 +1401,11 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
 
   channel_get: (tools, args) => tools.details(target(tools, args)),
   workspace_list: async ({ client }) => {
-    if (!client.workspaces) throw workspaceUnavailable(client);
+    if (!client.workspaces) throw workspaceUnavailable();
     return JSON.stringify(await client.workspaces.list());
   },
   workspace_conversations: async ({ client }, args) => {
-    if (!client.workspaces) throw workspaceUnavailable(client);
+    if (!client.workspaces) throw workspaceUnavailable();
     const { workspace, complete, conversations } =
       await client.workspaces.conversations(
         required(args, "workspace"),
@@ -1433,7 +1428,7 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
   },
   conversation_workspace: async (tools, args) => {
     const { workspaces } = tools.client;
-    if (!workspaces) throw workspaceUnavailable(tools.client);
+    if (!workspaces) throw workspaceUnavailable();
     return JSON.stringify(await workspaces.locate(target(tools, args)));
   },
   channel_create: (tools, args) => tools.create(args),
@@ -1442,7 +1437,7 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
     if (typeof args.workspace !== "string")
       throw new Error("workspace must be a workspace ID, or empty to unfile.");
     const workspace = args.workspace.trim() || undefined;
-    if (!tools.client.workspaces) throw workspaceUnavailable(tools.client);
+    if (!tools.client.workspaces) throw workspaceUnavailable();
     const placement = await tools.client.workspaces.move(channel, workspace);
     if (placement.status === "filed")
       return workspace
@@ -2652,8 +2647,7 @@ class Tools {
     const workspace =
       args.workspace === undefined ? undefined : required(args, "workspace");
     const workspaces = this.client.workspaces;
-    if (workspace !== undefined && !workspaces)
-      throw workspaceUnavailable(this.client);
+    if (workspace !== undefined && !workspaces) throw workspaceUnavailable();
     // A private one is filed only with the owner in `members`; the host
     // checks that before anything is created.
     // As New channel or New chat in a workspace: its defaults, unless a
@@ -4176,7 +4170,7 @@ const list = (value: unknown) =>
     ? value.filter((item): item is string => typeof item === "string")
     : [];
 function localWorkspaces(client: BuzzClient) {
-  if (!client.workspaces) throw workspaceUnavailable(client);
+  if (!client.workspaces) throw workspaceUnavailable();
   return client.workspaces;
 }
 function required(args: Args, name: string) {
