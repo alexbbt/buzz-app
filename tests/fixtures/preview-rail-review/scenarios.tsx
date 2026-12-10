@@ -5,6 +5,7 @@ import { LinkPreviews } from "../../../src/features/messages/LinkPreviews";
 import { MediaAttachment } from "../../../src/features/messages/MediaAttachment";
 import { MessageAttachments } from "../../../src/features/messages/MessageAttachments";
 import styles from "../../../src/features/messages/Messages.module.css";
+import { tileRatio } from "../../../src/features/messages/rail-size";
 import type { Attachment } from "../../../src/features/relay/contracts";
 import { audioClip, clip, files, landscapes, media, tripPhotos } from "./data";
 import { conversation, makeConversation } from "./plugins";
@@ -30,7 +31,7 @@ type Content = Readonly<{
   pluginLinks?: readonly string[];
 }>;
 
-type Layout = "A" | "A2" | "B" | "C" | "D" | "today";
+type Layout = "A" | "A2" | "B" | "C" | "D" | "M" | "today";
 const layouts: Record<Layout, { label: string; note: string }> = {
   A: {
     label: "A. Two rows, media first",
@@ -51,6 +52,10 @@ const layouts: Record<Layout, { label: string; note: string }> = {
   D: {
     label: "D. One small rail",
     note: "Composed: photos as small-card-height tiles, then the small link cards, in the row's one rail.",
+  },
+  M: {
+    label: "M. Two-row masonry",
+    note: "Composed: two justified rows (4 tiles each, 3 at 480px) with +N, then the small rail.",
   },
   today: { label: "Today", note: "The real row, unchanged." },
 };
@@ -182,6 +187,55 @@ function LinkRail({
       align={own ? "end" : "start"}
       attachments={attachments}
     />
+  );
+}
+
+/** A justified two-row layout, like a photo app's: each tile keeps its
+ * photo's shape (held, as rail tiles are), and CSS sizes each row to the
+ * width. Only how many tiles go in a row is chosen here, by the width. */
+function Masonry({
+  items,
+  width,
+}: Readonly<{
+  items: readonly Attachment[];
+  width: Width;
+}>) {
+  const perRow = width === 880 ? 4 : 3;
+  const shown = items.slice(0, perRow * 2);
+  const more = items.length - (shown.length - 1);
+  const rows = [shown.slice(0, perRow), shown.slice(perRow)];
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: matches the row's image group.
+    <div className="masonry" role="group" aria-label={label(items)}>
+      {rows.map((tiles, r) => (
+        <div key={tiles[0]?.url} className="masonry-row">
+          {tiles.map((item, index) => {
+            const ratio = tileRatio(item);
+            const last = r === 1 && index === tiles.length - 1;
+            return (
+              <div
+                key={item.url}
+                className="masonry-tile"
+                // The large rail tile's crop rules: cover, no margin.
+                data-rail-slot="large"
+                style={{ flex: `${ratio} 1 0`, aspectRatio: `${ratio}` }}
+              >
+                <AttachmentImage
+                  attachment={item}
+                  session={session}
+                  source={media(item.url)}
+                  compact
+                  fill
+                  overlayCount={last && more > 1 ? more : 0}
+                  label={`Open image ${r * perRow + index + 1} of ${items.length}`}
+                  onOpenReview={(attachment) => openMedia(items, attachment)}
+                />
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -357,6 +411,18 @@ function Draw({
           />
         </div>
       );
+    case "M":
+      return (
+        <div className="media-first">
+          <Placed
+            example={example(extras)}
+            block={[
+              <Masonry key="media" items={content.media} width={width} />,
+              links,
+            ]}
+          />
+        </div>
+      );
   }
 }
 
@@ -389,7 +455,7 @@ export function Decide() {
     { label: "A · Large photo rail", layout: "A" },
     { label: "A2 · Medium photo rail", layout: "A2" },
     { label: "B · One large rail", layout: "B" },
-    { label: "C · Bigger grid", layout: "C" },
+    { label: "C · Two-row masonry", layout: "M" },
     { label: "D · One small rail", layout: "D" },
   ];
   return (

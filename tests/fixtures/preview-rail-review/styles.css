@@ -300,3 +300,19 @@ body {
 .one-small-rail [data-message-payload] > .buzz-scroll-row {
   display: none;
 }
+
+/* Fixture-only two-row masonry: each tile's flex-grow and aspect ratio are
+   its photo's ratio, so a row's tiles share one height and fill the width. */
+.masonry {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  margin-top: var(--space-2);
+}
+.masonry-row {
+  display: flex;
+  gap: var(--space-half);
+}
+.masonry-tile {
+  min-width: 0;
+}
