@@ -69,6 +69,32 @@ function withoutLeftOut(
 
 type Preferences = ReturnType<RelaySession["sidebarPreferences"]["snapshot"]>;
 
+/** A left-out channel's unread mentions as local evidence shows them: its
+ * top-level mentions and each thread's mention, only in scopes the relay
+ * still shows unread or muted (a mention gets through a mute, and the
+ * relay's total drops a mention once its scope is read). Never its other
+ * attention: thread replies and DMs are in other totals. */
+function leftOutMentions(
+  session: RelaySession,
+  rows: ActivityState["rows"],
+  channelId: string,
+) {
+  const counted = (key: string) => {
+    const row = rows.get(key);
+    return !row || row.unread || row.muted;
+  };
+  const activity = session.unread.activity(channelId);
+  const timeline = ["channel", "dm", "solo"]
+    .map((kind) => `${kind}:${channelId}`)
+    .find((key) => rows.has(key));
+  const top =
+    timeline && counted(timeline) ? (activity.mentions?.length ?? 0) : 0;
+  const replies = (activity.items ?? []).filter(
+    (item) => item.mention && counted(`thread:${item.rootId}`),
+  ).length;
+  return top + replies;
+}
+
 /** The session's unread from the relay, when it serves `/buzz/v1` and its
  * list has loaded, counting only `channels` and, until mutes have moved,
  * leaving out channels muted in preferences; `stale` when the last read
@@ -87,8 +113,10 @@ function relayCounter(session: RelaySession) {
     roster: number,
   ) => {
     const relay = session.relayActivity?.snapshot();
-    // No roster yet: nothing to count against, so the local path decides.
+    // No confirmed roster yet: every relay row it doesn't list yet would
+    // count as left out, so the local path decides until one commits.
     if (!relay || !channels.size) return;
+    if (session.channels.list().rosterAsOf === undefined) return;
     const key = [relay, preferences, roster];
     if (last?.key.every((value, index) => value === key[index]))
       return last.value;
@@ -96,12 +124,10 @@ function relayCounter(session: RelaySession) {
     const state = relayCommunityUnread(relay, {
       counts: (channelId) =>
         channels.has(channelId) && (relay.mutesMoved || !muted.has(channelId)),
-      // A mention gets through a mute, as on the NIP-RS path.
       mentions: (channelId) =>
         channels.has(channelId)
           ? 0
-          : session.unread.snapshot({ kind: "channel", channelId })
-              .attentionCount,
+          : leftOutMentions(session, relay.rows, channelId),
     });
     const value = state && { state, stale: relay.status === "stale" };
     last = { key, value };

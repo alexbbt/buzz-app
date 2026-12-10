@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { RelayEvent } from "./events";
-import type { LiveProvenance } from "./live";
+import type { LiveCallbacks, LiveProvenance } from "./live";
 import { readJournal, type ReadJournal } from "./read-state-storage";
 import { createRelaySession } from "./session";
 import { rowUnread } from "./unread";
@@ -39,6 +39,8 @@ function setup(storage = memoryStorage(saved(true))) {
     events: readonly RelayEvent[],
     provenance?: LiveProvenance,
   ) => void = () => {};
+  let established: LiveCallbacks["established"] = () => {};
+  let state: LiveCallbacks["state"] = () => {};
   let journal: ReadJournal | undefined;
   const owner = createRelaySession(
     {
@@ -49,6 +51,8 @@ function setup(storage = memoryStorage(saved(true))) {
       activityApi: relay.host,
       subscribe(callbacks) {
         receive = callbacks.receive;
+        established = callbacks.established;
+        state = callbacks.state;
         return { update() {}, retry() {}, dispose() {} };
       },
     },
@@ -72,7 +76,16 @@ function setup(storage = memoryStorage(saved(true))) {
   ]);
   const snapshot = () =>
     owner.session.unread.snapshot({ kind: "channel", channelId: CHANNEL });
-  return { ...owner, relay, peer, receive, snapshot };
+  return {
+    ...owner,
+    relay,
+    peer,
+    receive,
+    snapshot,
+    establish: (...args: Parameters<LiveCallbacks["established"]>) =>
+      established(...args),
+    state: (snapshot: Parameters<LiveCallbacks["state"]>[0]) => state(snapshot),
+  };
 }
 
 it("a cold start shows the saved relay row before any read", () => {
@@ -145,4 +158,23 @@ it("clearing the cache reads the relay list from page one again", async () => {
   expect(h.snapshot().row).toBeUndefined();
   await vi.advanceTimersByTimeAsync(10_000);
   expect(h.relay.reads().at(-1)?.path).toBe("/me/activity?limit=500");
+});
+
+it("a reconnect reads the relay list `since`, even when the stream resumed", async () => {
+  vi.useFakeTimers();
+  const h = setup();
+  for (let read = 0; read < 8; read++)
+    h.relay.read({ rows: [], totals: null, marker: "100.5" });
+  h.state({ status: "connected", routes: [] });
+  h.establish(undefined, { route: "membership", continuous: false });
+  await vi.advanceTimersByTimeAsync(10_000);
+  const reads = h.relay.reads().length;
+  // The stream drops and its replay resumes with no gap; the relay's rows
+  // still owe a read.
+  h.state({ status: "retrying", routes: [] });
+  h.state({ status: "connected", routes: [] });
+  h.establish(undefined, { route: "membership", continuous: true });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(h.relay.reads()).toHaveLength(reads + 1);
+  expect(h.relay.reads().at(-1)?.path).toBe("/me/activity?since=100.5");
 });

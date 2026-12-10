@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Communities } from "../communities/service";
 import type { RelayData } from "../relay/service";
 import type { RelaySession } from "../relay/session";
-import type { UnreadSnapshot } from "../relay/unread";
+import type { ThreadActivitySnapshot, UnreadSnapshot } from "../relay/unread";
 import {
   BACKGROUND_JITTER_MS,
   BACKGROUND_UNREAD_LIMIT,
@@ -65,6 +65,7 @@ function fakeSession() {
   }[] = [];
   let listStatus = "loading";
   const unread = new Map<string, Partial<UnreadSnapshot>>();
+  const activity = new Map<string, Partial<ThreadActivitySnapshot>>();
   let liveStatus = "connected";
   const ensure = vi.fn(async () => {});
   const prefs = signal(),
@@ -81,7 +82,12 @@ function fakeSession() {
       subscribe: prefs.subscribe,
     },
     channels: {
-      list: () => ({ status: listStatus, channels }),
+      // A ready roster here is a complete roster read.
+      list: () => ({
+        status: listStatus,
+        channels,
+        ...(listStatus === "ready" ? { rosterAsOf: 1 } : {}),
+      }),
       subscribeList: list.subscribe,
     },
     unread: {
@@ -96,6 +102,13 @@ function fakeSession() {
       // One listener per channel, as the real capability holds them.
       subscribe: (_target: unknown, listener: () => void) =>
         rows.subscribe(() => listener()),
+      activity: (channelId: string) => ({
+        channelId,
+        items: [],
+        coverage: "observed",
+        freshness: "observed",
+        ...activity.get(channelId),
+      }),
       ensure,
     },
   } as unknown as RelaySession;
@@ -135,6 +148,10 @@ function fakeSession() {
     },
     set(id: string, snapshot: Partial<UnreadSnapshot>) {
       unread.set(id, snapshot);
+      rows.emit();
+    },
+    activity(id: string, snapshot: Partial<ThreadActivitySnapshot>) {
+      activity.set(id, snapshot);
       rows.emit();
     },
     preferences(next: typeof preferences) {
@@ -792,4 +809,44 @@ it("a session on /buzz/v1 publishes from its totals and follows their changes", 
   state = relayState(relayTotals());
   changes.emit();
   expect(published()).toEqual({ unread: false, attention: 0 });
+});
+
+it("on /buzz/v1, a left-out channel takes off only its unread mentions, once the roster is confirmed", () => {
+  const fake = fakeSession();
+  const THREAD = "1".repeat(64);
+  const READ_THREAD = "2".repeat(64);
+  const row = (fields: Partial<ActivityRow>) =>
+    [`${fields.kind}:${fields.id}`, fields as ActivityRow] as const;
+  const state: ActivityState = {
+    status: "ready",
+    totals: relayTotals({ channel: 1, thread: 1, mention: 3 }),
+    carried: true,
+    mutesMoved: true,
+    rows: new Map([
+      row({ kind: "channel", id: "c", channelId: "c", unread: true }),
+      row({ kind: "thread", id: THREAD, channelId: "c", unread: true }),
+      row({ kind: "thread", id: READ_THREAD, channelId: "c", unread: false }),
+    ]),
+  };
+  Object.assign(fake.session, {
+    relayActivity: { snapshot: () => state, subscribe: () => () => {} },
+  });
+  const published = observe(fake, (id) => id === "a");
+  // Local attention for c also counts thread replies: never subtracted.
+  fake.set("c", { observedCount: 6, attentionCount: 5 });
+  const mention = { channelId: "c", messageId: "m", authorId: "p" };
+  fake.activity("c", {
+    mentions: [mention as never],
+    items: [
+      { rootId: THREAD, mention } as never,
+      // Read on the relay: its mention is no longer in the relay's total.
+      { rootId: READ_THREAD, mention } as never,
+    ],
+  });
+  // Roster still loading: rows it doesn't list yet aren't left out.
+  fake.load("a", "c");
+  expect(published()).toEqual({ unread: false, attention: 0 });
+  fake.join("a", "c");
+  // c's channel and thread rows go, and two of its three mentions.
+  expect(published()).toEqual({ unread: true, attention: 1 });
 });

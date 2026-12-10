@@ -123,6 +123,9 @@ export type LiveActivityMessage = Readonly<{
   own: boolean;
 }>;
 
+/** A live message as applied, with when it arrived (seconds). */
+type LiveSeen = Readonly<{ message: LiveActivityMessage; at: number }>;
+
 /** The row an intent leaves until the relay answers. */
 function optimistic(intent: ReadIntent, row: ActivityRow): ActivityRow {
   switch (intent.type) {
@@ -271,6 +274,23 @@ function retryDelay(error: unknown, failures: number, random: () => number) {
 const scopeKey = (intent: ReadIntent) =>
   `${intent.target.channelId}/${intent.target.rootId ?? ""}`;
 
+/** Unknown outcomes that a later intent for the same scope, sent in the same
+ * drain, has replaced by being applied: resent, they would land after it. */
+function replaced(
+  intents: readonly ReadIntent[],
+  outcomes: readonly IntentOutcome[],
+) {
+  const later = new Set<string>();
+  const gone = new Set<ReadIntent>();
+  for (let index = intents.length - 1; index >= 0; index--) {
+    const intent = intents[index] as ReadIntent;
+    const scope = scopeKey(intent);
+    if (outcomes[index] === "unknown" && later.has(scope)) gone.add(intent);
+    if (outcomes[index] === "applied") later.add(scope);
+  }
+  return gone;
+}
+
 /** Marks from `send` the relay has not answered yet: held until the
  * carryover settles (the contract's step 4), then in flight, or owed a
  * retry. Snapshots show them over the relay's rows, so a read never undoes
@@ -344,6 +364,9 @@ export class ActivityStore {
   private retryAt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private reading: Promise<void> | undefined;
+  /** Live messages applied while a read is in flight, applied again to what
+   * it returns: the relay may have answered from before them. */
+  private live: LiveSeen[] | undefined;
   private again = false;
   private closed = false;
   /** Bumped by `clear`, so a read or write begun before it is dropped. */
@@ -462,11 +485,14 @@ export class ActivityStore {
   private async readAndApply() {
     const epoch = this.epoch;
     const list = this.list;
+    const live: LiveSeen[] = [];
+    this.live = live;
     try {
       const next = await this.readOnce(list);
       if (this.closed) return;
       // Cleared meanwhile: this read was for what came before.
       if (epoch !== this.epoch) return;
+      for (const { message, at } of live) next.observe(message, at);
       this.list = next;
       this.failures = 0;
       this.retryAt = 0;
@@ -476,6 +502,8 @@ export class ActivityStore {
       if (this.closed || epoch !== this.epoch) return;
       this.failed(error);
       this.again = false;
+    } finally {
+      if (this.live === live) this.live = undefined;
     }
   }
 
@@ -595,8 +623,11 @@ export class ActivityStore {
     this.owed = [];
     const outcomes = await this.postAll(retry, false);
     if (epoch !== this.epoch) return;
+    const gone = replaced(retry, outcomes);
     this.owed.push(
-      ...retry.filter((_, index) => outcomes[index] === "unknown"),
+      ...retry.filter(
+        (intent, index) => outcomes[index] === "unknown" && !gone.has(intent),
+      ),
     );
   }
 
@@ -621,7 +652,8 @@ export class ActivityStore {
     const job = async () => {
       await this.retryOwed();
       this.supersede(batch);
-      await this.postAll(batch, true);
+      const outcomes = await this.postAll(batch, true);
+      this.giveWay(replaced(batch, outcomes));
     };
     await this.serial(this.epoch, job, () => undefined);
     void this.sync();
@@ -631,9 +663,16 @@ export class ActivityStore {
    * for its scope rather than landing after it. */
   private supersede(intents: readonly ReadIntent[]) {
     const scopes = new Set(intents.map(scopeKey));
-    const newer = (intent: ReadIntent) => scopes.has(scopeKey(intent));
-    this.pending.settle(this.owed.filter(newer));
-    this.owed = this.owed.filter((intent) => !newer(intent));
+    this.giveWay(
+      new Set(this.owed.filter((intent) => scopes.has(scopeKey(intent)))),
+    );
+  }
+
+  /** These owed marks are no longer resent or shown. */
+  private giveWay(gone: ReadonlySet<ReadIntent>) {
+    if (!gone.size) return;
+    this.pending.settle([...gone]);
+    this.owed = this.owed.filter((intent) => !gone.has(intent));
   }
 
   /** `carry_unread` and `set_state` only: never held, and each outcome comes
@@ -657,7 +696,9 @@ export class ActivityStore {
    * next `since` read corrects them. */
   observe(message: LiveActivityMessage) {
     if (this.closed) return;
-    if (this.list.observe(message, Math.floor(this.now() / 1000))) this.emit();
+    const at = Math.floor(this.now() / 1000);
+    this.live?.push({ message, at });
+    if (this.list.observe(message, at)) this.emit();
   }
 
   /** A newly arrived message that tags the viewer counts until the next
@@ -743,6 +784,22 @@ export function browserActivityStorage(scope: string): ActivityStorage {
   };
 }
 const activityStorageKey = (scope: string) => `buzz-activity-v2:${scope}`;
+
+/** Clear cache and an access refusal: forget the saved rows, previews and
+ * marker, so the next connect reads page one, but keep whether the carryover
+ * and mute move ran, as `clear` does: running them again would carry stale
+ * NIP-RS unread. */
+export function forgetActivityList(scope: string) {
+  const storage = browserActivityStorage(scope);
+  const saved = loadSaved(storage);
+  storage.clear();
+  if (saved?.carried || saved?.mutesMoved)
+    storage.save({
+      v: 1,
+      carried: saved.carried,
+      mutesMoved: saved.mutesMoved,
+    });
+}
 export function purgeActivityStorage(scope: string) {
   try {
     localStorage.removeItem(activityStorageKey(scope));

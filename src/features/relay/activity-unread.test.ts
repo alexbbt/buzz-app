@@ -299,3 +299,62 @@ test("entering a channel sends nothing", async () => {
   await h.unread.enterChannel(CHANNEL, true);
   expect(h.sent).toEqual([]);
 });
+
+test("a dwell the lease declined sends nothing to the relay", async () => {
+  const mention = message(peer, CHANNEL, "hi", 6, [["p", me.pubkey]]);
+  const h = await setup([mention]);
+  await h.loaded();
+  // A Mark as unread during the dwell timer invalidated the lease.
+  vi.spyOn(h.base, "reading").mockReturnValue({
+    view() {},
+    observe: async () => [],
+    catchUp: async () => false,
+    dispose() {},
+  });
+  const reading = h.unread.reading(CHANNEL);
+  await reading.observe([mention.id]);
+  await reading.catchUp(mention.id);
+  expect(h.sent).toEqual([]);
+});
+
+test("a channel's top-level fields follow its relay row too", async () => {
+  const h = await setup();
+  const local = h.base.snapshot.bind(h.base);
+  // No local evidence for the DM, which the relay shows unread.
+  vi.spyOn(h.base, "snapshot").mockImplementation((target) =>
+    target.channelId === DM
+      ? {
+          ...local(target),
+          observedCount: null,
+          attentionCount: null,
+          coverage: "unknown",
+        }
+      : local(target),
+  );
+  await h.loaded();
+  // Read on the relay, though local evidence shows 3: Mark as unread shows.
+  expect(
+    h.unread.snapshot({ kind: "channel", channelId: CHANNEL }),
+  ).toMatchObject({ observedCount: 0, attentionCount: 0, manual: "none" });
+  // Unread on the relay with no local evidence: Mark as read shows, Escape
+  // stops there, and an archived DM appears.
+  expect(h.unread.snapshot({ kind: "channel", channelId: DM })).toMatchObject({
+    observedCount: 1,
+    coverage: "observed",
+  });
+});
+
+test("one unsubscribe leaves the same listener on its other targets", async () => {
+  const h = await setup();
+  await h.loaded();
+  const listener = vi.fn();
+  const stop = h.unread.subscribe(
+    { kind: "channel", channelId: CHANNEL },
+    listener,
+  );
+  h.unread.subscribe({ kind: "channel", channelId: DM }, listener);
+  stop();
+  const live = liveMessage(message(peer, CHANNEL, "hello", 50), me.pubkey);
+  if (live) h.store.observe(live);
+  expect(listener).toHaveBeenCalled();
+});

@@ -4318,6 +4318,9 @@ export function createRelaySession(
               id: channel.id,
               dm: channel.channelType === "dm",
             })),
+        // Until a complete roster read commits, membership may be the saved
+        // copy, which the unread repair cannot read.
+        confirmed: () => channels.queries.list().rosterAsOf !== undefined,
       },
       subscribeRoster: channels.queries.subscribeList,
       subscribeMuted: sidebarPreferences.queries.subscribe,
@@ -4418,7 +4421,9 @@ export function createRelaySession(
       sidebarPreferences.reconnect(continuous);
       scheduledSends?.reconnected();
       repairUnread(continuous);
-      if (!continuous) relayBinding?.reconnect();
+      // The relay's list reads `since` on every reconnect: a resumed
+      // stream's replay never reaches its rows.
+      relayBinding?.reconnect();
       // Only while this same connection is still up.
       if (generation === liveGeneration && memoryConnected)
         void (continuous ? reminders?.resume() : reminders?.recover());

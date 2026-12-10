@@ -104,6 +104,7 @@ export function bindRelayActivity({
       target?.removeEventListener("focus", sync);
       for (const stop of stops) stop();
       carryover.dispose();
+      mutes.dispose();
       store.dispose();
     },
   };

@@ -2083,7 +2083,9 @@ it("late reading leases cannot clear a newer manual unread action", async () => 
   h.emit([row]);
   const handle = h.session.unread.reading("room");
   await h.session.unread.markUnreadLocal(h.target);
-  await handle.observe([row.id]);
+  // Each call says it read nothing, so no relay mark follows it.
+  expect(await handle.observe([row.id])).toEqual([]);
+  expect(await handle.catchUp(row.id)).toBe(false);
   expect(h.journal()?.state.frontiers).toEqual({});
   expect(h.snapshot().manual).toBe("local-only");
 });
@@ -4398,7 +4400,7 @@ it("catch-up rejects historical heads, failed storage and expired leases without
   const bottom = message(h.alice, "room", "bottom", 20);
   h.emit([old, bottom]);
   const lease = h.session.unread.reading("room");
-  await lease.catchUp(old.id);
+  expect(await lease.catchUp(old.id)).toBe(false);
   expect(h.journal()?.state.frontiers ?? {}).toEqual({});
   await flush();
   h.failSave();
