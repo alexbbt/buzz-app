@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   activityApiSupported,
+  activityFailure,
   activityQuery,
   intentWire,
   parseActivityPage,
@@ -95,6 +96,90 @@ test("reads a version 2 page, ignoring row kinds this client does not know", () 
     { ...page, removed: [{ id: "chan-1" }] },
   ])
     expect(() => parseActivityPage(broken)).toThrow();
+});
+
+test("a row with no string kind fails a list read, as a removed entry does", () => {
+  const row = {
+    id: channel,
+    channel_id: channel,
+    at: 1796742805,
+    preview: null,
+    unread: false,
+    state: "default",
+  };
+  for (const kindless of [row, { ...row, kind: 7 }]) {
+    expect(() => parseActivityPage({ ...page, rows: [kindless] })).toThrow();
+    // A write's echoed rows are only a hint, so there it is skipped.
+    expect(
+      parseIntentResponse({ outcomes: [], rows: [kindless] }, 0).rows,
+    ).toEqual([]);
+  }
+});
+
+test("a /buzz/v1 error keeps its code and request id, and says who refused", () => {
+  const headers = new Headers();
+  const body = (code: unknown) => ({
+    error: { code, request_id: "6f1c2c3e-5b0a-4a8e-9d7e-2f1b0c9a8d7e" },
+  });
+  expect(activityFailure(body("unauthorized"), 401, headers)).toEqual({
+    error: "unauthorized",
+    code: "unauthorized",
+    requestId: "6f1c2c3e-5b0a-4a8e-9d7e-2f1b0c9a8d7e",
+    denied: true,
+  });
+  expect(activityFailure(body("forbidden"), 403, headers)?.denied).toBe(true);
+  expect(activityFailure(body("invalid_request"), 400, headers)).toEqual({
+    error: "invalid_request",
+    code: "invalid_request",
+    requestId: "6f1c2c3e-5b0a-4a8e-9d7e-2f1b0c9a8d7e",
+  });
+  // A rate limit pauses the shared lane for the relay's Retry-After, or its
+  // usual 60 s when the header is missing or unreadable.
+  expect(
+    activityFailure(
+      body("rate_limited"),
+      429,
+      new Headers({ "Retry-After": "5" }),
+    ),
+  ).toMatchObject({ quota: "api", retryAfterMs: 6000 });
+  for (const value of [undefined, "soon", "1.5"])
+    expect(
+      activityFailure(
+        body("rate_limited"),
+        429,
+        new Headers(value ? { "Retry-After": value } : {}),
+      ),
+    ).toMatchObject({ quota: "api", retryAfterMs: 61000 });
+  expect(activityFailure(body("unavailable"), 503, headers)).not.toHaveProperty(
+    "quota",
+  );
+  // A code that disagrees with the status is not the relay's own denial.
+  for (const [code, status] of [
+    ["invalid_request", 403],
+    ["forbidden", 401],
+    ["unauthorized", 403],
+  ] as const)
+    expect(activityFailure(body(code), status, headers)).not.toHaveProperty(
+      "denied",
+    );
+  // Anything else is not the relay's v2 answer and keeps the generic reading.
+  for (const other of [
+    body("teapot"),
+    body(401),
+    { error: "unauthorized" },
+    { error: { request_id: "x" } },
+    "<html>",
+    null,
+  ])
+    expect(activityFailure(other, 401, headers)).toBeUndefined();
+  // A malformed request id is dropped, not forwarded.
+  expect(
+    activityFailure(
+      { error: { code: "forbidden", request_id: "<script>" } },
+      403,
+      headers,
+    ),
+  ).not.toHaveProperty("requestId");
 });
 
 test("an outcome the relay did not settle is unknown, so the caller retries it", () => {

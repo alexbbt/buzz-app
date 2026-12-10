@@ -66,6 +66,7 @@ import { readCoordinate, parseReadBlob } from "./read-state-model";
 import {
   ACTIVITY_API_BASE,
   activityApiSupported,
+  activityFailure,
   intentBody,
 } from "./activity-api";
 import {
@@ -614,6 +615,7 @@ export async function connectNativeTransport(
                   ),
                 signal,
                 "background",
+                activityFailure,
               );
             },
           },

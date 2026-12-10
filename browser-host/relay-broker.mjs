@@ -102,7 +102,10 @@ import {
   READ_STATE_DECODE_BYTES,
 } from "./read-state.mjs";
 import { READ_STATE_TIMESTAMP_REFUSAL } from "../src/features/relay/read-state-host.ts";
-import { activityApiSupported } from "../src/features/relay/activity-api.ts";
+import {
+  activityApiSupported,
+  activityFailure,
+} from "../src/features/relay/activity-api.ts";
 import {
   ActivityResponseTooLarge,
   activityIntentBody,
@@ -1139,12 +1142,11 @@ export function relayBrokerPlugin({
         cancel,
       ) => {
         // Like native, a read is cancellable and a write, once sent, is not:
-        // the relay may already have applied it.
+        // the relay may already have applied it. Until it is sent, a write
+        // the browser dropped is dropped here too, even from the lane's queue.
         const timeout = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
-        const signal =
-          body === undefined
-            ? AbortSignal.any([cancel.signal, timeout])
-            : timeout;
+        const admitted = AbortSignal.any([cancel.signal, timeout]);
+        const signal = body === undefined ? admitted : timeout;
         const target = `${relay}${path}`;
         const method = body === undefined ? "GET" : "POST";
         const payload =
@@ -1154,6 +1156,7 @@ export function relayBrokerPlugin({
         const response = await admittedRelayRequest(
           admissions(relay, viewer).api,
           () => {
+            cancel.signal.throwIfAborted();
             const auth = finalizeEvent(
               {
                 kind: 27235,
@@ -1181,8 +1184,9 @@ export function relayBrokerPlugin({
               signal,
             });
           },
-          signal,
+          admitted,
           "background",
+          activityFailure,
         );
         let text;
         try {
@@ -2134,7 +2138,7 @@ export function relayBrokerPlugin({
               channelIdentity: currentAuthority.channelIdentity,
               directMessageAgents: currentAuthority.directMessageAgents,
               readState: true,
-              activityApi: (await getAuthority(relay)).activityApi === true,
+              activityApi: currentAuthority.activityApi === true,
               sidebarPreferenceWrites: true,
               sidebarSectionRemoval: true,
               sidebarSectionOrder: true,
