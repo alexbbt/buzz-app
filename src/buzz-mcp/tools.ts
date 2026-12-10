@@ -3524,8 +3524,8 @@ class Tools {
       // A suggested name must resolve to its person among every member, not
       // just render as theirs.
       const resolves = (name: string, key: string) => {
-        const { found } = resolve(name.toLowerCase());
-        return found.length === 1 && found[0] === key;
+        const { found, captured } = resolve(name.toLowerCase());
+        return !captured && found.length === 1 && found[0] === key;
       };
       const who = (key: string) =>
         `${quoted(profiles.get(key)?.name || key)} is ${taggingName(key, recipients, profiles, resolves)}`;

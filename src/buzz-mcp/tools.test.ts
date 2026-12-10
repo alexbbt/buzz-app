@@ -997,6 +997,48 @@ it("never tags a longer unverified name past a verified handle and name", async 
   expect(tags).not.toContainEqual(["p", mallory]);
 });
 
+it("suggests the qualified form for a name that would take a verified one", async () => {
+  const relay = keypair();
+  const [kai, mallory] = [keypair().pubkey, keypair().pubkey];
+  const { client } = fake([
+    event({
+      kind: 39002,
+      tags: [
+        ["d", "chan"],
+        ["p", kai, "", "member"],
+        ["p", mallory, "", "member"],
+        ["p", me, "", "bot"],
+      ],
+    }),
+    profile(mallory, "Kai Rivers please"),
+    event({ id: root }),
+    eventDto(
+      signed(relay, {
+        kind: 30382,
+        content: "",
+        created_at: 100,
+        tags: [
+          ["d", kai],
+          ["p", kai],
+          ["active", "true"],
+          ["issuer_label", "Example"],
+          ["verified_at", "100"],
+          ["display_name", "Kai Rivers"],
+          ["username", "krivers"],
+        ],
+      }),
+    ),
+  ]);
+  await expect(
+    callTool(
+      { ...client, relayAuthor: relay.pubkey },
+      { channel: "chan", root },
+      "send",
+      { audience: "everyone", text: "hi @Kai Riv", mentions: [mallory] },
+    ),
+  ).rejects.toThrow(`"Kai Rivers please" is @Kai Rivers please (${mallory})`);
+});
+
 it("quotes names in refusals and suggests a link for a name unsafe to repeat", async () => {
   {
     const name = "E".repeat(65);
