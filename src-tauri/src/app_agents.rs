@@ -1410,13 +1410,9 @@ fn bundled_git_carrier<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     #[cfg(not(windows))]
     {
         use tauri::Manager;
-        // Enable this alongside the bundle pin that first includes `buzz git`.
-        const BUNDLED_BUZZ_HAS_GIT_CARRIER: bool = false;
-        BUNDLED_BUZZ_HAS_GIT_CARRIER
-            && app
-                .path()
-                .resource_dir()
-                .is_ok_and(|root| bundled_git_carrier_at(&root))
+        app.path()
+            .resource_dir()
+            .is_ok_and(|root| bundled_git_carrier_at(&root))
     }
 }
 

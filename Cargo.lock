@@ -8,11 +8,12 @@ version = "0.0.0"
 dependencies = [
  "arboard",
  "base64 0.23.1",
- "bech32",
+ "bech32 0.12.0",
  "block2 0.6.2",
  "buzz-agent-controller",
  "buzz-audio-client",
  "buzz-credential-store",
+ "buzz-git-carrier",
  "buzz-mesh-compute",
  "buzz-nsec-backup",
  "buzz-pairing",
@@ -38,7 +39,7 @@ dependencies = [
  "junction",
  "libc",
  "nix 0.32.0",
- "nostr",
+ "nostr 0.45.10",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-avf-audio",
@@ -351,7 +352,7 @@ dependencies = [
  "base64ct",
  "blake2",
  "cpufeatures 0.3.1",
- "password-hash",
+ "password-hash 0.6.1",
 ]
 
 [[package]]
@@ -736,6 +737,12 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "bech32"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32637268377fc7b10a8c6d51de3e7fba1ce5dd371a96e342b34e6078db558e7f"
+
+[[package]]
+name = "bech32"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "efbd3e1070bbdf4cd88a75264e18e8a26f7cb5c6949eadf0ceb85fb159cf08f8"
@@ -863,6 +870,7 @@ checksum = "bca4c7abb40c8817d77403c880988cfd484f23ab2365726afb2f798363e2c4a2"
 dependencies = [
  "bitcoin-io",
  "hex-conservative 0.2.3",
+ "serde",
 ]
 
 [[package]]
@@ -1096,13 +1104,13 @@ name = "buzz-agent-controller"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
- "bech32",
+ "bech32 0.12.0",
  "buzz-credential-store",
  "getrandom 0.4.3",
  "hmac 0.12.1",
  "libc",
  "nix 0.32.0",
- "nostr",
+ "nostr 0.45.10",
  "regex",
  "secp256k1 0.31.1",
  "security-framework",
@@ -1125,6 +1133,29 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-tungstenite 0.29.0",
+]
+
+[[package]]
+name = "buzz-core"
+version = "0.1.0"
+source = "git+https://github.com/block/buzz.git?rev=8987987081062eff77528294c6f252c0feb50706#8987987081062eff77528294c6f252c0feb50706"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "hex",
+ "hmac 0.13.0",
+ "nostr 0.44.8",
+ "percent-encoding",
+ "rand 0.10.4",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "subtle",
+ "thiserror 2.0.21",
+ "url",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -1152,11 +1183,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "buzz-git-carrier"
+version = "0.1.0"
+source = "git+https://github.com/block/buzz.git?rev=8987987081062eff77528294c6f252c0feb50706#8987987081062eff77528294c6f252c0feb50706"
+dependencies = [
+ "buzz-core",
+ "hex",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rand 0.10.4",
+ "reqwest",
+ "subtle",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "buzz-ifc"
 version = "0.1.0"
 dependencies = [
  "ifc-core",
- "nostr",
+ "nostr 0.45.10",
  "thiserror 2.0.21",
  "uuid",
 ]
@@ -1176,7 +1224,7 @@ dependencies = [
  "mesh-llm-events",
  "mesh-llm-host-runtime",
  "mesh-llm-system",
- "nostr",
+ "nostr 0.45.10",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "reqwest",
@@ -1211,7 +1259,7 @@ version = "0.0.0"
 dependencies = [
  "hex",
  "hkdf 0.12.4",
- "nostr",
+ "nostr 0.45.10",
  "percent-encoding",
  "rand 0.10.4",
  "secp256k1 0.30.0",
@@ -1243,7 +1291,7 @@ name = "buzzodz-plugins"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
- "bech32",
+ "bech32 0.12.0",
  "buzz-credential-store",
  "cap-fs-ext",
  "cap-std",
@@ -1253,7 +1301,7 @@ dependencies = [
  "flate2",
  "image",
  "libc",
- "nostr",
+ "nostr 0.45.10",
  "reqwest",
  "serde",
  "serde_json",
@@ -4250,6 +4298,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "instant"
+version = "0.1.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e0242819d153cba4b4b05a5a8f2a7e9bbf97b6055b2a002b395c96b5ff3c0222"
+dependencies = [
+ "cfg-if",
+ "js-sys",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "io-extras"
 version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6164,12 +6224,36 @@ dependencies = [
 
 [[package]]
 name = "nostr"
+version = "0.44.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40ff7b77ef428b40aa2834a6acbae38a0e104c98b306208ca4b87a420d579a4b"
+dependencies = [
+ "base64 0.22.1",
+ "bech32 0.11.1",
+ "bip39",
+ "bitcoin_hashes 0.14.101",
+ "cbc 0.1.2",
+ "chacha20 0.9.1",
+ "chacha20poly1305 0.10.1",
+ "getrandom 0.2.17",
+ "hex",
+ "instant",
+ "scrypt",
+ "secp256k1 0.29.100",
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+ "url",
+]
+
+[[package]]
+name = "nostr"
 version = "0.45.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61e233a6b2d9fefae074aaf44b9affa77945047a58f0c56c003030015d2f5bf5"
 dependencies = [
  "base64 0.22.1",
- "bech32",
+ "bech32 0.12.0",
  "bip39",
  "bitcoin_hashes 1.2.0",
  "cbc 0.1.2",
@@ -6193,7 +6277,7 @@ version = "0.45.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "309950383c9854ca413d195705400e78b1376aedc48f3256754a86c609c047e8"
 dependencies = [
- "nostr",
+ "nostr 0.45.10",
  "opaquerr",
 ]
 
@@ -6203,7 +6287,7 @@ version = "0.45.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ea822fd48ff6b84b81ddf84169e6edf1dc0bc9b312c8e41685b2278debaac3d"
 dependencies = [
- "nostr",
+ "nostr 0.45.10",
  "opaquerr",
 ]
 
@@ -6219,7 +6303,7 @@ dependencies = [
  "futures",
  "lru 0.18.5",
  "negentropy",
- "nostr",
+ "nostr 0.45.10",
  "nostr-database",
  "nostr-gossip",
  "opaquerr",
@@ -7237,6 +7321,17 @@ dependencies = [
 
 [[package]]
 name = "password-hash"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "346f04948ba92c43e8469c1ee6736c7563d71012b17d40745260fe106aac2166"
+dependencies = [
+ "base64ct",
+ "rand_core 0.6.4",
+ "subtle",
+]
+
+[[package]]
+name = "password-hash"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aab41826031698d6ffcd9cff78ef56ef998e39dc7e5067cdfebe373842d4723b"
@@ -7262,6 +7357,16 @@ name = "pathdiff"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df94ce210e5bc13cb6651479fa48d14f601d9858cfe0467f43ae157023b938d3"
+
+[[package]]
+name = "pbkdf2"
+version = "0.12.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f8ed6a7761f76e3b9f92dfb0a60a6a6477c61024b775147ff0973a02653abaf2"
+dependencies = [
+ "digest 0.10.7",
+ "hmac 0.12.1",
+]
 
 [[package]]
 name = "pem"
@@ -8992,6 +9097,29 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "scrypt"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0516a385866c09368f0b5bcd1caff3366aace790fcd46e2bb032697bb172fd1f"
+dependencies = [
+ "password-hash 0.5.0",
+ "pbkdf2",
+ "salsa20",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "secp256k1"
+version = "0.29.100"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa163bcf53957be4beb29c82e6ea07c604dc6e27b7bd904ab8163dfb4ee9a3a9"
+dependencies = [
+ "rand 0.8.8",
+ "secp256k1-sys 0.10.1",
+ "serde",
+]
 
 [[package]]
 name = "secp256k1"
