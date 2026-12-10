@@ -7,6 +7,7 @@ import {
   conversationRow,
   DM,
   hex,
+  holdRequests,
   memoryStorage,
   scriptedRelay,
   threadRow,
@@ -142,7 +143,15 @@ async function setup(
     viewer: me.pubkey,
     event: (id) => byId.get(id),
   });
-  return { relay, store, base, unread, sent, loaded: () => store.sync() };
+  return {
+    relay,
+    store,
+    base,
+    unread,
+    sent,
+    byId,
+    loaded: () => store.sync(),
+  };
 }
 
 test("before the list loads, NIP-RS answers unchanged", async () => {
@@ -378,8 +387,14 @@ test("a channel's top-level fields follow its relay row too", async () => {
 });
 
 /** Marked unread here on every target, with the overlay loaded. */
-async function marked(carried = true) {
-  const h = await setup([], ROWS, { v: 1, carried, mutesMoved: carried });
+/** ROOT_B's root, loaded unless a test says otherwise. */
+const ROOT_B_EVENT = { ...message(peer, CHANNEL, "root", 4), id: ROOT_B };
+
+async function marked(
+  carried = true,
+  { rows = ROWS, events = [ROOT_B_EVENT] } = {},
+) {
+  const h = await setup(events, rows, { v: 1, carried, mutesMoved: carried });
   const local = h.base.snapshot.bind(h.base);
   const manual = vi.spyOn(h.base, "snapshot");
   manual.mockImplementation((target) => ({
@@ -395,9 +410,13 @@ async function relayPage(
   h: Awaited<ReturnType<typeof setup>>,
   rows: unknown[],
 ) {
-  h.relay.read({ rows, totals: totals({}), next: null, marker: "2.0" });
+  nextPage(h, rows);
   await h.store.sync();
 }
+
+/** Queues the relay's answer to the next list read. */
+const nextPage = (h: Awaited<ReturnType<typeof setup>>, rows: unknown[]) =>
+  h.relay.read({ rows, totals: totals({}), next: null, marker: "2.0" });
 
 const dmRow = (unread: boolean) =>
   conversationRow(DM, { kind: "dm", unread, preview: hex("c") });
@@ -462,6 +481,186 @@ test("a failed clear gives way once the row is unread again", async () => {
     conversationRow(CHANNEL, { unread: false, preview: hex("d") }),
   ]);
   expect(clear).toHaveBeenCalledTimes(1);
+});
+
+const DM_TARGET = { kind: "channel", channelId: DM } as const;
+/** ROWS with the DM already read. */
+const READ_ROWS = [
+  conversationRow(CHANNEL, { unread: false, preview: hex("a") }),
+  dmRow(false),
+  threadRow(ROOT_A, CHANNEL, { unread: false }),
+  threadRow(ROOT_B, CHANNEL, { unread: true, preview: hex("b") }),
+];
+const dmUnread = (h: Awaited<ReturnType<typeof marked>>) =>
+  h.store.snapshot().rows.get(`dm:${DM}`)?.unread;
+/** Lets a mark's write and the reads after it run out. */
+const quiet = async () => {
+  for (let turn = 0; turn < 5; turn++) await settled();
+};
+
+test.each([
+  // No answer: the mark and its owed retry both come back unknown, and the
+  // mark stops showing.
+  { outcome: "unknown", writes: 2 },
+  { outcome: "blocked", writes: 1 },
+])(
+  "a Mark as unread whose write comes back $outcome is not cleared when the row reads read",
+  async ({ outcome, writes }) => {
+    const h = await marked(true, { rows: READ_ROWS });
+    if (outcome === "blocked") h.relay.write({ outcomes: ["blocked"] });
+    nextPage(h, [dmRow(false)]);
+    await h.unread.markUnreadLocal(DM_TARGET);
+    await quiet();
+    expect(h.relay.writes()).toHaveLength(writes);
+    expect(dmUnread(h)).toBe(false);
+    await relayPage(h, [dmRow(false)]);
+    await quiet();
+    expect(h.relay.reads()).toHaveLength(3);
+    expect(h.base.clearUnreadLocal).not.toHaveBeenCalled();
+  },
+);
+
+/** Marks the DM unread while a list read is in flight, then lets that read
+ * answer from before the mark, with the DM read, and the read after it
+ * answer `after`. */
+async function markDuringRead(
+  h: Awaited<ReturnType<typeof marked>>,
+  after: unknown,
+) {
+  const reads = holdRequests(h.relay, "read");
+  nextPage(h, [dmRow(false)]);
+  const reading = h.store.sync();
+  h.relay.write({ outcomes: ["applied"], rows: [dmRow(true)] });
+  await h.unread.markUnreadLocal(DM_TARGET);
+  await quiet();
+  nextPage(h, [after]);
+  for (let read = 0; read < 2; read++) {
+    reads.release();
+    await quiet();
+  }
+  await reading;
+  expect(h.relay.reads()).toHaveLength(3);
+}
+
+test("a list read begun before this device's Mark as unread doesn't clear it", async () => {
+  const h = await marked(true, { rows: READ_ROWS });
+  await markDuringRead(h, dmRow(true));
+  expect(h.base.clearUnreadLocal).not.toHaveBeenCalled();
+  expect(dmUnread(h)).toBe(true);
+});
+
+test("a row such a read showed read is cleared once a later read shows it read too", async () => {
+  const h = await marked(true, { rows: READ_ROWS });
+  // Another device read the DM after the mark.
+  await markDuringRead(h, dmRow(false));
+  expect(vi.mocked(h.base.clearUnreadLocal).mock.calls).toEqual([[DM_TARGET]]);
+});
+
+test("a row read elsewhere while this device's mark is in flight keeps the mark", async () => {
+  const h = await marked();
+  const writes = holdRequests(h.relay, "write");
+  h.relay.write({ outcomes: ["applied"], rows: [dmRow(true)] });
+  void h.unread.markUnreadLocal(DM_TARGET);
+  await quiet();
+  expect(writes.waiting()).toBe(true);
+  nextPage(h, [dmRow(false)]);
+  const reading = h.store.sync();
+  await quiet();
+  expect(h.relay.reads()).toHaveLength(2);
+  expect(h.base.clearUnreadLocal).not.toHaveBeenCalled();
+  writes.release();
+  await reading;
+  await quiet();
+  expect(h.base.clearUnreadLocal).not.toHaveBeenCalled();
+});
+
+test("a row read elsewhere while this device's mark is owed a retry keeps the mark", async () => {
+  const h = await marked();
+  // No write answers: the mark comes back unknown twice and is owed a retry,
+  // no longer shown.
+  nextPage(h, [dmRow(true)]);
+  await h.unread.markUnreadLocal(DM_TARGET);
+  await quiet();
+  expect(h.relay.writes()).toHaveLength(2);
+  await relayPage(h, [dmRow(false)]);
+  await quiet();
+  expect(h.relay.reads()).toHaveLength(3);
+  expect(h.base.clearUnreadLocal).not.toHaveBeenCalled();
+});
+
+test("this device's Mark as unread is cleared when another device reads the row after it", async () => {
+  const h = await marked(true, { rows: READ_ROWS });
+  h.relay.write({ outcomes: ["applied"], rows: [dmRow(true)] });
+  nextPage(h, [dmRow(true)]);
+  await h.unread.markUnreadLocal(DM_TARGET);
+  await quiet();
+  expect(h.relay.reads()).toHaveLength(2);
+  expect(h.base.clearUnreadLocal).not.toHaveBeenCalled();
+  await relayPage(h, [dmRow(false)]);
+  await quiet();
+  expect(vi.mocked(h.base.clearUnreadLocal).mock.calls).toEqual([[DM_TARGET]]);
+});
+
+test("a row reported again while its clear is in flight is cleared again", async () => {
+  const h = await marked();
+  const clear = vi.mocked(h.base.clearUnreadLocal);
+  let finish: (() => void) | undefined;
+  clear.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ changed: true } as never);
+      }),
+  );
+  await relayPage(h, [dmRow(false)]);
+  // Unread again, then read elsewhere again, while the first clear runs.
+  await relayPage(h, [dmRow(true)]);
+  await relayPage(h, [dmRow(false)]);
+  finish?.();
+  await settled();
+  await relayPage(h, [
+    conversationRow(CHANNEL, { unread: false, preview: hex("d") }),
+  ]);
+  expect(clear.mock.calls).toEqual([[DM_TARGET], [DM_TARGET]]);
+});
+
+test("a read begun before this device's read answers keeps its answer, not the read's", async () => {
+  const h = await marked();
+  const reads = holdRequests(h.relay, "read");
+  // The read in flight answers from before this device read the DM.
+  nextPage(h, [dmRow(true)]);
+  const reading = h.store.sync();
+  h.relay.write({ outcomes: ["applied"], rows: [dmRow(false)] });
+  await h.store.send([
+    { type: "mark_through", target: { channelId: DM }, messageId: hex("c") },
+  ]);
+  nextPage(h, [dmRow(false)]);
+  for (let read = 0; read < 2; read++) {
+    reads.release();
+    await quiet();
+  }
+  await reading;
+  expect(h.relay.reads()).toHaveLength(3);
+  expect(h.base.clearUnreadLocal).not.toHaveBeenCalled();
+});
+
+test("a thread whose root isn't loaded waits for it without using a try", async () => {
+  const h = await marked(true, { events: [] });
+  const target = { kind: "thread", channelId: CHANNEL, rootId: ROOT_B };
+  await relayPage(h, [
+    threadRow(ROOT_B, CHANNEL, { unread: false, preview: hex("b") }),
+  ]);
+  for (const preview of ["d", "e", "1"]) {
+    await relayPage(h, [
+      conversationRow(CHANNEL, { unread: false, preview: hex(preview) }),
+    ]);
+    await settled();
+  }
+  expect(h.base.clearUnreadLocal).not.toHaveBeenCalled();
+  h.byId.set(ROOT_B, ROOT_B_EVENT);
+  await relayPage(h, [
+    conversationRow(CHANNEL, { unread: false, preview: hex("f") }),
+  ]);
+  expect(vi.mocked(h.base.clearUnreadLocal).mock.calls).toEqual([[target]]);
 });
 
 test("one unsubscribe leaves the same listener on its other targets", async () => {

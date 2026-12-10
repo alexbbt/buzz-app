@@ -19,6 +19,7 @@ import {
 import {
   type ActivityState,
   type ActivityStore,
+  activityRowKey,
   listLoaded,
 } from "./activity-store";
 import { agentAudience } from "./audience";
@@ -527,42 +528,64 @@ function rowMarks(
  * session, so one that keeps failing doesn't retry on every update. */
 const CLEAR_TRIES = 3;
 
-/** A row the relay turns from unread to read, after the carryover, clears
+type DueClear = { target: ReadTarget; failed: number };
+
+/** A row a relay read shows read elsewhere, after the carryover, clears
  * this device's Mark as unread on it: other installations' NIP-RS is no
  * longer merged, so another device's read reaches this one only through the
- * relay, and the mark would otherwise hold the row unread here. A clear that
- * fails is tried again on the next update, up to `CLEAR_TRIES` times, while
- * the row stays read and marked; one the row turns unread again gives way. */
-function clearMarksReadElsewhere(base: UnreadCapability, store: ActivityStore) {
-  let before = store.snapshot().rows;
-  const due = new Map<string, { target: ReadTarget; failed: number }>();
-  const trying = new Set<string>();
-  const attempt = (
-    key: string,
-    entry: { target: ReadTarget; failed: number },
-  ) => {
-    trying.add(key);
-    base
-      .clearUnreadLocal(entry.target)
-      .then(() => due.delete(key))
-      .catch(() => {
-        if (++entry.failed >= CLEAR_TRIES) due.delete(key);
-      })
-      .finally(() => trying.delete(key));
-  };
-  return store.subscribe(() => {
-    const { rows, carried } = store.snapshot();
-    const previous = before;
-    before = rows;
-    if (!carried) return;
-    for (const [key, row] of newlyRead(previous, rows))
-      due.set(key, { target: rowTarget(row), failed: 0 });
-    for (const [key, entry] of due) {
-      if (trying.has(key)) continue;
-      if (stillMarked(base, entry.target, rows.get(key))) attempt(key, entry);
-      else due.delete(key);
+ * relay, and the mark would otherwise hold the row unread here. The store
+ * reports only rows the relay itself answered read, never one with this
+ * device's own mark pending or newer than the read. A clear that fails is
+ * tried again on the next update, up to `CLEAR_TRIES` times, while the row
+ * stays read and marked; one the row turns unread again gives way. A thread
+ * whose root isn't loaded is left for an update after it loads, without
+ * using a try. */
+class MarkClears {
+  private readonly due = new Map<string, DueClear>();
+  private readonly trying = new Set<string>();
+
+  constructor(
+    private readonly base: UnreadCapability,
+    private readonly store: ActivityStore,
+    private readonly event: EventLookup,
+  ) {
+    store.onReadElsewhere((read) => this.add(read));
+    store.subscribe(() => this.retry());
+  }
+
+  private add(read: readonly ActivityRow[]) {
+    if (!this.store.snapshot().carried) return;
+    for (const row of read)
+      this.due.set(activityRowKey(row), { target: rowTarget(row), failed: 0 });
+    this.retry();
+  }
+
+  private retry() {
+    const { rows } = this.store.snapshot();
+    for (const [key, entry] of this.due) {
+      if (this.trying.has(key)) continue;
+      if (!stillMarked(this.base, entry.target, rows.get(key)))
+        this.due.delete(key);
+      else if (this.rootLoaded(entry.target)) this.attempt(key, entry);
     }
-  });
+  }
+
+  private rootLoaded(target: ReadTarget) {
+    return target.kind !== "thread" || !!this.event(target.rootId);
+  }
+
+  private attempt(key: string, entry: DueClear) {
+    this.trying.add(key);
+    // A row reported again meanwhile has a new entry, left to its own tries.
+    const drop = () => this.due.get(key) === entry && this.due.delete(key);
+    this.base
+      .clearUnreadLocal(entry.target)
+      .then(drop)
+      .catch(() => {
+        if (++entry.failed >= CLEAR_TRIES) drop();
+      })
+      .finally(() => this.trying.delete(key));
+  }
 }
 
 /** The relay still reads `row` and this device still marks its target. */
@@ -571,16 +594,6 @@ const stillMarked = (
   target: ReadTarget,
   row: ActivityRow | undefined,
 ) => readOnRelay(row) && base.snapshot(target).manual !== "none";
-
-/** The rows that were unread in `previous` and are read now. */
-function newlyRead(
-  previous: ActivityState["rows"],
-  rows: ActivityState["rows"],
-) {
-  return [...rows].filter(
-    ([key, row]) => readOnRelay(row) && previous.get(key)?.unread,
-  );
-}
 
 /** `base` with the relay's row state, once the store has loaded. Until then,
  * and for any target the relay does not list, `base` answers unchanged. */
@@ -595,7 +608,7 @@ export function createActivityUnread({
   const send: Send = (sent) => {
     if (sent.length) void store.send(sent).catch(() => {});
   };
-  clearMarksReadElsewhere(base, store);
+  new MarkClears(base, store, event);
   const tagsYou = (id: string) => {
     const found = event(id);
     return !!found && tagsViewer(found, viewer);
