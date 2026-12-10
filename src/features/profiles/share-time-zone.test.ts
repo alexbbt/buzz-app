@@ -613,6 +613,20 @@ it("tries a name sync again after it failed in transit", async () => {
   });
 });
 
+it("upgrades a kind:0 that holds the handle in both fields to the full name", async () => {
+  const { publish, run, content } = reconcile(
+    { name: "rvale", display_name: "rvale", tz: "Pacific/Honolulu" },
+    { names: verified },
+  );
+  expect(await run()).toBe(true);
+  expect(await run()).toBe(false);
+  expect(publish).toHaveBeenCalledOnce();
+  expect(content()).toMatchObject({
+    name: "rvale",
+    display_name: "Rowan Vale",
+  });
+});
+
 it("hands the writer the head's signing time, so its write can't tie and lose", async () => {
   const { publish, run, content } = reconcile(
     { name: "Rowan V", tz: "Pacific/Honolulu" },
