@@ -81,3 +81,48 @@ it("explains a failed save and saves on Try again", async () => {
   await waitFor(() => expect(close).toHaveBeenCalledOnce());
   expect(create).toHaveBeenCalledTimes(2);
 });
+
+it("saves and marks unread, keeping a message saved already", async () => {
+  const create = vi.fn(async () => "r2");
+  const markUnreadLocal = vi.fn(async () => ({}));
+  const close = vi.fn();
+  const onSaved = vi.fn();
+  render(
+    <SaveToggle
+      message={message}
+      session={
+        {
+          reminders: { create, snapshot: () => state(false) },
+          unread: { markUnreadLocal },
+        } as unknown as RelaySession
+      }
+      close={close}
+      onSaved={onSaved}
+      markUnread
+    />,
+  );
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(onSaved).toHaveBeenCalledExactlyOnceWith("r2");
+  expect(markUnreadLocal).toHaveBeenCalledExactlyOnceWith({
+    kind: "message",
+    channelId: "c",
+    messageId: "m",
+  });
+  cleanup();
+  const cancel = vi.fn();
+  render(
+    <SaveToggle
+      message={message}
+      session={
+        {
+          reminders: { cancel, snapshot: () => state(true) },
+          unread: { markUnreadLocal },
+        } as unknown as RelaySession
+      }
+      close={close}
+      markUnread
+    />,
+  );
+  await waitFor(() => expect(markUnreadLocal).toHaveBeenCalledTimes(2));
+  expect(cancel).not.toHaveBeenCalled();
+});

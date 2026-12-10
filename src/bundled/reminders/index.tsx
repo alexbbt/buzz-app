@@ -297,6 +297,15 @@ export const apply: PluginModule["apply"] = (ctx) => {
       <SaveToggle {...props} onSaved={file(props.session, props.message)} />
     );
   }
+  function SaveUnreadAction(props: Parameters<typeof SaveToggle>[0]) {
+    return (
+      <SaveToggle
+        {...props}
+        markUnread
+        onSaved={file(props.session, props.message)}
+      />
+    );
+  }
   function RemindAction(props: Parameters<typeof RemindDialog>[0]) {
     return (
       <RemindDialog {...props} onSaved={file(props.session, props.message)} />
@@ -378,6 +387,19 @@ export const apply: PluginModule["apply"] = (ctx) => {
     subscribe: subscribeSaved,
     component: SaveAction,
     marker: Marker,
+  });
+
+  ctx.conversation.registerMessageAction({
+    id: "save-unread",
+    title: "Save and mark unread",
+    group: "primary",
+    icon: () => <BookmarkIcon size={16} aria-hidden="true" />,
+    // Only messages the reader could mark unread: someone else's, for people.
+    matches: (message, session) =>
+      !!session.reminders &&
+      message.audience !== "agents" &&
+      (message.authorId !== session.viewer || !!message.workflowOwnerId),
+    component: SaveUnreadAction,
   });
 
   ctx.conversation.registerMessageAction({
