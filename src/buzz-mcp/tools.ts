@@ -3260,7 +3260,11 @@ class Tools {
   }
 
   /** The profiles and relay-verified names of `pubkeys`. */
-  async directory(pubkeys: readonly string[], deadline = archiveDeadline()) {
+  async directory(
+    pubkeys: readonly string[],
+    deadline = archiveDeadline(),
+    strict = false,
+  ) {
     const wanted = [...new Set(pubkeys)];
     const profiles = new Map<string, Record<string, unknown>>();
     if (!wanted.length)
@@ -3269,7 +3273,7 @@ class Tools {
       this.client.query([
         { kinds: [0], authors: wanted, limit: wanted.length },
       ]),
-      this.verifiedNames(wanted, deadline),
+      this.verifiedNames(wanted, deadline, undefined, strict),
     ]);
     for (const event of newest(events))
       profiles.set(event.pubkey, parse(event.content));
@@ -3280,11 +3284,13 @@ class Tools {
    * reads them, so `send` and the app agree on who is verified. None without
    * the relay's key, and none when the key or the names can't be read by
    * `deadline`, so a stalled read leaves callers the names people gave
-   * themselves. */
+   * themselves; `strict` rejects instead, for a check that must not pass on
+   * names it could not read. */
   async verifiedNames(
     pubkeys: readonly string[],
     deadline = archiveDeadline(),
     authority = this.verifiedAuthority(undefined, deadline),
+    strict = false,
   ) {
     const none = new Map<string, VerifiedProfile>();
     const stop = new AbortController();
@@ -3292,10 +3298,12 @@ class Tools {
       .then((found) => this.verifiedNamesBy(found, pubkeys, [], stop.signal))
       .then(
         ({ names }) => names,
-        () => none,
+        () => (strict ? undefined : none),
       );
     try {
-      return await within(deadline, read, none);
+      const names = await within(deadline, read, strict ? undefined : none);
+      if (!names) throw new Error(VERIFIED_UNREAD);
+      return names;
     } finally {
       // A read still open past the deadline is no longer wanted.
       stop.abort();
@@ -3420,6 +3428,7 @@ class Tools {
       const directory = await this.directory(
         [...members.map((member) => member.pubkey), ...keys],
         deadline,
+        true,
       );
       const byName = aliasesOf(directory);
       const named = new Map<string, string>();
@@ -3445,7 +3454,9 @@ class Tools {
         } else {
           const token = name ?? rest.match(/^[a-z0-9._-]+/)?.[0];
           if (token)
-            unknown.push(`@${token}${found.length ? " (ambiguous)" : ""}`);
+            unknown.push(
+              `${quoted(`@${token}`)}${found.length ? " (ambiguous)" : ""}`,
+            );
         }
       }
       if (unknown.length && !explicit.length)
@@ -3456,13 +3467,13 @@ class Tools {
       const profiles = shownProfiles(directory);
       const tagged = new Set(renderedTags(content, recipients, profiles));
       const who = (key: string) =>
-        `${profiles.get(key)?.name || key} is ${taggingName(key, recipients, profiles)}`;
+        `${quoted(profiles.get(key)?.name || key)} is ${taggingName(key, recipients, profiles)}`;
       // Each name written must show as its person's tag, or they are
       // notified by a name the app shows as plain text.
       const plain = [...named].filter(([key]) => !tagged.has(key));
       if (plain.length)
         throw new Error(
-          `${plain.map(([key, written]) => `${written} won't show as a tag: ${who(key)}`).join("; ")}. Write that instead. Nothing was posted.`,
+          `${plain.map(([key, written]) => `${quoted(written)} won't show as a tag: ${who(key)}`).join("; ")}. Write that instead. Nothing was posted.`,
         );
       // A guessed name beside a recipient left untagged most likely meant them.
       const untagged = [...new Set(explicit.map(pubkey))].filter(
@@ -3832,6 +3843,8 @@ async function within<T, F>(deadline: number, work: Promise<T>, fallback: F) {
     clearTimeout(timer);
   }
 }
+const VERIFIED_UNREAD =
+  "Couldn't read the community's verified names in time, so the @names weren't checked. Nothing was posted; this is retryable, so try again.";
 const ARCHIVE_UNREAD = "warning: the relay's archive list could not be read";
 
 const relayAuthorityOf = (relay: string | undefined) =>
@@ -3916,7 +3929,10 @@ function taggingName(
   const names = [
     profile?.verified?.username,
     ...profileMentionNames(profile),
-  ].filter((name): name is string => !!name && !/[\r\n]/.test(name));
+  ].filter(
+    (name): name is string =>
+      !!name && name.length <= NAME_BOUND && !UNSAFE_NAME.test(name),
+  );
   const tags = (text: string) =>
     renderedTags(text, recipients, profiles).includes(key);
   const bare = names.find((name) => tags(`@${name}`));
@@ -3924,6 +3940,17 @@ function taggingName(
   const qualified = names[0] && `@${names[0]} (${key})`;
   return qualified && tags(qualified) ? qualified : `nostr:${npubEncode(key)}`;
 }
+
+/** The longest name an error or a suggestion repeats as written. */
+const NAME_BOUND = 64;
+/** Control and bidirectional formatting characters, which could forge or
+ * reorder the text around a name. */
+const UNSAFE_NAME = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+/** A name others chose, quoted and bounded for an error message. */
+const quoted = (name: string) =>
+  JSON.stringify(
+    name.length > NAME_BOUND ? `${name.slice(0, NAME_BOUND)}…` : name,
+  );
 
 /** Who a name tags: everyone holding it in its strongest form. */
 function bestNamed(holders: ReadonlyMap<string, number> | undefined) {
