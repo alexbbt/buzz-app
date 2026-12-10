@@ -48,7 +48,8 @@ import { readView, writeView } from "../../shared/view-state";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { providerNamed } from "../../features/agents/provider-name";
 import { rememberFirstAgent } from "./FirstAgentWelcome";
-import { startWelcome, type OwnerWelcome } from "./owner-welcome";
+import type { OwnerWelcome } from "./owner-welcome";
+import { welcomedChat } from "./chat";
 import { PinnedBestie } from "./PinnedBestie";
 import { bestieInlineTarget, bestieRoute, bestieThreadTarget } from "./routes";
 import { BestieNavigationProvider } from "../../app/shell/BestieNavigation";
@@ -148,9 +149,7 @@ async function fixture({
   hasOlder = false,
   hosted = false,
   account,
-  identity,
 }: {
-  identity?: ReturnType<typeof keypair>;
   failed?: boolean;
   localFailed?: boolean;
   hold?: boolean;
@@ -162,8 +161,7 @@ async function fixture({
   hosted?: boolean;
   account?: {
     read(): Promise<string | null>;
-    write(agent: string | null, republish?: boolean): Promise<void>;
-    version?(): Promise<number | undefined>;
+    write(agent: string | null): Promise<void>;
   };
 } = {}) {
   // jsdom has no native scrolling; thread reveals still use this DOM boundary.
@@ -179,7 +177,7 @@ async function fixture({
       disconnect() {}
     },
   );
-  const viewer = identity ?? keypair(),
+  const viewer = keypair(),
     relayKey = keypair();
   const scope = `https://test.example:${viewer.pubkey}`;
   const discovery = new Map<string, RelayEvent[]>();
@@ -291,12 +289,7 @@ async function fixture({
       openDirectMessage: open,
       ...(account && {
         readMainAgent: account.read,
-        writeMainAgent: (
-          agent: string | null,
-          _signal: AbortSignal,
-          republish?: boolean,
-        ) => account.write(agent, republish),
-        ...(account.version && { readMainAgentVersion: account.version }),
+        writeMainAgent: account.write,
       }),
       writer: {
         kinds: [9, 9000],
@@ -462,7 +455,6 @@ async function fixture({
   } as unknown as Agents;
   return {
     enqueue,
-    identity: viewer,
     addDM: dm,
     setChannelList(next: ReturnType<typeof owner.session.channels.list>) {
       channelListOverride = next;
@@ -886,7 +878,7 @@ describe("a first hosted agent", () => {
     expect(f.enqueue).not.toHaveBeenCalled();
   });
 
-  it("shows the DM another device's claimed agent greeted, not its newer one", async () => {
+  it("keeps the Bestie when another device's claimed agent greeted a DM, which the owner can then choose", async () => {
     const f = await hostedFirst();
     const greetedDM = "55555555-5555-4555-8555-555555555555";
     f.addDM(fizz, greetedDM, [["created_at", "1600000000"]]);
@@ -898,6 +890,11 @@ describe("a first hosted agent", () => {
     });
     const user = userEvent.setup();
     f.mount();
+    expect(
+      await screen.findByRole("textbox", { name: "Message Pollen" }),
+    ).toBeVisible();
+    await waitFor(() => expect(welcomedChat(f.scope, fizz)).toBe(greetedDM));
+    act(() => f.choose(fizz));
     await user.type(
       await screen.findByRole("textbox", { name: "Message Fizz" }),
       "Morning",
@@ -908,7 +905,7 @@ describe("a first hosted agent", () => {
     );
   });
 
-  it("moves to the agent another device already claimed", async () => {
+  it("keeps the Bestie when another device already claimed another agent", async () => {
     const f = await hostedFirst();
     f.enqueue.mockResolvedValue({
       agent: fizz,
@@ -916,18 +913,12 @@ describe("a first hosted agent", () => {
       state: "sent",
     });
     f.mount();
-    expect(
-      await screen.findByRole("textbox", { name: "Message Fizz" }),
-    ).toBeVisible();
-    expect(f.enqueue).toHaveBeenCalledOnce();
-    expect(readView(f.scope, welcomed, null)).toBeNull();
-    // The owner may still choose the agent that lost, and that choice stays.
-    act(() => {
-      f.choose(pollen);
-    });
+    await waitFor(() => expect(welcomedChat(f.scope, fizz)).toBe(fizzDM));
     expect(
       await screen.findByRole("textbox", { name: "Message Pollen" }),
     ).toBeVisible();
+    expect(f.enqueue).toHaveBeenCalledOnce();
+    expect(readView(f.scope, welcomed, null)).toBeNull();
     cleanup();
     f.mount();
     expect(
@@ -940,7 +931,7 @@ describe("a first hosted agent", () => {
     expect(f.send).not.toHaveBeenCalled();
   });
 
-  it("ends on the claimed agent once it appears on a later inventory read, then stops", async () => {
+  it("settles once the claimed agent appears on a later inventory read, keeping the Bestie, then stops", async () => {
     const f = await hostedFirst();
     f.hide(fizz);
     let reads = 0;
@@ -956,16 +947,17 @@ describe("a first hosted agent", () => {
       return { agent: fizz, channel: fizzDM, state: "sent" };
     });
     f.mount();
-    expect(
-      await screen.findByRole("textbox", { name: "Message Fizz" }, slow),
-    ).toBeVisible();
+    await waitFor(() => expect(welcomedChat(f.scope, fizz)).toBe(fizzDM), slow);
     expect(reads).toBe(2);
+    expect(
+      await screen.findByRole("textbox", { name: "Message Pollen" }),
+    ).toBeVisible();
     expect(f.enqueue).toHaveBeenCalledOnce();
     expect(providerNamed(f.scope)).toEqual([pollen, fizz]);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
-  it("moves to the first agent another device made when it has no claim yet, once it appears", async () => {
+  it("keeps the Bestie when another device made the first agent and has no claim yet, which then asks for its greeting once chosen", async () => {
     const f = await hostedFirst();
     f.hide(fizz);
     let reads = 0;
@@ -979,24 +971,20 @@ describe("a first hosted agent", () => {
     f.enqueue.mockRejectedValue(new AdoptExistingAgent(fizz));
     f.mount();
     await screen.findByRole("textbox", { name: "Message Pollen" });
-    expect(
-      await screen.findByRole("textbox", { name: "Message Fizz" }, slow),
-    ).toBeVisible();
-    expect(reads).toBe(2);
+    await waitFor(() => expect(reads).toBe(2), slow);
     expect(f.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({ pubkey: pollen, channel: pollenDM }),
-    );
-    // Its device never asked for its greeting, so this one does, once.
-    await waitFor(() => expect(f.enqueue).toHaveBeenCalledTimes(2));
-    expect(f.enqueue).toHaveBeenLastCalledWith(
-      expect.objectContaining({ pubkey: fizz, channel: fizzDM }),
     );
     expect(providerNamed(f.scope)).toEqual([pollen, fizz]);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     cleanup();
+    act(() => f.choose(fizz));
     f.mount();
     await screen.findByRole("textbox", { name: "Message Fizz" });
-    expect(f.enqueue).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(f.enqueue).toHaveBeenCalledTimes(2));
+    expect(f.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pubkey: fizz, channel: fizzDM }),
+    );
   });
 
   it("leaves a Bestie chosen while the welcome was pending", async () => {
@@ -1093,28 +1081,21 @@ describe("a first hosted agent", () => {
   });
 
   describe("an explicit Bestie choice made while the welcome was pending", () => {
-    const record = { value: null as string | null, version: 0 };
-    const account = {
-      read: async () => record.value,
-      write: async (agent: string | null, republish?: boolean) => {
-        if (record.value === agent && !republish) return;
-        record.value = agent;
-        record.version++;
-      },
-      version: async () => record.version || undefined,
-    };
+    const record = { value: null as string | null };
     const start = async () => {
       record.value = null;
-      record.version = 0;
-      const f = await fixture({ hosted: true, account });
+      const f = await fixture({
+        hosted: true,
+        account: {
+          read: async () => record.value,
+          write: async (agent) => {
+            record.value = agent;
+          },
+        },
+      });
       rememberFirstAgent(f.scope, pollen);
       await chooseDefaultAgent(f.session, f.scope, pollen);
-      await startWelcome(f.session, f.scope, pollen);
       return f;
-    };
-    const restart = (f: Awaited<ReturnType<typeof start>>) => {
-      cleanup();
-      return fixture({ hosted: true, account, identity: f.identity });
     };
     const reselect = async (f: Awaited<ReturnType<typeof start>>) => {
       let resolve!: (claim: {
@@ -1164,9 +1145,6 @@ describe("a first hosted agent", () => {
       await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
       expect(record.value).toBe(pollen);
       expect(readView(f.scope, "solo:default-agent", null)).toBe(pollen);
-      expect(
-        readView(f.scope, `bestie-welcome-kept.v1:${pollen}`, null),
-      ).toBeNull();
     });
 
     it.each([
@@ -1219,20 +1197,9 @@ describe("a first hosted agent", () => {
         await act(async () => new Promise((r) => setTimeout(r, 50)));
         expect(record.value).toBe(pollen);
         expect(readView(f.scope, "solo:default-agent", null)).toBe(pollen);
-        expect(
-          readView(f.scope, `bestie-welcome-kept.v1:${pollen}`, null),
-        ).toBeNull();
       },
       15_000,
     );
-
-    it("is recorded when the choice is made, before the request answers", async () => {
-      const f = await start();
-      await reselect(f);
-      expect(readView(f.scope, `bestie-welcome-kept.v1:${pollen}`, null)).toBe(
-        pollenDM,
-      );
-    });
 
     it("stays tied to the unresolved welcome when a retry runs in a different verified DM", async () => {
       const f = await start();
@@ -1260,55 +1227,6 @@ describe("a first hosted agent", () => {
       await act(async () => new Promise((r) => setTimeout(r, 50)));
       expect(record.value).toBe(pollen);
       expect(f.open.mock.calls.map(([keys]) => keys[0])).not.toContain(fizz);
-    });
-
-    it("blocks a later adoption when its protection can't be saved, and settles once it can", async () => {
-      const f = await start();
-      const set = Storage.prototype.setItem;
-      const blocked = vi
-        .spyOn(Storage.prototype, "setItem")
-        .mockImplementation(function (this: Storage, key, value) {
-          if (key.includes("bestie-welcome-kept")) throw new Error("full");
-          return set.call(this, key, value);
-        });
-      const answer = await reselect(f);
-      await act(async () => answer.reject(new Error("offline")));
-      await act(async () => new Promise((r) => setTimeout(r, 20)));
-      cleanup();
-      f.enqueue.mockResolvedValue(winner);
-      f.mount();
-      await waitFor(() => expect(f.enqueue).toHaveBeenCalledTimes(2));
-      await act(async () => new Promise((r) => setTimeout(r, 50)));
-      expect(record.value).toBe(pollen);
-      expect(readView(f.scope, "solo:default-agent", null)).toBe(pollen);
-
-      blocked.mockRestore();
-      cleanup();
-      f.mount();
-      await waitFor(() => expect(f.enqueue).toHaveBeenCalledTimes(3));
-      await act(async () => new Promise((r) => setTimeout(r, 50)));
-      expect(record.value).toBe(pollen);
-      expect(
-        readView(f.scope, `bestie-welcome-kept.v1:${pollen}`, null),
-      ).toBeNull();
-      expect(f.open.mock.calls.map(([keys]) => keys[0])).not.toContain(fizz);
-    });
-
-    it("still adopts the provider's winner after a restart when storage works and no choice was made", async () => {
-      const f = await start();
-      f.enqueue.mockRejectedValueOnce(new Error("offline"));
-      f.mount();
-      await waitFor(() => expect(f.enqueue).toHaveBeenCalledOnce());
-      await act(async () => new Promise((r) => setTimeout(r, 20)));
-      expect(record.value).toBe(pollen);
-
-      const g = await restart(f);
-      g.enqueue.mockResolvedValue(winner);
-      g.mount();
-      await waitFor(() => expect(record.value).toBe(fizz));
-      expect(
-        readView(g.scope, `bestie-welcome-kept.v1:${pollen}`, null),
-      ).toBeNull();
     });
 
     it("ends with that welcome, so a later explicit choice is honoured", async () => {
@@ -1356,8 +1274,9 @@ describe("a first hosted agent", () => {
     cleanup();
     f.reveal(fizz);
     f.mount();
+    await waitFor(() => expect(welcomedChat(f.scope, fizz)).toBe(fizzDM));
     expect(
-      await screen.findByRole("textbox", { name: "Message Fizz" }),
+      await screen.findByRole("textbox", { name: "Message Pollen" }),
     ).toBeVisible();
     expect(f.enqueue).toHaveBeenCalledTimes(2);
   });

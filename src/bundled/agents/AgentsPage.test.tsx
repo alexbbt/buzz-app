@@ -5821,7 +5821,7 @@ it("offers Make my bestie for a remote agent, asking first, and Cancel saves not
   await user.click(
     within(await make()).getByRole("button", { name: "Use as bestie" }),
   );
-  expect(mainAgent.write).toHaveBeenCalledWith(sky.pubkey, true);
+  expect(mainAgent.write).toHaveBeenCalledWith(sky.pubkey);
   await vi.waitFor(() =>
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
   );
@@ -6385,11 +6385,11 @@ it("retries a failed replacement in the same dialog after an earlier Bestie save
   try {
     await screen.findByRole("gridcell", { name: "Ada, Bestie" });
     await choose("Bea");
-    expect(mainAgent.write).toHaveBeenNthCalledWith(1, bea.pubkey, true);
+    expect(mainAgent.write).toHaveBeenNthCalledWith(1, bea.pubkey);
     await act(async () => finishWrite());
     await screen.findByRole("gridcell", { name: "Bea, Bestie" });
     const dialog = await choose("Ada");
-    expect(mainAgent.write).toHaveBeenNthCalledWith(2, ada.pubkey, true);
+    expect(mainAgent.write).toHaveBeenNthCalledWith(2, ada.pubkey);
     await act(async () => finishWrite(new Error("offline")));
     expect(within(dialog).getByRole("alert")).toHaveTextContent(
       "couldn't be saved",
@@ -6400,7 +6400,7 @@ it("retries a failed replacement in the same dialog after an earlier Bestie save
     await user.click(
       within(dialog).getByRole("button", { name: "Switch to Ada" }),
     );
-    expect(mainAgent.write).toHaveBeenNthCalledWith(3, ada.pubkey, true);
+    expect(mainAgent.write).toHaveBeenNthCalledWith(3, ada.pubkey);
     expect(dialog).toBeVisible();
     expect(
       within(dialog).getByRole("button", { name: "Keep Bea" }),

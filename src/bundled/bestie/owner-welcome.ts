@@ -4,22 +4,9 @@ import type { RelaySession } from "../../features/relay/session";
 import { adoption } from "../../features/agents/adopt-existing-agent";
 import { followProviderName } from "../../features/agents/provider-name";
 import { wssOrigin } from "../../features/communities/destination";
-import {
-  chooseDefaultAgent,
-  savedAgentStore,
-} from "../../features/solo/default-agent";
+import { savedAgentStore } from "../../features/solo/default-agent";
 import { bestieChat, rememberWelcomedChat, welcomedChat } from "./chat";
-import {
-  bestieKept,
-  canKeepBestie,
-  forgetFirstAgent,
-  keepBestie,
-  releaseBestie,
-  rememberFirstAgent,
-  welcomeStart,
-  greetsFirstAgent,
-  recordWelcomeStart,
-} from "./FirstAgentWelcome";
+import { forgetFirstAgent, rememberFirstAgent } from "./FirstAgentWelcome";
 
 export type OwnerWelcome = NonNullable<RemoteAgentType["welcome"]>;
 
@@ -66,32 +53,16 @@ export function holdBestie(
     !bestie.saving();
 }
 
-/** Records where the welcome of `agent`, just made the Bestie, starts, once
- * the account has saved it. A choice made after that is then known to be the
- * owner's, however its protection fares. A welcome with no start recorded
- * keeps the Bestie it finds, as no choice can be ruled out. */
-export async function startWelcome(
-  session: RelaySession,
-  scope: string,
-  agent: string,
-) {
-  const version = session.mainAgent?.version;
-  if (!version || !greetsFirstAgent(scope, agent)) return;
-  try {
-    recordWelcomeStart(scope, agent, (await version()) ?? 0);
-  } catch {
-    // Left unrecorded, the welcome keeps whatever Bestie it finds.
-  }
-}
-
 /** Once the first hosted agent's verified DM `channel` is open, asks its
  * provider to greet the owner there, whichever DM Bestie shows meanwhile, until
  * this device has converged (the greeted DM saved, which later visits then
- * leave alone): the
- * claim names this agent in a DM verified here, which Bestie then shows, or
- * names another agent, or the provider names the owner's first agent from
- * another device, and that agent is saved as Bestie instead. A failure, or a
- * claimed agent or DM not yet available, is retried on a later visit. */
+ * leave alone). The claim names this agent in a DM verified here, which Bestie
+ * then shows, or names another agent, as when the provider names the owner's
+ * first agent from another device. The saved Bestie is never replaced here:
+ * nothing saved to the account proves the owner chose no other Bestie, so the
+ * other agent only gets its own greeting for when the owner chooses it. A
+ * failure, or a claimed agent or DM not yet available, is retried on a later
+ * visit. */
 export function useOwnerWelcome({
   session,
   scope,
@@ -115,16 +86,6 @@ export function useOwnerWelcome({
     attempted.add(id);
     // A greeting can arrive even when its answer is lost, and rename it.
     followProviderName(scope, agent);
-    const unchanged = holdBestie(session, scope, agent);
-    // A choice made while this welcome is pending is recorded as it happens,
-    // before the request, the winner's adoption or the inventory read can
-    // fail, so a later visit never takes that choice for its own baseline.
-    const store = savedAgentStore(session, scope);
-    let settled = false;
-    const protect = () => {
-      if (!settled && !unchanged()) keepBestie(scope, agent, channel);
-    };
-    const stop = store.subscribe(protect);
     void (async () => {
       const { claimed, claimedChat, unclaimed } = await welcome
         .enqueue({
@@ -166,41 +127,16 @@ export function useOwnerWelcome({
           throw new Error("The greeted DM isn't available here yet.");
         if (!rememberWelcomedChat(scope, agent, greeted))
           throw new Error("The greeted DM couldn't be saved.");
-        settled = true;
-        releaseBestie(scope, agent);
         return;
       }
       followProviderName(scope, claimed);
       if (!(await selectableAfterRefresh(session, claimed)))
         throw new Error("The claimed agent isn't available yet.");
-      // A Bestie chosen or removed meanwhile is newer, and stays, on this
-      // visit and every later one, until this welcome settles.
-      const version = session.mainAgent?.version;
-      const start = welcomeStart(scope, agent);
-      const kept =
-        bestieKept(scope, agent) ||
-        !unchanged() ||
-        (!!version &&
-          (start === undefined || ((await version()) ?? 0) > start));
-      if (
-        kept ? !keepBestie(scope, agent, channel) : !canKeepBestie(scope, agent)
-      )
-        throw new Error("The Bestie's choice couldn't be saved.");
       // Not greeted yet, so its own DM asks for the greeting.
       if (unclaimed) rememberFirstAgent(scope, claimed);
       if (claimedChat && !rememberWelcomedChat(scope, claimed, claimedChat))
         throw new Error("The greeted DM couldn't be saved.");
-      settled = true;
-      if (!kept) {
-        await chooseDefaultAgent(session, scope, claimed);
-        if (unclaimed) void startWelcome(session, scope, claimed);
-      }
       forgetFirstAgent(scope, agent);
-    })()
-      .catch(() => attempted.delete(id))
-      .finally(() => {
-        protect();
-        stop();
-      });
+    })().catch(() => attempted.delete(id));
   }, [session, scope, community, agent, channel, welcome]);
 }

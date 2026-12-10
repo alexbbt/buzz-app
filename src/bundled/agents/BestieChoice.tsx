@@ -107,7 +107,7 @@ export function useBestieChoice(
     const choice = ++latest.current;
     setError("");
     setSavingBestie(pubkey);
-    chooseDefaultAgent(session, scope, pubkey, { republish: true })
+    chooseDefaultAgent(session, scope, pubkey)
       .then(() => {
         for (const listener of made) listener(pubkey);
         if (choice !== latest.current) return;

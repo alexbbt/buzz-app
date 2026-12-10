@@ -250,16 +250,8 @@ export interface ReadTransport {
    * null when they saved none or it was cleared, undefined when there is no
    * record. */
   readMainAgent?(signal: AbortSignal): Promise<string | null | undefined>;
-  /** When the account's main agent record was signed, which changes whenever
-   * a choice is saved there; undefined when there is no record. */
-  readMainAgentVersion?(signal: AbortSignal): Promise<number | undefined>;
-  /** Null saves that this account has no main agent. A choice already saved
-   * isn't signed again unless `republish` asks, which moves its version on. */
-  writeMainAgent?(
-    agent: string | null,
-    signal: AbortSignal,
-    republish?: boolean,
-  ): Promise<void>;
+  /** Null saves that this account has no main agent. */
+  writeMainAgent?(agent: string | null, signal: AbortSignal): Promise<void>;
   /** Clears only the expected choice and returns the resulting choice. */
   clearMainAgent?(
     expected: string,

@@ -19,7 +19,6 @@ import {
 } from "../../features/solo/default-agent";
 import { useFirstAgentWelcome } from "./FirstAgentWelcome";
 import { BestieChooser } from "./BestieChooser";
-import { readView } from "../../shared/view-state";
 import { welcomedChat } from "./chat";
 import { FIRST_AGENT_NAME, ONBOARDING_INSTRUCTIONS } from "./onboarding";
 
@@ -109,11 +108,7 @@ function fixture(
     }) as const;
   let choices: AgentChoicesSnapshot = makeSnapshot();
   const session = {
-    mainAgent: {
-      read: async () => undefined,
-      write: vi.fn(write),
-      version: async () => 7,
-    },
+    mainAgent: { read: async () => undefined, write: vi.fn(write) },
     agentChoices: {
       snapshot: () => choices,
       subscribe: (listener: () => void) => {
@@ -193,7 +188,7 @@ it("searches namesakes, shows distinct identities, and selects with the keyboard
   await user.type(reopened, "poll");
   await user.keyboard("{ArrowDown}{End}{Enter}");
   await waitFor(() =>
-    expect(f.session.mainAgent?.write).toHaveBeenCalledWith(other, true),
+    expect(f.session.mainAgent?.write).toHaveBeenCalledWith(other),
   );
   cleanup();
   render(<WelcomeEvidence />);
@@ -205,7 +200,7 @@ it("holds the selected agent disabled until the account save settles", async () 
   const f = fixture(async () => gate.promise);
   f.mount();
   await selectPollen();
-  expect(f.session.mainAgent?.write).toHaveBeenCalledWith(pollen, true);
+  expect(f.session.mainAgent?.write).toHaveBeenCalledWith(pollen);
   expect(screen.getByRole("combobox", { name: instruction })).toBeDisabled();
   expect(screen.getByRole("status")).toHaveTextContent("Saving your Bestie…");
   gate.resolve();
@@ -268,7 +263,7 @@ it.each(["hosted", "elsewhere"] as const)(
       await screen.findByRole("button", { name: "Use as bestie" }),
     );
     await waitFor(() =>
-      expect(f.session.mainAgent?.write).toHaveBeenCalledWith(pollen, true),
+      expect(f.session.mainAgent?.write).toHaveBeenCalledWith(pollen),
     );
   },
 );
@@ -528,23 +523,6 @@ it("saves the agent another device won the first-agent reservation with, once it
   render(<WelcomeEvidence />);
   expect(await screen.findByLabelText("creation welcome")).toHaveTextContent(
     "welcome",
-  );
-});
-
-it("records where the welcome of a first agent starts once it is the Bestie", async () => {
-  const f = fixture(async () => {}, [], "hosted");
-  appearsOnRead(f, 1);
-  f.mount();
-  const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "Create an agent" }));
-  expect(readView(scope, `bestie-welcome-start.v1:${pollen}`, null)).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Adopt existing" }));
-  await waitFor(
-    () =>
-      expect(readView(scope, `bestie-welcome-start.v1:${pollen}`, null)).toBe(
-        7,
-      ),
-    slow,
   );
 });
 
