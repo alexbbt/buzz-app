@@ -110,32 +110,35 @@ export function useOwnerWelcome({
             };
           },
         );
-      const greeted = claimed === agent ? (claimedChat ?? channel) : channel;
       // Done once this device converged on the claimed DM or first agent.
       // Otherwise a later visit asks again: the provider keeps one claim, so
       // repeating is safe.
-      if (
-        greeted !== channel &&
-        bestieChat(
-          session.channels.list().channels,
-          session.viewer,
-          agent,
-          greeted,
-        )?.id !== greeted
-      )
-        throw new Error("The greeted DM isn't available here yet.");
-      if (claimed !== agent) {
-        followProviderName(scope, claimed);
-        if (!(await selectableAfterRefresh(session, claimed)))
-          throw new Error("The claimed agent isn't available yet.");
-        // A Bestie chosen or removed meanwhile is newer, and stays.
-        if (!unchanged()) throw new Error("The Bestie changed.");
-        // Not greeted yet, so its own DM asks for the greeting.
-        if (unclaimed) rememberFirstAgent(scope, claimed);
-        if (claimedChat) rememberWelcomedChat(scope, claimed, claimedChat);
-        await chooseDefaultAgent(session, scope, claimed);
+      if (claimed === agent) {
+        const greeted = claimedChat ?? channel;
+        if (
+          greeted !== channel &&
+          bestieChat(
+            session.channels.list().channels,
+            session.viewer,
+            agent,
+            greeted,
+          )?.id !== greeted
+        )
+          throw new Error("The greeted DM isn't available here yet.");
+        rememberWelcomedChat(scope, agent, greeted);
+        return;
       }
-      rememberWelcomedChat(scope, agent, greeted);
+      followProviderName(scope, claimed);
+      if (!(await selectableAfterRefresh(session, claimed)))
+        throw new Error("The claimed agent isn't available yet.");
+      // A Bestie chosen or removed meanwhile is newer, and stays.
+      if (!unchanged()) throw new Error("The Bestie changed.");
+      // Not greeted yet, so its own DM asks for the greeting.
+      if (unclaimed) rememberFirstAgent(scope, claimed);
+      if (claimedChat) rememberWelcomedChat(scope, claimed, claimedChat);
+      await chooseDefaultAgent(session, scope, claimed);
+      // This agent keeps no receipt, so choosing it again asks again.
+      attempted.delete(id);
     })().catch(() => attempted.delete(id));
   }, [session, scope, community, agent, channel, welcome]);
 }

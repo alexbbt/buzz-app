@@ -855,6 +855,15 @@ describe("a first hosted agent", () => {
       await screen.findByRole("textbox", { name: "Message Fizz" }),
     ).toBeVisible();
     expect(f.enqueue).toHaveBeenCalledOnce();
+    expect(readView(f.scope, welcomed, null)).toBeNull();
+    // Choosing the agent that lost again asks the provider again.
+    cleanup();
+    f.choose(pollen);
+    f.mount();
+    await waitFor(() => expect(f.enqueue).toHaveBeenCalledTimes(2));
+    expect(
+      await screen.findByRole("textbox", { name: "Message Fizz" }),
+    ).toBeVisible();
   });
 
   it("ends on the claimed agent once it appears on a later inventory read, then stops", async () => {
