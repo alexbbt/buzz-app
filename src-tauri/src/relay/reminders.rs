@@ -26,10 +26,10 @@ fn text(value: &Value, max: usize) -> bool {
         .is_some_and(|s| s.encode_utf16().count() <= max)
 }
 
-/// A saved item's label: a stable id such as `reply`, never its display name.
+/// A saved item's label: a stable id such as `reply` or a UUID, never its display name.
 fn label(value: &Value) -> bool {
     value.as_str().is_some_and(|id| {
-        (1..=32).contains(&id.len())
+        (1..=64).contains(&id.len())
             && id
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
@@ -278,7 +278,7 @@ mod tests {
         assert!(validate_content(&json!({"note": "call", "status": "done"}), "done").is_ok());
         // Saved items carry a label id; older clients must still read them.
         assert!(validate_content(
-            &json!({"target": target(), "status": "pending", "label": "reply-later-2"}),
+            &json!({"target": target(), "status": "pending", "label": "0b8e2a3c-1d4f-4a5b-8c6d-7e8f9a0b1c2d"}),
             "pending"
         )
         .is_ok());
@@ -288,7 +288,7 @@ mod tests {
             json!({"target": target(), "status": "pending", "extra": 1}),
             json!({"target": target(), "status": "pending", "label": ""}),
             json!({"target": target(), "status": "pending", "label": "Reply later"}),
-            json!({"target": target(), "status": "pending", "label": "a".repeat(33)}),
+            json!({"target": target(), "status": "pending", "label": "a".repeat(65)}),
             json!({"target": target(), "status": "pending", "label": 1}),
             json!({"target": target(), "status": "done"}),
             json!({"note": "", "status": "pending"}),
