@@ -3484,7 +3484,20 @@ export function createUnread({
           if (dm === null) return [];
           if (dm) {
             await dm;
-            return ids;
+            // Only what the read covered: verified, and at or before its cut.
+            const cut = dmCut(channelId, rootId);
+            return ids.filter((id) => {
+              try {
+                const target = {
+                  kind: "message" as const,
+                  channelId,
+                  messageId: id,
+                };
+                return requireMessage(target, id).created_at <= cut;
+              } catch {
+                return false;
+              }
+            });
           }
           const read: string[] = [];
           for (const id of ids) {

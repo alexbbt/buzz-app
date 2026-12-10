@@ -178,21 +178,24 @@ function readyMutes(source: CarryoverSource, store: ActivityStore) {
  * asked again on every read. */
 const CARRY_BACKOFF_MS = 2000;
 const CARRY_BACKOFF_MAX_MS = 5 * 60_000;
-/** How long the move waits for evidence to become ready before carrying
- * what it shows. Until it settles every mark is held, so evidence that
- * cannot recover (a repair past its capacity stays stale until a manual
- * refresh) must not hold them for good. */
-const CARRY_EVIDENCE_WAIT_MS = 10 * 60_000;
+/** How many attempts in a row the move waits for evidence before carrying
+ * what it shows: with the backoff, about 13 minutes of attempts, counted
+ * as attempts so a sleep or an offline stretch counts once. Until it
+ * settles every mark is held, so evidence that cannot recover (a repair
+ * past its capacity stays stale until a manual refresh) must not hold them
+ * for good. */
+const CARRY_EVIDENCE_ATTEMPTS = 10;
 
 /** True when every mute and carry outcome is known and both are settled,
  * or when the move waits for a trigger (the roster, NIP-RS or the mutes).
  * False backs off: an outcome stayed unknown, or the repair ended without
- * sampling what the carryover needs. Once `waited` says evidence has been
- * unready for `CARRY_EVIDENCE_WAIT_MS`, it carries what evidence shows. */
+ * sampling what the carryover needs. Once `proceed` says evidence has been
+ * unready for `CARRY_EVIDENCE_ATTEMPTS` in a row, it carries what evidence
+ * shows. */
 async function move(
   source: CarryoverSource,
   store: ActivityStore,
-  waited: () => boolean,
+  proceed: (ready: boolean) => boolean,
 ) {
   await source.base.ensure().catch(() => {});
   const muted = readyMutes(source, store);
@@ -202,7 +205,7 @@ async function move(
     store.settleMutes();
   }
   if (!source.confirmed()) return true;
-  if (!evidenceReady(source, store) && !waited()) return false;
+  if (!proceed(evidenceReady(source, store))) return false;
   if (!(await settle(store, carryIntents(source, store)))) return false;
   store.settleCarryover();
   return true;
@@ -219,8 +222,10 @@ function carryBackoff(failures: number, random: () => number) {
 
 /** Runs the move once it can: the relay list has loaded, NIP-RS has
  * settled, sidebar mutes are known, a complete roster read has confirmed
- * membership, and the NIP-RS repair has sampled what it shows. Safe to call again on every trigger; it does nothing once done,
- * one run at a time, and waits out a backoff after a run that failed. */
+ * membership, and the NIP-RS repair has sampled what it shows (or has
+ * stayed unready for `CARRY_EVIDENCE_ATTEMPTS` attempts in a row). Safe to
+ * call again on every trigger; it does nothing once done, one run at a
+ * time, and waits out a backoff after a run that failed. */
 export function createCarryover(
   source: CarryoverSource,
   store: ActivityStore,
@@ -230,16 +235,16 @@ export function createCarryover(
   let failures = 0;
   let waiting: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
-  let unreadySince: number | undefined;
+  let unready = 0;
   const backoff = () => carryBackoff(failures++, random);
-  /** True once evidence has stayed unready for the whole wait. */
-  const waited = () => {
-    unreadySince ??= Date.now();
-    return Date.now() - unreadySince >= CARRY_EVIDENCE_WAIT_MS;
+  /** True when evidence is ready, or has stayed unready long enough. */
+  const proceed = (ready: boolean) => {
+    unready = ready ? 0 : unready + 1;
+    return ready || unready >= CARRY_EVIDENCE_ATTEMPTS;
   };
   async function attempt() {
     if (store.snapshot().carried || !readyMutes(source, store)) return;
-    if ((await move(source, store, waited)) || closed) return;
+    if ((await move(source, store, proceed)) || closed) return;
     waiting = setTimeout(() => {
       waiting = undefined;
       void carryover.run();

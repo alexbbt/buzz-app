@@ -367,14 +367,44 @@ test("evidence that stays stale holds the carryover only for the wait", async ()
     () => 1,
   );
   await carryover.run();
+  // Nine attempts over the backoff's first eight and a half minutes.
   await vi.advanceTimersByTimeAsync(9 * 60_000);
   expect(relay.writes()).toEqual([]);
   expect(store.snapshot().carried).toBe(false);
-  // After it, what evidence shows is carried, so marks are no longer held.
+  // After the tenth, what evidence shows is carried, so marks are no longer
+  // held.
   relay.write(applied(1));
   await vi.advanceTimersByTimeAsync(6 * 60_000);
   expect(relay.writes()).toHaveLength(1);
   expect(store.snapshot().carried).toBe(true);
+  carryover.dispose();
+});
+
+test("evidence ready on one attempt starts the wait over", async () => {
+  vi.useFakeTimers();
+  const { relay, store } = await loadedStore(rows);
+  const evidence: Record<string, Evidence> = { [DM]: { freshness: "stale" } };
+  const base = nipRs({ [CHANNEL]: true }, {}, { evidence });
+  for (let read = 0; read < 20; read++)
+    relay.read({ rows: [], totals: null, marker: "1.0" });
+  const carryover = createCarryover(
+    source(base, stored, new Set()),
+    store,
+    () => 1,
+  );
+  await carryover.run();
+  await vi.advanceTimersByTimeAsync(9 * 60_000);
+  // The tenth attempt finds evidence ready, but the write's outcome stays
+  // unknown (no answer), so it backs off.
+  delete evidence[DM];
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
+  const tried = relay.writes().length;
+  expect(tried).toBeGreaterThan(0);
+  // Stale again: the count starts over, so the next attempt carries nothing.
+  evidence[DM] = { freshness: "stale" };
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
+  expect(relay.writes()).toHaveLength(tried);
+  expect(store.snapshot().carried).toBe(false);
   carryover.dispose();
 });
 

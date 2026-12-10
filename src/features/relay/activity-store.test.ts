@@ -584,19 +584,25 @@ test("an unknown mark stays owed when a later one for its scope does not cover i
   const unknown = { status: "unknown", retryable: true } as const;
   // Reading one mention never stands in for another's, and a read never
   // stands in for a Mark as unread.
-  relay.write({ outcomes: [unknown, "applied", unknown, "applied"] });
-  relay.write({ outcomes: ["applied", "applied"] });
+  // An older catch-up never moves a newer one back, so that stays owed too.
+  relay.write({
+    outcomes: [unknown, "applied", unknown, "applied", unknown, "applied"],
+  });
+  relay.write({ outcomes: ["applied", "applied", "applied"] });
   await store.send([
     { type: "mark_read", target, messageId: hex("a") },
     { type: "mark_read", target, messageId: hex("b") },
     { type: "mark_unread", target: { channelId: DM } },
     { type: "mark_read", target: { channelId: DM }, messageId: hex("c") },
+    { type: "mark_through", target, messageId: hex("d") },
+    { type: "mark_through", target, messageId: hex("e") },
   ]);
   await vi.waitFor(() => expect(relay.writes()).toHaveLength(2));
   expect(relay.writes()[1]?.body).toMatchObject({
     intents: [
       { type: "mark_read", message_id: hex("a") },
       { type: "mark_unread", target: { channel_id: DM } },
+      { type: "mark_through", message_id: hex("d") },
     ],
   });
 });
@@ -670,6 +676,31 @@ test("a live message that lands during a read stays applied after it", async () 
   reads.release();
   await answered;
   expect(store.snapshot().rows.get(`channel:${CHANNEL}`)?.unread).toBe(false);
+  // A different message from the same second is not in that answer.
+  relay.read({
+    rows: [
+      {
+        ...conversationRow(CHANNEL, { unread: false }),
+        preview: { id: hex("1"), pubkey: OTHER, created_at: 1796743100 },
+      },
+    ],
+    totals: null,
+    marker: "103.0",
+  });
+  const tied = store.sync();
+  await vi.waitFor(() => expect(reads.waiting()).toBe(true));
+  store.observe({
+    channelId: CHANNEL,
+    id: hex("2"),
+    pubkey: OTHER,
+    createdAt: 1796743100,
+    broadcast: false,
+    agents: false,
+    own: false,
+  });
+  reads.release();
+  await tied;
+  expect(store.snapshot().rows.get(`channel:${CHANNEL}`)?.unread).toBe(true);
 });
 
 test("Clear cache forgets the saved list but keeps the carryover and mute flags", async () => {

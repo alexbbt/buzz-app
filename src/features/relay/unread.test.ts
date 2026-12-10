@@ -4997,9 +4997,10 @@ it("a DM reading lease reports nothing read for a message it never retained", as
   expect(await lease.catchUp(missing.id)).toBe(false);
   expect(await lease.observe([missing.id])).toEqual([]);
   expect(h.journal()?.state.frontiers.dm).toBeUndefined();
-  // A retained one still reads.
-  expect(await lease.catchUp(shown.id)).toBe(true);
+  // A retained one still reads, and only it is reported.
+  expect(await lease.observe([shown.id, missing.id])).toEqual([shown.id]);
   expect(h.journal()?.state.frontiers.dm).toBe(20);
+  expect(await lease.catchUp(shown.id)).toBe(true);
   lease.dispose();
 });
 

@@ -123,6 +123,13 @@ export type LiveActivityMessage = Readonly<{
   own: boolean;
 }>;
 
+/** The relay's row already reflects this message: its preview is the
+ * message, or newer. Seconds tie between different messages, so a tie
+ * counts as not included. */
+const includes = (row: ActivityRow, message: LiveActivityMessage) =>
+  !!row.preview &&
+  (row.preview.id === message.id || row.preview.createdAt > message.createdAt);
+
 /** A live message as applied, with when it arrived (seconds). */
 type LiveSeen = Readonly<{ message: LiveActivityMessage; at: number }>;
 
@@ -222,9 +229,8 @@ class ActivityList {
 
   /** Your own post moves your read position to it; anyone else's makes an
    * unmuted row unread. True when a listed row changed. `replay` re-applies
-   * one seen while a read was in flight, leaving a row whose returned
-   * preview is already at or past it: the relay's answer includes it, and
-   * any read of it since. */
+   * one seen while a read was in flight, leaving a row the relay's answer
+   * already includes it in, and any read of it since. */
   observe(message: LiveActivityMessage, at: number, replay = false) {
     const thread =
       !!message.rootId &&
@@ -245,8 +251,7 @@ class ActivityList {
   ) {
     const row = key ? this.rows.get(key) : undefined;
     if (!row) return false;
-    if (replay && (row.preview?.createdAt ?? -1) >= message.createdAt)
-      return false;
+    if (replay && includes(row, message)) return false;
     const { id, pubkey, createdAt } = message;
     const unread = !message.own && (row.unread || !row.muted);
     this.put({ ...row, at, preview: { id, pubkey, createdAt }, unread }, true);
@@ -281,19 +286,20 @@ function retryDelay(error: unknown, failures: number, random: () => number) {
 const scopeKey = (intent: ReadIntent) =>
   `${intent.target.channelId}/${intent.target.rootId ?? ""}`;
 
-/** `later` makes `earlier` moot: same scope, and either it moves the
- * scope's read position (a catch-up, which is at the live bottom and so at
- * or past anything shown before it, or a Mark as unread), or it reads the
- * same mention again. A read of one mention never stands in for another's, and a
- * read never stands in for a Mark as unread. */
+/** Resending `earlier` after `later` would undo it, per the contract's
+ * intent rules: a read position only moves forward, `mark_unread` only
+ * back. So only an unread and a read cross: a catch-up clears an earlier
+ * Mark as unread, and a Mark as unread undoes an earlier catch-up, or an
+ * earlier mention read when it unreads from a message. Anything else lands
+ * the same in either order (an older catch-up never moves a newer one back),
+ * so it stays owed. */
 function covers(later: ReadIntent, earlier: ReadIntent) {
   if (scopeKey(later) !== scopeKey(earlier)) return false;
-  if (later.type === "mark_through" || later.type === "mark_unread")
-    return true;
+  if (later.type === "mark_through") return earlier.type === "mark_unread";
+  if (later.type !== "mark_unread") return false;
   return (
-    later.type === "mark_read" &&
-    earlier.type === "mark_read" &&
-    later.messageId === earlier.messageId
+    earlier.type === "mark_through" ||
+    (earlier.type === "mark_read" && later.messageId !== undefined)
   );
 }
 
@@ -303,16 +309,17 @@ function replaced(
   intents: readonly ReadIntent[],
   outcomes: readonly IntentOutcome[],
 ) {
-  const applied = intents.filter((_, index) => outcomes[index] === "applied");
-  return new Set(
-    intents.filter(
-      (intent, index) =>
-        outcomes[index] === "unknown" &&
-        applied.some(
-          (later) => intents.indexOf(later) > index && covers(later, intent),
-        ),
-    ),
-  );
+  const gone = new Set<ReadIntent>();
+  intents.forEach((earlier, index) => {
+    if (outcomes[index] !== "unknown") return;
+    const later = intents.slice(index + 1);
+    const moot = later.some(
+      (intent, offset) =>
+        outcomes[index + 1 + offset] === "applied" && covers(intent, earlier),
+    );
+    if (moot) gone.add(earlier);
+  });
+  return gone;
 }
 
 /** Marks from `send` the relay has not answered yet: held until the
@@ -381,8 +388,9 @@ export class ActivityStore {
   private carried: boolean;
   private mutesMoved: boolean;
   private pending: PendingMarks;
-  /** Unknown outcomes owed a retry with the same operands before anything
-   * later for their scope. */
+  /** Unknown outcomes owed a retry with the same operands, before anything
+   * sent later; a later mark that covers one (an unread and a read that
+   * cross) drops it instead. */
   private owed: ReadIntent[] = [];
   private failures = 0;
   private retryAt = 0;
