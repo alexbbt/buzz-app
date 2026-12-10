@@ -220,6 +220,16 @@ function carryBackoff(failures: number, random: () => number) {
   );
 }
 
+/** Whether the move may go on: true when evidence is ready, or has stayed
+ * unready for `CARRY_EVIDENCE_ATTEMPTS` attempts in a row. */
+function evidenceWait() {
+  let unready = 0;
+  return (ready: boolean) => {
+    unready = ready ? 0 : unready + 1;
+    return ready || unready >= CARRY_EVIDENCE_ATTEMPTS;
+  };
+}
+
 /** Runs the move once it can: the relay list has loaded, NIP-RS has
  * settled, sidebar mutes are known, a complete roster read has confirmed
  * membership, and the NIP-RS repair has sampled what it shows (or has
@@ -235,13 +245,8 @@ export function createCarryover(
   let failures = 0;
   let waiting: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
-  let unready = 0;
+  const proceed = evidenceWait();
   const backoff = () => carryBackoff(failures++, random);
-  /** True when evidence is ready, or has stayed unready long enough. */
-  const proceed = (ready: boolean) => {
-    unready = ready ? 0 : unready + 1;
-    return ready || unready >= CARRY_EVIDENCE_ATTEMPTS;
-  };
   async function attempt() {
     if (store.snapshot().carried || !readyMutes(source, store)) return;
     if ((await move(source, store, proceed)) || closed) return;

@@ -3085,6 +3085,22 @@ export function createUnread({
    * message or a reply in another thread): one frontier cannot skip that
    * message, so the thread's later replies stay unread too. Per-message unread
    * intent never stops it, since an advance leaves that message unread. */
+  /** The `ids` a DM read covered: verified, and at or before its cut. */
+  function dmCovered(
+    channelId: string,
+    rootId: string | undefined,
+    ids: readonly string[],
+  ) {
+    const cut = dmCut(channelId, rootId);
+    return ids.filter((id) => {
+      try {
+        const target = { kind: "message" as const, channelId, messageId: id };
+        return requireMessage(target, id).created_at <= cut;
+      } catch {
+        return false;
+      }
+    });
+  }
   function dmCut(channelId: string, rootId: string | undefined) {
     indexEvidence();
     const rows = byChannel.get(channelId) ?? [];
@@ -3484,20 +3500,7 @@ export function createUnread({
           if (dm === null) return [];
           if (dm) {
             await dm;
-            // Only what the read covered: verified, and at or before its cut.
-            const cut = dmCut(channelId, rootId);
-            return ids.filter((id) => {
-              try {
-                const target = {
-                  kind: "message" as const,
-                  channelId,
-                  messageId: id,
-                };
-                return requireMessage(target, id).created_at <= cut;
-              } catch {
-                return false;
-              }
-            });
+            return dmCovered(channelId, rootId, ids);
           }
           const read: string[] = [];
           for (const id of ids) {

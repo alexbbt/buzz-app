@@ -607,26 +607,40 @@ test("an unknown mark stays owed when a later one for its scope does not cover i
   });
 });
 
+/** A message from someone else in CHANNEL, sent at `createdAt`. */
+const live = (id: string, createdAt: number) => ({
+  channelId: CHANNEL,
+  id,
+  pubkey: OTHER,
+  createdAt,
+  broadcast: false,
+  agents: false,
+  own: false,
+});
+
+/** CHANNEL's row as the relay answers it: read, with this preview. */
+const readRow = (id: string, createdAt: number) => ({
+  ...conversationRow(CHANNEL, { unread: false }),
+  preview: { id, pubkey: OTHER, created_at: createdAt },
+});
+
 test("a live message that lands during a read stays applied after it", async () => {
   const { relay, store, storage } = loaded([
     conversationRow(CHANNEL, { unread: false }),
   ]);
   const reads = holdReads(relay);
+  const unread = () => store.snapshot().rows.get(`channel:${CHANNEL}`)?.unread;
+  /** Reads, with `message` arriving while the read is in flight. */
+  const during = async (message: ReturnType<typeof live>) => {
+    const reading = store.sync();
+    await vi.waitFor(() => expect(reads.waiting()).toBe(true));
+    store.observe(message);
+    reads.release();
+    await reading;
+  };
   // The first page was read before the message arrived.
-  const reading = store.sync();
-  await vi.waitFor(() => expect(reads.waiting()).toBe(true));
-  store.observe({
-    channelId: CHANNEL,
-    id: hex("c"),
-    pubkey: OTHER,
-    createdAt: 1796742900,
-    broadcast: false,
-    agents: false,
-    own: false,
-  });
-  reads.release();
-  await reading;
-  expect(store.snapshot().rows.get(`channel:${CHANNEL}`)?.unread).toBe(true);
+  await during(live(hex("c"), 1796742900));
+  expect(unread()).toBe(true);
   expect(storage.value).toMatchObject({
     rows: [expect.objectContaining({ unread: true })],
   });
@@ -636,71 +650,25 @@ test("a live message that lands during a read stays applied after it", async () 
     totals: null,
     marker: "101.0",
   });
-  const since = store.sync();
-  await vi.waitFor(() => expect(reads.waiting()).toBe(true));
-  store.observe({
-    channelId: CHANNEL,
-    id: hex("e"),
-    pubkey: OTHER,
-    createdAt: 1796742950,
-    broadcast: false,
-    agents: false,
-    own: false,
-  });
-  reads.release();
-  await since;
-  expect(store.snapshot().rows.get(`channel:${CHANNEL}`)?.unread).toBe(true);
+  await during(live(hex("e"), 1796742950));
+  expect(unread()).toBe(true);
   // A read whose row already shows the message, read since (on another
   // device), keeps the relay's answer.
   relay.read({
-    rows: [
-      {
-        ...conversationRow(CHANNEL, { unread: false }),
-        preview: { id: hex("f"), pubkey: OTHER, created_at: 1796743000 },
-      },
-    ],
+    rows: [readRow(hex("f"), 1796743000)],
     totals: null,
     marker: "102.0",
   });
-  const answered = store.sync();
-  await vi.waitFor(() => expect(reads.waiting()).toBe(true));
-  store.observe({
-    channelId: CHANNEL,
-    id: hex("f"),
-    pubkey: OTHER,
-    createdAt: 1796743000,
-    broadcast: false,
-    agents: false,
-    own: false,
-  });
-  reads.release();
-  await answered;
-  expect(store.snapshot().rows.get(`channel:${CHANNEL}`)?.unread).toBe(false);
+  await during(live(hex("f"), 1796743000));
+  expect(unread()).toBe(false);
   // A different message from the same second is not in that answer.
   relay.read({
-    rows: [
-      {
-        ...conversationRow(CHANNEL, { unread: false }),
-        preview: { id: hex("1"), pubkey: OTHER, created_at: 1796743100 },
-      },
-    ],
+    rows: [readRow(hex("1"), 1796743100)],
     totals: null,
     marker: "103.0",
   });
-  const tied = store.sync();
-  await vi.waitFor(() => expect(reads.waiting()).toBe(true));
-  store.observe({
-    channelId: CHANNEL,
-    id: hex("2"),
-    pubkey: OTHER,
-    createdAt: 1796743100,
-    broadcast: false,
-    agents: false,
-    own: false,
-  });
-  reads.release();
-  await tied;
-  expect(store.snapshot().rows.get(`channel:${CHANNEL}`)?.unread).toBe(true);
+  await during(live(hex("2"), 1796743100));
+  expect(unread()).toBe(true);
 });
 
 test("Clear cache forgets the saved list but keeps the carryover and mute flags", async () => {
