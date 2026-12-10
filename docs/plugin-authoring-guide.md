@@ -85,13 +85,14 @@ Each line is the main call. Read the types for every field.
 | `settingsCards` | A Settings destination | `ctx.settingsCards.register({ id, title, component })`. The host supplies navigation and the column, not a heading. |
 | `accountActions` | An account menu entry | `ctx.accountActions.register({ id, title, component })` |
 | `sidebarSections` (optional) | A sidebar card, below | `registerCard({ id, title, component, icon?, actions?, header? })`, or `register({ version: 1, id, title, icon, rows, select })` for a card of rows |
-| `conversation` | Composer and message UI | `registerAccessory`, `registerMessage` (with `ownsSurface: true`, a renderer that draws the whole message gets no bubble padding or fill; the host keeps the row's author, time and actions, and puts the bubble back when the renderer fails. Default false; older hosts ignore it; separately, a message carries `messageData`, the JSON string of its current event's one `message-data` tag, for structured cards; like the text, it is whatever the author signed, so parse it defensively. An edit signed by a different key than the original, such as an agent owner's, carries no `messageData`, so the message's `signerId ?? authorId` is always the key that signed it), `registerMessageAction` (optional `group`: `primary`, `share` or the default `more`, and `order`, place it in the message menu; `placement: "toolbar"` adds a hover-toolbar button, and `placement: "open"` makes the action what a tap on a one-line thread title row does instead of opening the thread, while Reply and the reply count still open it. On other rows, such as the title in full in its thread or a reply, an `open` action shows only at its `openFallback`: `toolbar` or `menuItem`. Check `conversation.messageOpenActions === true` first; older hosts list an `open` action in the menu), `registerLink` (props `{ url, written, messageId?, interactive, dismiss? }`; `written` is `"bare"`, `"angle"` or `"labeled"`, and `"angle"` means no preview), `registerLinkPreview` (props include `dismiss?`, present only when the viewer may edit the message; it rewrites that link to `<url>`. With `drafts: true` the card also previews a link in the composer before it's sent, where `messageId` is absent and `dismiss` rewrites the draft; without it the card waits for the sent message, and the draft shows no card for that link. A link-preview renderer that needs setup first adds `status()`, `subscribe(listener)` and `settings`, its Settings card id; while `status()` is `"needs-setup"` the host draws a card that opens that Settings card), `registerSendGate`, and host components under `ctx.conversation.ui` (Markdown, MessageBody for a message's body without its row, with an optional `lines` clamp, DocumentEditor, ImageViewer, MembersDialog, Workspace) |
+| `conversation` | Composer and message UI | `registerAccessory`, `registerMessage` (with `ownsSurface: true`, a renderer that draws the whole message gets no bubble padding or fill; the host keeps the row's author, time and actions, and puts the bubble back when the renderer fails. Default false; older hosts ignore it; separately, a message carries `messageData`, the JSON string of its current event's one `message-data` tag, for structured cards; like the text, it is whatever the author signed, so parse it defensively. An edit signed by a different key than the original, such as an agent owner's, carries no `messageData`, so the message's `signerId ?? authorId` is always the key that signed it), `registerMessageAction` (optional `group`: `primary`, `share` or the default `more`, and `order`, place it in the message menu; `placement: "toolbar"` adds a hover-toolbar button, and `placement: "open"` makes the action what a tap on a one-line thread title row does instead of opening the thread, while Reply and the reply count still open it. On other rows, such as the title in full in its thread or a reply, an `open` action shows only at its `openFallback`: `toolbar` or `menuItem`. Check `conversation.messageOpenActions === true` first; older hosts list an `open` action in the menu), `registerLink` (props `{ url, written, messageId?, interactive, dismiss? }`; `written` is `"bare"`, `"angle"` or `"labeled"`, and `"angle"` means no preview), `registerLinkPreview` (props include `dismiss?`, present only when the viewer may edit the message; it rewrites that link to `<url>`, or a labeled one to `[label](<url>)`, which gets no card either, and `report?(content)`, where a card says it is `"loading"`, `"found"` or `"empty"`; the host hides empty cards beside one that found something and keeps only the first when all are empty, and a card that never reports counts as found. A message previews only the first five links a renderer claims, and the rest stay plain links. With `drafts: true` the card also previews a link in the composer before it's sent, where `messageId` is absent and `dismiss` rewrites the draft; without it the card waits for the sent message, and the draft shows no card for that link. A link-preview renderer that needs setup first adds `status()`, `subscribe(listener)` and `settings`, its Settings card id; while `status()` is `"needs-setup"` the host draws a card that opens that Settings card), `registerSendGate`, `registerDetailsPolicy` (see [Open details messages](#open-details-messages)), and host components under `ctx.conversation.ui` (Markdown, MessageBody for a message's body without its row, with an optional `lines` clamp, DocumentEditor, ImageViewer, MembersDialog, Workspace) |
 | `agents` | Agent tools and instructions | `ctx.agents.addTool({ name, description, inputSchema, call })`; `addInstructions({ id, text })`; `wake`; `registerAvatarSource({ id, title, icon, image, component })` adds an avatar picker tab: the component calls `choose(seed)` and the host draws that seed once with `image(seed)` for the preview and Save (see `AgentAvatarSource`); hooks need `host.agentHooks` |
 | `shortcuts` | Key bindings | `ctx.shortcuts.register({ id, title, binding, run })` |
+| `shortcuts` | Observe ordinary Reload Buzz from any screen | `ctx.shortcuts.onReload?.(listener)` in `apply`, below. Older hosts lack it. |
 | `navigation` | Open a destination | `await ctx.navigation.open({ version: 1, kind: "plugin", pluginId, pageId? })` |
 | `notifications` | OS notifications or a macOS Dock count | `ctx.notifications.register({ id, label }).submit({ sourceKey, target, title?, body? })`; `ctx.notifications.dockBadge({ id, count, subscribe, order? })` lets one plugin owner contribute a positive attention count; competing external owners leave the host dot in place. |
 | `decisions` | Typed judgments about text | `await ctx.decisions.decide({ state, questions, community })`. It never rejects. |
-| `speech` | Speech to text | `ctx.speech.listen({ community, onText, onPause?, onEnd, onError? })` returns `{ stop, cancel }`; failures arrive on `onError`. To be a provider, `ctx.speech.registerProvider(...)`, below. |
+| `speech` | Speech to text | `ctx.speech.listen({ community, delay?, onText, onPause?, onEnd, onError? })` returns `{ stop, cancel }`; failures arrive on `onError`. `delay` (`minimal`, `low`, `medium`, `high` or `xhigh`) lets the model wait longer for more speech before it writes a word, for more accurate dictation. To be a provider, `ctx.speech.registerProvider(...)`, below. |
 | `browser` | An embedded website (macOS) | `ctx.browser.View` inside a panel |
 | `pluginInstaller` (optional) | Inspect one installed plugin package digest | `ctx.reflect.get("pluginInstaller")?.getInstallationArtifactHash?.(id)` |
 | `conversationFocus` (optional, preview) | The conversation the owner has in view, including a chat or thread in a Channels side tab, and opening a chat beside it | `ctx.reflect.get("conversationFocus")?.snapshot()` gives `{ scope, channelId, threadId?, pane: "main" \| "side" }`, or `undefined` while no conversation is on screen; `subscribe(listener)` tells you when it changes. The side tab counts while the owner works in the side pane. A page's tab from `ctx.conversation.ui.Tabs`, such as a chat or thread opened in Activity, counts as a side tab while it is selected and visible, if the page passes its `navigation` to `Tabs`; `threadId` is the thread's root. `openInSide({ scope, channelId })` opens or selects that chat's side tab and returns `false` when Channels isn't showing a conversation in that community. Fall back to `navigation`'s entry when the service is missing. |
@@ -129,6 +130,10 @@ if (typeof ctx.notifications?.dockBadge === "function") {
 ```
 
 Agent tool names match `/^[a-z][a-z0-9_]{0,63}$/` and are unique across plugins; prefix them with your plugin. Changing a tool's name, description or schema restarts some agent sessions. `addInstructions` text is sent on every turn, so keep it short.
+
+Use `ctx.agents.registerMentionContext?.({ id, note })` to add a private note when an owner’s signed mention starts a turn at a channel root. `note({ agent, communityOrigin, channel, event })` reads local state and returns text or `undefined` synchronously. Buzz calls it after admission when the harness takes the turn’s notes. It caps the combined startup notes at 2,000 characters. Match the exact agent, community, channel, and `event.id`. Keep the callback free of I/O and side effects.
+
+An in-memory Retry can read the startup note if the harness never took it or returned it because the prompt did not start. Buzz does not save startup notes, so a turn resumed after a reload has no startup note, even if the reload interrupted it before the harness took the notes. Replies and turns that land in an existing thread skip the hook. Solo chats, DMs, system channels, and channels with an unconfirmed roster or an unknown type also skip it.
 
 In a Solo region, check `ctx.soloNavigation.independentWorkspaces === true`
 before registering a source without `composeWorkspaces: true` when you want
@@ -204,7 +209,35 @@ confirm the target.
 
 For `ctx.agents.ui.Transcript`, give each turn a unique `turnId` that stays the same across reads. Return a new turn when it changes. Leave previously returned turns and their items untouched.
 
-A contributed page can opt into handling **Reload Buzz** (`⌘R` / `Ctrl+R`, or the user's rebound shortcut) while it is the visible, uncovered page by registering a synchronous handler on its `navigation` prop inside an effect (check `navigation?.onReload` for older hosts): `useEffect(() => navigation?.onReload?.(() => { refresh(); return true; }), [navigation])`. Return `true` synchronously to consume the reload and handle async refresh work yourself; return `false` to fall back to Buzz's ordinary community reload. The handler unregisters automatically when the page navigates away, its plugin disables or reloads, or its `navigation.forSession(...)` binding changes; still return the unregister function from `useEffect` cleanup. Pages covered by Settings, another modal, or a focused or covering companion panel stay suspended until uncovered (modeless dialogs leave the page eligible). **Reload Buzz and restart agents** (`⌘⇧R` / `Ctrl+Shift+R`) is unchanged.
+To refresh plugin-owned data whenever the owner chooses ordinary **Reload Buzz**,
+declare `"shortcuts"` in `inject` and register once during `apply`, not in a page:
+
+```js
+export const inject = ["shortcuts"];
+export function apply(ctx) {
+  ctx.shortcuts.onReload?.(async () => {
+    await refreshData();
+  });
+}
+```
+
+`onReload?(listener: () => void | Promise<void>): () => void` observes the accepted
+command from any screen, even when none of the plugin's pages has ever opened.
+It follows **Reload Buzz**'s current binding, not a particular key. Each listener
+runs once, without arguments, after normal synchronous reload dispatch, whether
+a page handled the reload or Buzz reloaded communities. Buzz does not await
+listeners; return values cannot consume the command, and a throw or rejection
+is logged without stopping other listeners. Keep synchronous work short.
+The notification means the command was accepted, not that community
+reconnection has completed or its data is fresh. Another command can notify
+the same listener while its previous asynchronous work is still pending.
+The returned cleanup is idempotent. Registrations and queued callbacks are
+revoked when their Cordis scope ends or their plugin becomes inactive, including
+disable, replacement, or failed activation. Feature-detect the method as above
+to keep the plugin usable on older hosts. It does not observe **Reload Buzz and
+restart agents**, page refreshes, or background community reconnects.
+
+A contributed page can separately opt into handling **Reload Buzz** (`⌘R` / `Ctrl+R`, or the user's rebound shortcut) while it is the visible, uncovered page by registering a synchronous handler on its `navigation` prop inside an effect (check `navigation?.onReload` for older hosts): `useEffect(() => navigation?.onReload?.(() => { refresh(); return true; }), [navigation])`. Return `true` synchronously to consume the reload and handle async refresh work yourself; return `false` to fall back to Buzz's ordinary community reload. The handler unregisters automatically when the page navigates away, its plugin disables or reloads, or its `navigation.forSession(...)` binding changes; still return the unregister function from `useEffect` cleanup. Pages covered by Settings, another modal, or a focused or covering companion panel stay suspended until uncovered (modeless dialogs leave the page eligible). **Reload Buzz and restart agents** (`⌘⇧R` / `Ctrl+Shift+R`) is unchanged. If a plugin uses both APIs, keep the page's contextual work distinct from its app-wide refresh to avoid doing the same work twice.
 
 ### Search supplements
 
@@ -334,14 +367,15 @@ connect, Settings? })` adds it to Settings > Speech to text, and the user
 chooses it there. Builderlab is the default; audio never goes to a provider
 the user didn't choose.
 
-`connect({ offer, community?, maxSeconds?, timeoutMs }, { signal })` gets the
-host's SDP offer and resolves with `{ outcome: "answered", sdp, maxSeconds? }`,
-an OpenAI Realtime transcription session's SDP answer, or `{ outcome: "failed",
-reason }`. The session must send Realtime transcription events (`…delta`,
-`…completed`, `input_audio_buffer.committed`) and leave turn detection off: the
-host commits the audio at each pause and at the end. `status()` reports
-`ready`, `checking`, `unconfirmed` or `needs-setup`, and `Settings` is its
-sign-in or setup UI.
+`connect({ offer, community?, maxSeconds?, delay?, timeoutMs }, { signal })`
+gets the host's SDP offer and resolves with `{ outcome: "answered", sdp,
+maxSeconds? }`, an OpenAI Realtime transcription session's SDP answer, or
+`{ outcome: "failed", reason }`. The session must send Realtime transcription
+events (`…delta`, `…completed`, `input_audio_buffer.committed`) and leave turn
+detection off: the host commits the audio at each pause and at the end. Use
+`delay` as the session's transcription delay if the model has one; otherwise
+ignore it. `status()` reports `ready`, `checking`, `unconfirmed` or
+`needs-setup`, and `Settings` is its sign-in or setup UI.
 
 ## Add custom emoji without replacing an entry
 
@@ -361,6 +395,27 @@ This guard applies to the viewer's own set in the current session. Checks for
 built-in and other members' names are advisory. Concurrent writers in other
 sessions or devices can still race. The ordinary two-argument `add` retains
 its existing replacement behavior.
+
+## Create a channel from a section or template
+
+Check `session.channelCreation.supportsSectionAndTemplate === true` before
+passing `section` or `template` to `session.channelCreation.create(input)`.
+Older hosts omit the marker and would ignore both fields.
+
+- `section` is a sidebar section's id or name, from
+  `session.sidebarPreferences`. The channel is filed there.
+- `template` is a channel template's id or name, from
+  `session.channelCreation.templates()`, which lists `{ id, name }` as a frozen snapshot; `session.channelCreation.subscribeTemplates(listener)` calls back when it changes.
+- A section alone applies its default template, as New channel does in that
+  section. A template alone applies that template outside any section. Both
+  file the channel in the section with the chosen template.
+
+Ids match first, then trimmed names, ignoring case. Don't pass `setup` with
+either field. Identical concurrent calls share one create. Before anything is
+written, `create` rejects with `code` `section_not_found`,
+`section_ambiguous`, `template_not_found` or `template_ambiguous`. A rejection
+without a code, such as sections that couldn't load, may succeed on retry.
+Visibility and lifetime (`ttlSeconds`) apply as usual.
 
 ## Migration writes
 
@@ -507,6 +562,36 @@ for inputs and label bounds. Empty output keeps “New chat”; failed or invali
 output also shows a notice. Labels grant no destination or parent authority.
 The full path is readable in Chat settings, including when the title is clipped.
 Channel panels can use `panels.useTabTitle`.
+
+## Open details messages
+
+`ctx.conversation.registerDetailsPolicy({ id, title, opensByDefault })` opens
+longer (details) messages in full where they first show, instead of their
+brief with Show more. Conversation contributions are in the **Expect
+breakage** tier (see [Plugins](plugins.md)), so this contract may change.
+
+- `opensByDefault(message, { conversationKind, isLatest })` answers `true` to
+  open the message. Any other answer leaves it to Buzz, and so does a throw,
+  which Buzz logs once per policy. A policy can't collapse a message.
+  `message` is a frozen copy.
+- Any one policy that answers `true` opens it, whatever the order plugins
+  activated in.
+- Once opened, it stays open as newer messages arrive, also after the list
+  scrolls it away and back. The reader's own Show more or Show less always
+  wins. Disabling the plugin doesn't fold messages it already opened; they
+  stay open until the reader folds them or the list unmounts them.
+- `conversationKind` is `"solo"`, `"dm"` or `"channel"`. Buzz asks only once
+  it knows the conversation's kind, so messages shown before then wait. `isLatest` is the last public message in the
+  view, a channel's or a thread's (in a thread without replies, the root), not
+  the latest details message.
+- Buzz asks in channel timelines and threads, including DMs and Solo chats. It
+  doesn't ask where a message shows outside a conversation, such as search
+  results, activity, huddles or media review, so details messages there keep
+  their brief.
+- Buzz asks on each render until a policy opens the message, so answer at
+  once.
+- There is no plugin storage API. To let people turn your policy on or off,
+  keep the choice in `localStorage` and offer it on a `settingsCards` card.
 
 ## Embedded New chat
 

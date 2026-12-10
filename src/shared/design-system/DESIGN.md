@@ -34,9 +34,11 @@ and token in both themes.
 | A modal task | `Dialog`; `AlertDialog` for a confirmation. Put the explanation in `description` and Cancel before the action |
 | Actions from a trigger | `Menu`; `tone="danger"` for destructive items; `MenuSection` for groups that may be empty, which draws the dividers itself |
 | A short form or supporting content | `Popover` |
+| Capacity in use | `Meter` |
 | A form value | `Select`; `Combobox` when it needs search |
 | A hint on a control | `Tooltip`, or `title` on `Button`/`IconButton` |
 | A preview of an object | `PreviewCard` |
+| A row of items that scrolls sideways | `ScrollRow`; it snaps, drags and keeps the next item peeking past the edge |
 | An introduction that opens on its own, such as a tour | Ask the `tours` service for a turn; see [Introductions](#introductions) |
 | A one-time tip about a control | `EducationHint`: `PreviewCard tone="inverse"`; using the feature marks it seen |
 | A settled empty or setup state | `EmptyState` with the next action |

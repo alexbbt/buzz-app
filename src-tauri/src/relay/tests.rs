@@ -1,4 +1,5 @@
 use super::*;
+use buzz_agent_controller::ARTIFACT_CONTENT_BYTES;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 
@@ -1967,14 +1968,28 @@ async fn sidebar_decoder_loads_four_populated_bounded_coordinates() {
 
 #[test]
 fn js_signs_emoji_sets_but_never_blossom_tokens() {
-    let template = |kind| EventTemplate {
+    let emoji_set = EventTemplate {
+        kind: 30030,
+        created_at: 1,
+        content: String::new(),
+        tags: vec![
+            vec!["d".into(), "buzz:custom-emoji".into()],
+            vec![
+                "emoji".into(),
+                "party".into(),
+                "https://relay.test/media/party.png".into(),
+            ],
+        ],
+    };
+    let blossom_shaped = |kind| EventTemplate {
         kind,
         created_at: 1,
         content: "Upload attachment".into(),
         tags: vec![vec!["t".into(), "upload".into()]],
     };
-    assert!(validate_event("https://relay.test", &template(30030)).is_ok());
-    assert!(validate_event("https://relay.test", &template(24242)).is_err());
+    assert!(validate_event("https://relay.test", &emoji_set).is_ok());
+    assert!(validate_event("https://relay.test", &blossom_shaped(30030)).is_err());
+    assert!(validate_event("https://relay.test", &blossom_shaped(24242)).is_err());
 }
 
 /// Answers each request with `status` for `.thumb.webp` and the JPEG
@@ -4545,6 +4560,18 @@ async fn snapshot_media_read_preserves_auth_and_enforces_the_tighter_file_cap() 
     }
 }
 
+#[test]
+fn artifact_limits_mirror_the_shared_policy() {
+    let policy = include_str!("../../../src/features/relay/artifact-event-limits.ts");
+    assert_eq!(ARTIFACT_CONTENT_BYTES, 256 * 1024);
+    assert!(policy.contains("export const ARTIFACT_RELAY_CONTENT_BYTES = 256 * 1024;"));
+    assert_eq!(ARTIFACT_MAX_EVENT_BYTES, 512 * 1024 - 16);
+    assert!(policy.contains("export const ARTIFACT_MAX_FRAME_BYTES = 512 * 1024;"));
+    assert!(
+        policy.contains("export const ARTIFACT_MAX_EVENT_BYTES = ARTIFACT_MAX_FRAME_BYTES - 16;")
+    );
+}
+
 #[tokio::test]
 async fn artifact_signing_through_ipc_admits_a_maximum_config_event_and_bounds_the_full_event() {
     use tauri::test::{get_ipc_response, mock_builder, INVOKE_KEY};
@@ -4598,6 +4625,12 @@ async fn artifact_signing_through_ipc_admits_a_maximum_config_event_and_bounds_t
         tags: tags.clone(),
         content: content.clone(),
     };
+    let mut doc = event(45010, &vec![]);
+    doc.content = "x".repeat(ARTIFACT_CONTENT_BYTES);
+    assert!(sign(&doc).is_ok());
+    doc.content.push('x');
+    assert!(sign(&doc).is_err());
+
     let largest = event(45010, &tags);
     let signed = sign(&largest).unwrap();
     verify(&signed);

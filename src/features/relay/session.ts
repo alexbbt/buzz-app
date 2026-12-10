@@ -24,6 +24,11 @@ import {
 } from "../channel-templates/model";
 import { projectTemplateId, templateEntry } from "../solo/workspace";
 import { createChannelKit } from "../channel-templates/capability";
+import { channelTemplates } from "../channel-templates/local";
+import {
+  namedSetup,
+  type ChannelCreationNames,
+} from "../channel-templates/named";
 import {
   createChannelSetup,
   setupWork,
@@ -170,6 +175,7 @@ import {
   type RecoveryStatus,
 } from "./recovery";
 import { createReminders } from "./reminders";
+import { createScheduledSends, deviceScheduledSends } from "./scheduled-sends";
 import {
   ARTIFACT_REVISION_KIND,
   ARTIFACT_SYNC_MAX_VIEWS,
@@ -1064,6 +1070,8 @@ export function createRelaySession(
       throw new DOMException("Stale Inbox read", "AbortError");
     typing.accept(visible);
     if (closed || epoch !== accessEpoch) return [];
+    const typingOnly =
+      events.length > 0 && events.every((event) => event.kind === 20002);
     profiling.measure(
       "events.reconcile",
       events[0]?.id ?? "empty",
@@ -1088,20 +1096,23 @@ export function createRelaySession(
             ...(incoming ? { incoming } : {}),
           });
         }
-        activity.messagesChanged(visible);
-        if (closed || epoch !== accessEpoch) return;
-        reads.accept(visible);
-        threadFollows.accept(visible);
-        unread.accept(visible);
-        // The outbox matches exact local IDs. An own workflow-deletion echo
-        // can acknowledge delivery without entering retained views or watches.
-        writes?.observe([...visible, ...events.filter(ownWorkflowDeletion)]);
-        if (epoch !== accessEpoch) return;
-        // A profile read's signal lets the directory publish its pages once.
-        profiles.accept(visible, signal);
-        if (epoch !== accessEpoch) return;
-        emoji.accept(visible);
-        if (epoch !== accessEpoch) return;
+        if (!typingOnly) {
+          activity.messagesChanged(visible);
+          if (closed || epoch !== accessEpoch) return;
+          reads.accept(visible);
+          threadFollows.accept(visible);
+          unread.accept(visible);
+          // The outbox matches exact local IDs. An own workflow-deletion echo
+          // can acknowledge delivery without entering retained views or watches.
+          writes?.observe([...visible, ...events.filter(ownWorkflowDeletion)]);
+          if (epoch !== accessEpoch) return;
+          // A profile read's signal lets the directory publish its pages once.
+          profiles.accept(visible, signal);
+          if (epoch !== accessEpoch) return;
+          emoji.accept(visible);
+          if (epoch !== accessEpoch) return;
+        }
+        // Expiry and retained evidence can change independently of this batch.
         statuses.accept(visible);
         if (epoch !== accessEpoch) return;
         if (channelTraffic)
@@ -1295,6 +1306,9 @@ export function createRelaySession(
           relayAuthor: transport.relayAuthor,
           archiveAuthority: transport.archiveAuthority,
           channelIdentity: transport.channelIdentity,
+          ...(transport.liveLag !== undefined
+            ? { liveLag: transport.liveLag }
+            : {}),
           media: (url, size) => transport.media(url, size),
           statuses: {
             image: (author) => {
@@ -2161,6 +2175,36 @@ export function createRelaySession(
           signal: lifetime.signal,
         })
       : undefined;
+  // Read on demand (the Scheduled view, a schedule's own write); the live
+  // own-schedule REQ stays open while any send remains pending.
+  const scheduledSends =
+    transport?.scheduledSends && writer
+      ? createScheduledSends({
+          viewer: transport.viewer,
+          limits: transport.scheduledSends.limits,
+          ...(transport.scheduledSends.readLimits
+            ? { readLimits: transport.scheduledSends.readLimits }
+            : {}),
+          // A scheduled message gets the outbox's pre-sign checks; the relay
+          // checks again at release.
+          sign: async (template, signal) => {
+            if (template.kind === 9) {
+              validateChannelWrite(template);
+              validateNewRecipients(template);
+              await preflightMentions(
+                { ...template, id: "", pubkey: transport.viewer },
+                signal,
+              );
+            }
+            return writer.sign(template, signal);
+          },
+          query: (filters, signal) => transport.query(filters, signal),
+          follow: (filters, sink) => traffic?.followOwn?.(filters, sink),
+          publish: (event, signal) => writer.publish(event, signal),
+          saved: deviceScheduledSends(transportPartition(transport)),
+          signal: lifetime.signal,
+        })
+      : undefined;
   const mainAgent = (() => {
     const read = transport?.readMainAgent;
     const write = transport?.writeMainAgent;
@@ -2567,19 +2611,7 @@ export function createRelaySession(
             channelWrites.refresh(id, { member, system: input.system }, false),
           canvasHead: async (id) => (await channelKit.canvas.read(id))?.id,
           async preflight(input) {
-            if (
-              !canonicalDetailsName(input.name) ||
-              [...canonicalDetailsName(input.name)].length > 120 ||
-              (input.description && [...input.description].length > 1000) ||
-              !["open", "private"].includes(input.visibility) ||
-              (input.ttlSeconds !== undefined &&
-                (!Number.isInteger(input.ttlSeconds) ||
-                  input.ttlSeconds <= 0 ||
-                  input.ttlSeconds > 2_147_483_647))
-            )
-              throw new Error(
-                "Check the channel name, description, privacy and duration before creating it",
-              );
+            checkDetails(input);
             if (!channelWrites.available)
               throw new Error("Channel creation is unavailable");
             const setup = input.setup;
@@ -2679,6 +2711,21 @@ export function createRelaySession(
           },
         })
       : undefined;
+  const checkDetails = (input: ChannelCreationInput) => {
+    if (
+      !canonicalDetailsName(input.name) ||
+      [...canonicalDetailsName(input.name)].length > 120 ||
+      (input.description && [...input.description].length > 1000) ||
+      !["open", "private"].includes(input.visibility) ||
+      (input.ttlSeconds !== undefined &&
+        (!Number.isInteger(input.ttlSeconds) ||
+          input.ttlSeconds <= 0 ||
+          input.ttlSeconds > 2_147_483_647))
+    )
+      throw new Error(
+        "Check the channel name, description, privacy and duration before creating it",
+      );
+  };
   // This session's last unconfirmed ordinary Create. Only an identical request
   // reuses it, so a retry cannot make a second channel; nothing restores it.
   let unconfirmed:
@@ -2694,8 +2741,86 @@ export function createRelaySession(
     unconfirmed = undefined;
     if (attempt) void writes?.outbox.dismiss(attempt.operation).catch(() => {});
   };
+  // Identical concurrent requests by name share one resolution and create.
+  const naming = new Map<string, Promise<string>>();
+  let templateNames: {
+    from?: ReturnType<typeof channelTemplates.snapshot>;
+    value: readonly Readonly<{ id: string; name: string }>[];
+  } = {
+    // biome-ignore lint/plugin: callers share this list, so it stays frozen in production
+    value: Object.freeze([]),
+  };
+  const createNamed = (input: ChannelCreationInput & ChannelCreationNames) => {
+    const { section, template, ...rest } = input;
+    if (rest.setup)
+      throw new Error("Pass setup, or section and template, not both.");
+    if (!channelSetup)
+      throw new Error("Template setup is unavailable on this host");
+    // Checked first, so a request the key can't tell apart from a valid one
+    // (null, NaN) rejects on its own instead of sharing its create.
+    checkDetails(rest);
+    const named = (value: unknown) =>
+      value === undefined || (typeof value === "string" && !!value.trim());
+    const { system, migration } = rest;
+    const labels = Array.isArray(rest.labels)
+      ? Array.from(rest.labels)
+      : rest.labels;
+    if (
+      !named(section) ||
+      !named(template) ||
+      (labels !== undefined &&
+        (!Array.isArray(labels) ||
+          labels.some((label) => typeof label !== "string"))) ||
+      (system !== undefined && system !== true) ||
+      (migration !== undefined && typeof migration !== "string") ||
+      (rest.description !== undefined && typeof rest.description !== "string")
+    )
+      throw new Error("Check the channel's section, template and labels");
+    const copied = { ...rest, ...(labels ? { labels } : {}) };
+    const key = JSON.stringify([
+      canonicalDetailsName(input.name),
+      input.visibility,
+      input.description,
+      input.ttlSeconds,
+      copied.labels,
+      system,
+      migration,
+      section,
+      template,
+    ]);
+    let pending = naming.get(key);
+    if (!pending) {
+      pending = (async () =>
+        channelCreation.create({
+          ...copied,
+          setup: await namedSetup(session, options.agentChoices, {
+            section,
+            template,
+          }),
+        }))().finally(() => naming.delete(key));
+      naming.set(key, pending);
+    }
+    return pending;
+  };
   const channelCreation = Object.freeze({
     available: channelWrites.available,
+    /** Whether `create` takes `section` and `template`. */
+    ...(channelSetup ? { supportsSectionAndTemplate: true as const } : {}),
+    /** The owner's channel templates on this device, for choosing one. */
+    templates: () => {
+      const saved = channelTemplates.snapshot();
+      if (templateNames.from !== saved)
+        templateNames = {
+          from: saved,
+          // biome-ignore lint/plugin: callers share this list, so it stays frozen in production
+          value: Object.freeze(
+            saved.map(({ id, name }) => Object.freeze({ id, name })),
+          ),
+        };
+      return templateNames.value;
+    },
+    /** Calls `listener` when templates are added, renamed or deleted. */
+    subscribeTemplates: channelTemplates.subscribe,
     subscribe: (listener: () => void) => {
       setupListeners.add(listener);
       return () => {
@@ -2712,7 +2837,11 @@ export function createRelaySession(
       channelSetup?.forget();
       abandon();
     },
-    async create(input: ChannelCreationInput) {
+    async create(
+      input: ChannelCreationInput & ChannelCreationNames,
+    ): Promise<string> {
+      if (input.section !== undefined || input.template !== undefined)
+        return createNamed(input);
       input = { ...input, name: canonicalDetailsName(input.name) };
       if (!transport) throw new Error("The community connection changed.");
       // A relay without NIP-CL drops label tags and refuses system channels:
@@ -3188,6 +3317,7 @@ export function createRelaySession(
     /** The account's saved main agent, shared by every install. */
     mainAgent,
     reminders: reminders?.capability,
+    scheduledSends,
     live,
     /** Wake, network and focus hint that the live socket, which may still look
      * open, could have died unseen: it must answer a probe or be replaced. */
@@ -4214,6 +4344,7 @@ export function createRelaySession(
       }
       if (!continuous) invalidateLegacyWorkspaces();
       sidebarPreferences.reconnect(continuous);
+      scheduledSends?.reconnected();
       repairUnread(continuous);
       // Only while this same connection is still up.
       if (generation === liveGeneration && memoryConnected)
