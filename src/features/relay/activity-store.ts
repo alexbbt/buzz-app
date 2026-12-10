@@ -123,6 +123,16 @@ export type LiveActivityMessage = Readonly<{
   own: boolean;
 }>;
 
+/** The relay's row already reflects this message: its preview is the
+ * message, or newer. Seconds tie between different messages, so a tie
+ * counts as not included. */
+const includes = (row: ActivityRow, message: LiveActivityMessage) =>
+  !!row.preview &&
+  (row.preview.id === message.id || row.preview.createdAt > message.createdAt);
+
+/** A live message as applied, with when it arrived (seconds). */
+type LiveSeen = Readonly<{ message: LiveActivityMessage; at: number }>;
+
 /** The row an intent leaves until the relay answers. */
 function optimistic(intent: ReadIntent, row: ActivityRow): ActivityRow {
   switch (intent.type) {
@@ -218,15 +228,18 @@ class ActivityList {
   }
 
   /** Your own post moves your read position to it; anyone else's makes an
-   * unmuted row unread. True when a listed row changed. */
-  observe(message: LiveActivityMessage, at: number) {
+   * unmuted row unread. True when a listed row changed. `replay` re-applies
+   * one seen while a read was in flight, leaving a row the relay's answer
+   * already includes it in, and any read of it since. */
+  observe(message: LiveActivityMessage, at: number, replay = false) {
     const thread =
-      !!message.rootId && this.touch(`thread:${message.rootId}`, message, at);
+      !!message.rootId &&
+      this.touch(`thread:${message.rootId}`, message, at, replay);
     const timeline = !message.rootId || message.broadcast;
     const conversation =
       timeline &&
       !message.agents &&
-      this.touch(this.conversationKey(message.channelId), message, at);
+      this.touch(this.conversationKey(message.channelId), message, at, replay);
     return thread || conversation;
   }
 
@@ -234,9 +247,11 @@ class ActivityList {
     key: string | undefined,
     message: LiveActivityMessage,
     at: number,
+    replay: boolean,
   ) {
     const row = key ? this.rows.get(key) : undefined;
     if (!row) return false;
+    if (replay && includes(row, message)) return false;
     const { id, pubkey, createdAt } = message;
     const unread = !message.own && (row.unread || !row.muted);
     this.put({ ...row, at, preview: { id, pubkey, createdAt }, unread }, true);
@@ -270,6 +285,44 @@ function retryDelay(error: unknown, failures: number, random: () => number) {
 /** A mark's scope, whether or not the list has its row. */
 const scopeKey = (intent: ReadIntent) =>
   `${intent.target.channelId}/${intent.target.rootId ?? ""}`;
+
+/** Resending `earlier` after `later` would undo it, per the contract's
+ * intent rules: a read position only moves forward, `mark_unread` only
+ * back. So only an unread and a read cross: a catch-up clears an earlier
+ * Mark as unread, and a Mark as unread undoes an earlier catch-up, or an
+ * earlier mention read when it unreads from a message. A mention read never
+ * stands in for an earlier Mark as unread from it, which also brings back
+ * the messages after it. Anything else lands
+ * the same in either order (an older catch-up never moves a newer one back),
+ * so it stays owed. */
+function covers(later: ReadIntent, earlier: ReadIntent) {
+  if (scopeKey(later) !== scopeKey(earlier)) return false;
+  if (later.type === "mark_through") return earlier.type === "mark_unread";
+  if (later.type !== "mark_unread") return false;
+  return (
+    earlier.type === "mark_through" ||
+    (earlier.type === "mark_read" && later.messageId !== undefined)
+  );
+}
+
+/** Unknown outcomes that a later intent, sent in the same drain and
+ * applied, covers: resent, they would land after it. */
+function replaced(
+  intents: readonly ReadIntent[],
+  outcomes: readonly IntentOutcome[],
+) {
+  const gone = new Set<ReadIntent>();
+  intents.forEach((earlier, index) => {
+    if (outcomes[index] !== "unknown") return;
+    const later = intents.slice(index + 1);
+    const moot = later.some(
+      (intent, offset) =>
+        outcomes[index + 1 + offset] === "applied" && covers(intent, earlier),
+    );
+    if (moot) gone.add(earlier);
+  });
+  return gone;
+}
 
 /** Marks from `send` the relay has not answered yet: held until the
  * carryover settles (the contract's step 4), then in flight, or owed a
@@ -337,13 +390,17 @@ export class ActivityStore {
   private carried: boolean;
   private mutesMoved: boolean;
   private pending: PendingMarks;
-  /** Unknown outcomes owed a retry with the same operands before anything
-   * later for their scope. */
+  /** Unknown outcomes owed a retry with the same operands, before anything
+   * sent later; a later mark that covers one (an unread and a read that
+   * cross) drops it instead. */
   private owed: ReadIntent[] = [];
   private failures = 0;
   private retryAt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private reading: Promise<void> | undefined;
+  /** Live messages applied while a read is in flight, applied again to what
+   * it returns: the relay may have answered from before them. */
+  private live: LiveSeen[] | undefined;
   private again = false;
   private closed = false;
   /** Bumped by `clear`, so a read or write begun before it is dropped. */
@@ -462,11 +519,14 @@ export class ActivityStore {
   private async readAndApply() {
     const epoch = this.epoch;
     const list = this.list;
+    const live: LiveSeen[] = [];
+    this.live = live;
     try {
       const next = await this.readOnce(list);
       if (this.closed) return;
       // Cleared meanwhile: this read was for what came before.
       if (epoch !== this.epoch) return;
+      for (const { message, at } of live) next.observe(message, at, true);
       this.list = next;
       this.failures = 0;
       this.retryAt = 0;
@@ -476,6 +536,8 @@ export class ActivityStore {
       if (this.closed || epoch !== this.epoch) return;
       this.failed(error);
       this.again = false;
+    } finally {
+      if (this.live === live) this.live = undefined;
     }
   }
 
@@ -595,8 +657,11 @@ export class ActivityStore {
     this.owed = [];
     const outcomes = await this.postAll(retry, false);
     if (epoch !== this.epoch) return;
+    const gone = replaced(retry, outcomes);
     this.owed.push(
-      ...retry.filter((_, index) => outcomes[index] === "unknown"),
+      ...retry.filter(
+        (intent, index) => outcomes[index] === "unknown" && !gone.has(intent),
+      ),
     );
   }
 
@@ -621,19 +686,30 @@ export class ActivityStore {
     const job = async () => {
       await this.retryOwed();
       this.supersede(batch);
-      await this.postAll(batch, true);
+      const outcomes = await this.postAll(batch, true);
+      this.giveWay(replaced(batch, outcomes));
     };
     await this.serial(this.epoch, job, () => undefined);
     void this.sync();
   };
 
   /** A retry still unknown after its one resend gives way to a newer mark
-   * for its scope rather than landing after it. */
+   * that covers it rather than landing after it. */
   private supersede(intents: readonly ReadIntent[]) {
-    const scopes = new Set(intents.map(scopeKey));
-    const newer = (intent: ReadIntent) => scopes.has(scopeKey(intent));
-    this.pending.settle(this.owed.filter(newer));
-    this.owed = this.owed.filter((intent) => !newer(intent));
+    this.giveWay(
+      new Set(
+        this.owed.filter((owed) =>
+          intents.some((later) => covers(later, owed)),
+        ),
+      ),
+    );
+  }
+
+  /** These owed marks are no longer resent or shown. */
+  private giveWay(gone: ReadonlySet<ReadIntent>) {
+    if (!gone.size) return;
+    this.pending.settle([...gone]);
+    this.owed = this.owed.filter((intent) => !gone.has(intent));
   }
 
   /** `carry_unread` and `set_state` only: never held, and each outcome comes
@@ -657,7 +733,9 @@ export class ActivityStore {
    * next `since` read corrects them. */
   observe(message: LiveActivityMessage) {
     if (this.closed) return;
-    if (this.list.observe(message, Math.floor(this.now() / 1000))) this.emit();
+    const at = Math.floor(this.now() / 1000);
+    this.live?.push({ message, at });
+    if (this.list.observe(message, at)) this.emit();
   }
 
   /** A newly arrived message that tags the viewer counts until the next
@@ -743,6 +821,22 @@ export function browserActivityStorage(scope: string): ActivityStorage {
   };
 }
 const activityStorageKey = (scope: string) => `buzz-activity-v2:${scope}`;
+
+/** Clear cache and an access refusal: forget the saved rows, previews and
+ * marker, so the next connect reads page one, but keep whether the carryover
+ * and mute move ran, as `clear` does: running them again would carry stale
+ * NIP-RS unread. */
+export function forgetActivityList(scope: string) {
+  const storage = browserActivityStorage(scope);
+  const saved = loadSaved(storage);
+  storage.clear();
+  if (saved?.carried || saved?.mutesMoved)
+    storage.save({
+      v: 1,
+      carried: saved.carried,
+      mutesMoved: saved.mutesMoved,
+    });
+}
 export function purgeActivityStorage(scope: string) {
   try {
     localStorage.removeItem(activityStorageKey(scope));

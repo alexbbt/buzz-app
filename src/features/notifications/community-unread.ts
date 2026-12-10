@@ -1,9 +1,11 @@
 import type { Communities } from "../communities/service";
 import { communityDestination } from "../communities/destination";
 import type { RelayData } from "../relay/service";
+import type { ChannelSummary } from "../relay/contracts";
 import type { RelaySession } from "../relay/session";
 import { viewerMember } from "../relay/membership";
 import { rowUnread } from "../relay/unread";
+import type { ReadTarget } from "../relay/read-state-model";
 import type { OpenTarget } from "../navigation/targets";
 import type { ActivityState } from "../relay/activity-store";
 import type { ActivityTotals } from "../relay/activity-api";
@@ -67,6 +69,32 @@ function withoutLeftOut(
 
 type Preferences = ReturnType<RelaySession["sidebarPreferences"]["snapshot"]>;
 
+/** A left-out channel's unread mentions as local evidence shows them: its
+ * top-level mentions and each thread's mention, only in scopes the relay
+ * still shows unread or muted (a mention gets through a mute, and the
+ * relay's total drops a mention once its scope is read). Never its other
+ * attention: thread replies and DMs are in other totals. */
+function leftOutMentions(
+  session: RelaySession,
+  rows: ActivityState["rows"],
+  channelId: string,
+) {
+  const counted = (key: string) => {
+    const row = rows.get(key);
+    return !row || row.unread || row.muted;
+  };
+  const activity = session.unread.activity(channelId);
+  const timeline = ["channel", "dm", "solo"]
+    .map((kind) => `${kind}:${channelId}`)
+    .find((key) => rows.has(key));
+  const top =
+    timeline && counted(timeline) ? (activity.mentions?.length ?? 0) : 0;
+  const replies = (activity.items ?? []).filter(
+    (item) => item.mention && counted(`thread:${item.rootId}`),
+  ).length;
+  return top + replies;
+}
+
 /** The session's unread from the relay, when it serves `/buzz/v1` and its
  * list has loaded, counting only `channels` and, until mutes have moved,
  * leaving out channels muted in preferences; `stale` when the last read
@@ -85,8 +113,10 @@ function relayCounter(session: RelaySession) {
     roster: number,
   ) => {
     const relay = session.relayActivity?.snapshot();
-    // No roster yet: nothing to count against, so the local path decides.
+    // No confirmed roster yet: every relay row it doesn't list yet would
+    // count as left out, so the local path decides until one commits.
     if (!relay || !channels.size) return;
+    if (session.channels.list().rosterAsOf === undefined) return;
     const key = [relay, preferences, roster];
     if (last?.key.every((value, index) => value === key[index]))
       return last.value;
@@ -94,12 +124,10 @@ function relayCounter(session: RelaySession) {
     const state = relayCommunityUnread(relay, {
       counts: (channelId) =>
         channels.has(channelId) && (relay.mutesMoved || !muted.has(channelId)),
-      // A mention gets through a mute, as on the NIP-RS path.
       mentions: (channelId) =>
         channels.has(channelId)
           ? 0
-          : session.unread.snapshot({ kind: "channel", channelId })
-              .attentionCount,
+          : leftOutMentions(session, relay.rows, channelId),
     });
     const value = state && { state, stale: relay.status === "stale" };
     last = { key, value };
@@ -125,11 +153,15 @@ export function observeCommunityUnread(
   known = false,
 ) {
   let closed = false;
-  const channels = new Map<string, () => void>();
+  type Watch = { id: string; stop: () => void; target: ReadTarget };
+  const channels = new Map<string, Watch>();
+  let watches: Watch[] = [];
   const dms = new Set<string>();
   const scope = { viewer, communityOrigin };
   const relayCount = relayCounter(session);
   let rosterVersion = 0;
+  let mutedList: readonly string[] | undefined;
+  let muted: ReadonlySet<string> = new Set();
   const changed = () => {
     if (closed) return;
     const preferences = session.sidebarPreferences.snapshot();
@@ -140,13 +172,17 @@ export function observeCommunityUnread(
     const relay = relayCount(channels, preferences, rosterVersion);
     if (relay)
       return publish(known && relay.stale ? undefined : relay.state, known);
-    const muted = new Set(preferences.data?.muted ?? []);
+    if (preferences.data?.muted !== mutedList) {
+      mutedList = preferences.data?.muted;
+      muted = new Set(mutedList ?? []);
+    }
     let unread = false;
     let attention = 0;
     let observed = 0;
     let sampled = true;
-    for (const channelId of channels.keys()) {
-      const snapshot = session.unread.snapshot({ kind: "channel", channelId });
+    for (let i = 0; i < watches.length; i++) {
+      const { id: channelId, target } = watches[i] as Watch;
+      const snapshot = session.unread.snapshot(target);
       if (known) {
         if (snapshot.freshness === "stale") return publish(undefined);
         if (snapshot.coverage !== "observed") continue;
@@ -161,44 +197,60 @@ export function observeCommunityUnread(
     if (known && !observed) return publish(undefined);
     publish({ unread, attention }, known && sampled);
   };
+  // A roster publishes on every message, but only the changed row is a new
+  // object, so the rest keep their row checks. Plugin gates are live
+  // callbacks, so they are asked on every pass.
+  const rowEligibility = new WeakMap<ChannelSummary, boolean>();
+  const eligible = (channel: ChannelSummary) => {
+    let row = rowEligibility.get(channel);
+    if (row === undefined) {
+      row =
+        !channel.huddle &&
+        !channel.metadataPending &&
+        !channel.archived &&
+        (channel.channelType === "dm" || !channel.hidden) &&
+        viewerMember(channel, viewer);
+      rowEligibility.set(channel, row);
+    }
+    return (
+      row &&
+      (!gates ||
+        gates.allows({
+          version: 1,
+          kind: "conversation",
+          scope,
+          channelId: channel.id,
+        }))
+    );
+  };
   const roster = () => {
     if (closed) return;
     rosterVersion++;
-    const ids = new Set(
-      session.channels
-        .list()
-        .channels.filter(
-          (channel) =>
-            !channel.huddle &&
-            !channel.metadataPending &&
-            !channel.archived &&
-            (channel.channelType === "dm" || !channel.hidden) &&
-            viewerMember(channel, viewer) &&
-            (!gates ||
-              gates.allows({
-                version: 1,
-                kind: "conversation",
-                scope,
-                channelId: channel.id,
-              })),
-        )
-        .map((channel) => {
-          if (channel.channelType === "dm") dms.add(channel.id);
-          else dms.delete(channel.id);
-          return channel.id;
-        }),
-    );
-    for (const [id, stop] of channels) {
+    const ids = new Set<string>();
+    for (const channel of session.channels.list().channels) {
+      if (!eligible(channel)) continue;
+      if (channel.channelType === "dm") dms.add(channel.id);
+      else dms.delete(channel.id);
+      ids.add(channel.id);
+    }
+    let membership = false;
+    for (const [id, { stop }] of channels) {
       if (ids.has(id)) continue;
       stop();
       channels.delete(id);
+      membership = true;
     }
     for (const channelId of ids)
-      if (!channels.has(channelId))
-        channels.set(
-          channelId,
-          session.unread.subscribe({ kind: "channel", channelId }, changed),
-        );
+      if (!channels.has(channelId)) {
+        const target: ReadTarget = { kind: "channel", channelId };
+        channels.set(channelId, {
+          id: channelId,
+          stop: session.unread.subscribe(target, changed),
+          target,
+        });
+        membership = true;
+      }
+    if (membership) watches = [...channels.values()];
     changed();
   };
   const stopPreferences = session.sidebarPreferences.subscribe(changed);
@@ -215,8 +267,9 @@ export function observeCommunityUnread(
     stopGates();
     stopLive();
     stopRelay();
-    for (const stop of channels.values()) stop();
+    for (const { stop } of channels.values()) stop();
     channels.clear();
+    watches = [];
   };
 }
 

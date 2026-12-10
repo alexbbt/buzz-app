@@ -1080,6 +1080,8 @@ export function createRelaySession(
       throw new DOMException("Stale Inbox read", "AbortError");
     typing.accept(visible);
     if (closed || epoch !== accessEpoch) return [];
+    const typingOnly =
+      events.length > 0 && events.every((event) => event.kind === 20002);
     profiling.measure(
       "events.reconcile",
       events[0]?.id ?? "empty",
@@ -1104,21 +1106,24 @@ export function createRelaySession(
             ...(incoming ? { incoming } : {}),
           });
         }
-        activity.messagesChanged(visible);
-        if (closed || epoch !== accessEpoch) return;
-        reads.accept(visible);
-        threadFollows.accept(visible);
-        unread.accept(visible);
-        if (incomingPhase === "live") relayBinding?.live(visible);
-        // The outbox matches exact local IDs. An own workflow-deletion echo
-        // can acknowledge delivery without entering retained views or watches.
-        writes?.observe([...visible, ...events.filter(ownWorkflowDeletion)]);
-        if (epoch !== accessEpoch) return;
-        // A profile read's signal lets the directory publish its pages once.
-        profiles.accept(visible, signal);
-        if (epoch !== accessEpoch) return;
-        emoji.accept(visible);
-        if (epoch !== accessEpoch) return;
+        if (!typingOnly) {
+          activity.messagesChanged(visible);
+          if (closed || epoch !== accessEpoch) return;
+          reads.accept(visible);
+          threadFollows.accept(visible);
+          unread.accept(visible);
+          if (incomingPhase === "live") relayBinding?.live(visible);
+          // The outbox matches exact local IDs. An own workflow-deletion echo
+          // can acknowledge delivery without entering retained views or watches.
+          writes?.observe([...visible, ...events.filter(ownWorkflowDeletion)]);
+          if (epoch !== accessEpoch) return;
+          // A profile read's signal lets the directory publish its pages once.
+          profiles.accept(visible, signal);
+          if (epoch !== accessEpoch) return;
+          emoji.accept(visible);
+          if (epoch !== accessEpoch) return;
+        }
+        // Expiry and retained evidence can change independently of this batch.
         statuses.accept(visible);
         if (epoch !== accessEpoch) return;
         if (channelTraffic)
@@ -4319,6 +4324,9 @@ export function createRelaySession(
               id: channel.id,
               dm: channel.channelType === "dm",
             })),
+        // Until a complete roster read commits, membership may be the saved
+        // copy, which the unread repair cannot read.
+        confirmed: () => channels.queries.list().rosterAsOf !== undefined,
       },
       subscribeRoster: channels.queries.subscribeList,
       subscribeMuted: sidebarPreferences.queries.subscribe,
@@ -4419,7 +4427,9 @@ export function createRelaySession(
       sidebarPreferences.reconnect(continuous);
       scheduledSends?.reconnected();
       repairUnread(continuous);
-      if (!continuous) relayBinding?.reconnect();
+      // The relay's list reads `since` on every reconnect: a resumed
+      // stream's replay never reaches its rows.
+      relayBinding?.reconnect();
       // Only while this same connection is still up.
       if (generation === liveGeneration && memoryConnected)
         void (continuous ? reminders?.resume() : reminders?.recover());

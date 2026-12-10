@@ -2083,7 +2083,9 @@ it("late reading leases cannot clear a newer manual unread action", async () => 
   h.emit([row]);
   const handle = h.session.unread.reading("room");
   await h.session.unread.markUnreadLocal(h.target);
-  await handle.observe([row.id]);
+  // Each call says it read nothing, so no relay mark follows it.
+  expect(await handle.observe([row.id])).toEqual([]);
+  expect(await handle.catchUp(row.id)).toBe(false);
   expect(h.journal()?.state.frontiers).toEqual({});
   expect(h.snapshot().manual).toBe("local-only");
 });
@@ -2448,13 +2450,19 @@ it("qualified viewing is lease-scoped and never writes a read marker", async () 
   lease.dispose();
   expect(attention().viewing).toBe(false);
 });
-it("attention fails closed after deletion or access loss, and viewing cannot survive regrant", () => {
+it("attention fails closed for wrong-channel, deleted, and inaccessible messages, and viewing cannot survive regrant", () => {
   const h = setup();
   h.grant("room");
   const row = message(h.alice, "room", "mention", 11, [["p", h.viewer.pubkey]]);
   h.emit([row]);
   const lease = h.session.unread.reading("room");
   lease.view([row.id], () => true);
+  h.grant("other");
+  expect(h.session.unread.attention("other", row.id)).toEqual({
+    status: "unknown",
+    unread: false,
+    viewing: false,
+  });
   h.emit([
     signed(h.alice, {
       kind: 5,
@@ -4392,7 +4400,7 @@ it("catch-up rejects historical heads, failed storage and expired leases without
   const bottom = message(h.alice, "room", "bottom", 20);
   h.emit([old, bottom]);
   const lease = h.session.unread.reading("room");
-  await lease.catchUp(old.id);
+  expect(await lease.catchUp(old.id)).toBe(false);
   expect(h.journal()?.state.frontiers ?? {}).toEqual({});
   await flush();
   h.failSave();
@@ -4975,6 +4983,32 @@ it.each([
     expect(unread.attention("dm", marked.id).unread).toBe(true);
   },
 );
+
+it("a DM reading lease reports nothing read for a message it never retained", async () => {
+  const h = setup();
+  h.grant("dm");
+  h.emit([metadata(h.relay, "dm", "DM", 11, [["t", "dm"]])]);
+  const unread = h.session.unread;
+  const shown = message(h.alice, "dm", "Retained", 20);
+  h.emit([shown]);
+  // Never emitted, so no evidence verifies it.
+  const missing = message(h.alice, "dm", "Not retained", 21);
+  const lease = unread.reading("dm");
+  expect(await lease.catchUp(missing.id)).toBe(false);
+  expect(await lease.observe([missing.id])).toEqual([]);
+  expect(h.journal()?.state.frontiers.dm).toBeUndefined();
+  // A retained one still reads, and only it is reported.
+  expect(await lease.observe([shown.id, missing.id])).toEqual([shown.id]);
+  expect(h.journal()?.state.frontiers.dm).toBe(20);
+  expect(await lease.catchUp(shown.id)).toBe(true);
+  // One lease shares its first cutoff: a later message is not reported.
+  const later = message(h.alice, "dm", "Later", 30);
+  h.emit([later]);
+  expect(await lease.observe([later.id])).toEqual([]);
+  expect(await lease.catchUp(later.id)).toBe(false);
+  expect(h.journal()?.state.frontiers.dm).toBe(20);
+  lease.dispose();
+});
 
 it("a DM thread's explicit read stops where its reader would", async () => {
   const h = setup();

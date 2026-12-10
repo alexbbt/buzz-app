@@ -7,7 +7,8 @@ import {
   nipRsSettled,
   type CarryoverSource,
 } from "./activity-carryover";
-import { createActivityStore } from "./activity-store";
+import type { IntentOutcome } from "./activity-api";
+import { type ActivityStore, createActivityStore } from "./activity-store";
 import {
   applied,
   CHANNEL,
@@ -26,21 +27,43 @@ afterEach(() => vi.useRealTimers());
 
 const QUIET = "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e";
 
+type Evidence = Readonly<{
+  sampled?: true | undefined;
+  freshness?: UnreadSnapshot["freshness"];
+  coverage?: UnreadSnapshot["coverage"];
+}>;
+
+/** How NIP-RS sync stands, and per-channel evidence that differs from the
+ * sampled, fresh default. */
+type NipRsState = Readonly<{
+  status?: "loading" | "pending" | "reconciled" | "error";
+  evidence?: Record<string, Evidence>;
+  completeness?: "unknown" | "snapshot";
+}>;
+
 /** NIP-RS as the carryover reads it: which channels show unread, and which
- * threads it lists with unread replies. */
+ * threads it lists with unread replies. Evidence is sampled and fresh unless
+ * `evidence` says otherwise for a channel. */
 function nipRs(
   unread: Record<string, boolean>,
   threads: Record<string, string[]> = {},
-  status: "loading" | "reconciled" | "error" = "reconciled",
+  {
+    status = "reconciled",
+    evidence = {},
+    completeness = "snapshot",
+  }: NipRsState = {},
 ) {
-  const snapshot = (channelId: string): UnreadSnapshot => ({
-    target: { kind: "channel", channelId },
-    observedCount: unread[channelId] ? 2 : 0,
-    attentionCount: 0,
-    coverage: "observed",
-    freshness: "observed",
-    manual: "none",
-  });
+  const snapshot = (channelId: string) =>
+    ({
+      target: { kind: "channel", channelId },
+      observedCount: unread[channelId] ? 2 : 0,
+      attentionCount: 0,
+      coverage: "observed",
+      freshness: "observed",
+      sampled: true,
+      manual: "none",
+      ...evidence[channelId],
+    }) as UnreadSnapshot;
   return {
     snapshot: (target: { channelId: string }) => snapshot(target.channelId),
     activity: (channelId: string) => ({
@@ -57,11 +80,7 @@ function nipRs(
         unreadCount: 1,
       })),
     }),
-    sync: () => ({
-      capability: "frontier-sync",
-      status,
-      completeness: "snapshot",
-    }),
+    sync: () => ({ capability: "frontier-sync", status, completeness }),
     ensure: async () => {},
     subscribeSync: () => () => {},
   } as unknown as UnreadCapability;
@@ -71,6 +90,7 @@ function source(
   base: UnreadCapability,
   state: ReadState,
   muted: ReadonlySet<string> | undefined,
+  confirmed = true,
 ): CarryoverSource {
   return {
     base,
@@ -80,6 +100,7 @@ function source(
       { id: DM, dm: true },
       { id: QUIET, dm: false },
     ],
+    confirmed: () => confirmed,
     muted: () => muted,
   };
 }
@@ -152,8 +173,8 @@ test("mutes move first, then the carryover, each once", async () => {
 test("the carryover waits for NIP-RS and the sidebar mutes", async () => {
   const { relay, store } = await loadedStore(rows);
   for (const [base, muted] of [
-    [nipRs({ [CHANNEL]: true }, {}, "loading"), new Set<string>()],
-    [nipRs({ [CHANNEL]: true }, {}, "error"), new Set<string>()],
+    [nipRs({ [CHANNEL]: true }, {}, { status: "loading" }), new Set<string>()],
+    [nipRs({ [CHANNEL]: true }, {}, { status: "error" }), new Set<string>()],
     [nipRs({ [CHANNEL]: true }), undefined],
   ] as const) {
     await createCarryover(source(base, stored, muted), store).run();
@@ -259,20 +280,236 @@ test("mute intents skip threads and conversations already muted", async () => {
   ]);
 });
 
-test("NIP-RS is settled once loaded, or when the relay has no NIP-RS", () => {
-  const sync = (status: string, capability = "frontier-sync") =>
-    ({ capability, status, completeness: "unknown" }) as never;
-  expect(nipRsSettled(sync("reconciled"))).toBe(true);
+test("NIP-RS is settled once a fetch has loaded it, or when the relay has no NIP-RS", () => {
+  const sync = (
+    status: string,
+    completeness = "snapshot",
+    capability = "frontier-sync",
+  ) => ({ capability, status, completeness }) as never;
+  for (const status of ["local", "pending", "accepted", "reconciled"]) {
+    expect(nipRsSettled(sync(status))).toBe(true);
+    // No fetch has landed: a failed first load, or a local mark before one.
+    expect(nipRsSettled(sync(status, "unknown"))).toBe(false);
+  }
   expect(nipRsSettled(sync("loading"))).toBe(false);
   expect(nipRsSettled(sync("error"))).toBe(false);
-  expect(nipRsSettled(sync("loading", "unsupported"))).toBe(true);
-  // `local` is settled only once a fetch found no history.
-  expect(nipRsSettled(sync("local"))).toBe(false);
-  expect(
-    nipRsSettled({
-      capability: "frontier-sync",
-      status: "local",
-      completeness: "snapshot",
-    }),
-  ).toBe(true);
+  expect(nipRsSettled(sync("stale"))).toBe(false);
+  expect(nipRsSettled(sync("loading", "unknown", "unsupported"))).toBe(true);
+});
+
+test("a failed first load and a local mark move nothing until a fetch lands", async () => {
+  const { relay, store } = await loadedStore(rows);
+  // The first load failed, then a local mark left a revision to send.
+  const failed = nipRs(
+    { [CHANNEL]: true },
+    {},
+    { status: "pending", completeness: "unknown" },
+  );
+  await createCarryover(source(failed, stored, new Set()), store).run();
+  expect(relay.writes()).toEqual([]);
+  expect(store.snapshot().carried).toBe(false);
+  // A refresh succeeds: now the move runs.
+  relay.write(applied(1));
+  const loaded = nipRs({ [CHANNEL]: true }, {}, { status: "pending" });
+  await createCarryover(source(loaded, stored, new Set()), store).run();
+  expect(relay.writes()).toHaveLength(1);
+  expect(store.snapshot().carried).toBe(true);
+});
+
+test("the carryover waits for a confirmed roster and sampled, fresh evidence", async () => {
+  vi.useFakeTimers();
+  const { relay, store } = await loadedStore(rows);
+  // The repair never read: nothing shows unread, so carrying now would lose it.
+  for (const [evidence, confirmed] of [
+    [{ [CHANNEL]: { sampled: undefined } }, true],
+    [{ [DM]: { freshness: "stale" } }, true],
+    [{}, false],
+  ] as const) {
+    const base = nipRs({}, {}, { evidence });
+    const carryover = createCarryover(
+      source(base, stored, new Set(), confirmed),
+      store,
+    );
+    await carryover.run();
+    carryover.dispose();
+  }
+  expect(relay.writes()).toEqual([]);
+  expect(store.snapshot().carried).toBe(false);
+  // A channel with no evidence at all is decided by a repair that sampled
+  // the others: there was nothing there.
+  relay.write(applied(1));
+  const base = nipRs(
+    { [CHANNEL]: true },
+    {},
+    {
+      evidence: { [QUIET]: { sampled: undefined, coverage: "unknown" } },
+    },
+  );
+  await createCarryover(source(base, stored, new Set()), store).run();
+  expect(relay.writes()).toHaveLength(1);
+  expect(store.snapshot().carried).toBe(true);
+});
+
+test("evidence that stays stale holds the carryover only for the wait", async () => {
+  vi.useFakeTimers();
+  const { relay, store } = await loadedStore(rows);
+  // Past its capacity the repair stays stale until a manual refresh.
+  const base = nipRs(
+    { [CHANNEL]: true },
+    {},
+    { evidence: { [DM]: { freshness: "stale" } } },
+  );
+  for (let read = 0; read < 20; read++)
+    relay.read({ rows: [], totals: null, marker: "1.0" });
+  const carryover = createCarryover(
+    source(base, stored, new Set()),
+    store,
+    () => 1,
+  );
+  await carryover.run();
+  // Its tenth attempt comes 13.5 minutes in, without jitter.
+  await vi.advanceTimersByTimeAsync(9 * 60_000);
+  expect(relay.writes()).toEqual([]);
+  expect(store.snapshot().carried).toBe(false);
+  // After the tenth, what evidence shows is carried, so marks are no longer
+  // held.
+  relay.write(applied(1));
+  await vi.advanceTimersByTimeAsync(6 * 60_000);
+  expect(relay.writes()).toHaveLength(1);
+  expect(store.snapshot().carried).toBe(true);
+  carryover.dispose();
+});
+
+test("evidence ready on one attempt starts the wait over", async () => {
+  vi.useFakeTimers();
+  const { relay, store } = await loadedStore(rows);
+  const evidence: Record<string, Evidence> = { [DM]: { freshness: "stale" } };
+  const base = nipRs({ [CHANNEL]: true }, {}, { evidence });
+  for (let read = 0; read < 20; read++)
+    relay.read({ rows: [], totals: null, marker: "1.0" });
+  const carryover = createCarryover(
+    source(base, stored, new Set()),
+    store,
+    () => 1,
+  );
+  await carryover.run();
+  await vi.advanceTimersByTimeAsync(9 * 60_000);
+  // The tenth attempt finds evidence ready, but the write's outcome stays
+  // unknown (no answer), so it backs off.
+  delete evidence[DM];
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
+  const tried = relay.writes().length;
+  expect(tried).toBeGreaterThan(0);
+  // Stale again: the count starts over, so the next attempt carries nothing.
+  evidence[DM] = { freshness: "stale" };
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
+  expect(relay.writes()).toHaveLength(tried);
+  expect(store.snapshot().carried).toBe(false);
+  carryover.dispose();
+});
+
+test("failed writes before it do not stretch the evidence wait", async () => {
+  vi.useFakeTimers();
+  const { relay, store } = await loadedStore(rows);
+  const base = nipRs(
+    { [CHANNEL]: true },
+    {},
+    { evidence: { [DM]: { freshness: "stale" } } },
+  );
+  for (let read = 0; read < 40; read++)
+    relay.read({ rows: [], totals: null, marker: "1.0" });
+  const carryover = createCarryover(
+    source(base, stored, new Set([CHANNEL])),
+    store,
+    () => 1,
+  );
+  // The mute's writes go unanswered for six attempts (about two minutes).
+  await carryover.run();
+  await vi.advanceTimersByTimeAsync(62_000);
+  expect(store.snapshot().mutesMoved).toBe(false);
+  relay.write(applied(1));
+  await vi.advanceTimersByTimeAsync(64_000);
+  expect(store.snapshot().mutesMoved).toBe(true);
+  // The evidence wait still starts from its first step.
+  relay.write(applied(1));
+  await vi.advanceTimersByTimeAsync(14 * 60_000);
+  expect(store.snapshot().carried).toBe(true);
+  carryover.dispose();
+});
+
+test("an account with no NIP-RS state moves without waiting for evidence", async () => {
+  const { relay, store } = await loadedStore(rows);
+  const base = nipRs(
+    {},
+    {},
+    {
+      evidence: { [CHANNEL]: { sampled: undefined } },
+    },
+  );
+  await createCarryover(source(base, EMPTY_READ_STATE, new Set()), store).run();
+  expect(relay.writes()).toEqual([]);
+  expect(store.snapshot().carried).toBe(true);
+});
+
+test("a mute whose outcome is unknown is sent again after a backoff", async () => {
+  vi.useFakeTimers();
+  const { relay, store } = await loadedStore(rows);
+  store.settleMutes();
+  let muted = new Set<string>();
+  const changed = followMutes(
+    store,
+    () => muted,
+    () => 1,
+  );
+  const unknown = { status: "unknown", retryable: true };
+  relay.write({ outcomes: [unknown] });
+  for (let read = 0; read < 4; read++)
+    relay.read({ rows: [], totals: null, marker: "1.0" });
+  muted = new Set([CHANNEL]);
+  changed();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(relay.writes()).toHaveLength(1);
+  // Another trigger during the backoff sends nothing.
+  changed();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(relay.writes()).toHaveLength(1);
+  // After it, the same mute goes again, and once applied it is not resent.
+  relay.write(applied(1));
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(relay.writes().map((request) => request.body)).toEqual([
+    {
+      intents: [
+        { type: "set_state", target: { channel_id: CHANNEL }, state: "muted" },
+      ],
+    },
+    {
+      intents: [
+        { type: "set_state", target: { channel_id: CHANNEL }, state: "muted" },
+      ],
+    },
+  ]);
+  changed();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(relay.writes()).toHaveLength(2);
+  changed.dispose();
+});
+
+test("a mute follower disposed while a mute is in flight schedules no retry", async () => {
+  vi.useFakeTimers();
+  let answer: ((outcomes: IntentOutcome[]) => void) | undefined;
+  const store = {
+    snapshot: () => ({ mutesMoved: true }),
+    carry: () =>
+      new Promise<IntentOutcome[]>((resolve) => {
+        answer = resolve;
+      }),
+  } as unknown as ActivityStore;
+  let muted = new Set<string>();
+  const changed = followMutes(store, () => muted);
+  muted = new Set([CHANNEL]);
+  changed();
+  changed.dispose();
+  answer?.(["unknown"]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(0);
 });

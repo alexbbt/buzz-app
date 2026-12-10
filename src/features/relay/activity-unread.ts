@@ -92,22 +92,27 @@ function indexRows(rows: ReadonlyMap<string, ActivityRow>): RowIndex {
   return { conversation, threads, thread };
 }
 
-/** A channel's sidebar row from its relay row. Message counts stay local;
- * the relay decides whether the row is unread. A muted row keeps local
- * attention, since a mention gets through a mute. */
+/** A channel's unread from its relay row, in its top-level fields and its
+ * sidebar row alike, so every caller (the row, Mark as read or unread,
+ * Escape, archived DMs) agrees. Message counts stay local; the relay decides
+ * whether the channel is unread. A muted row keeps local attention, since a
+ * mention gets through a mute. */
 function channelSnapshot(
   base: UnreadSnapshot,
   row: ActivityRow,
   threads: readonly ActivityRow[],
 ): UnreadSnapshot {
   const attention = row.unread || row.muted ? (base.attentionCount ?? 0) : 0;
+  // A muted row's mention still shows, as it does on the NIP-RS path.
+  const observed =
+    row.unread || attention > 0 ? Math.max(1, base.observedCount ?? 0) : 0;
   return Object.freeze({
     ...base,
+    observedCount: observed,
+    attentionCount: attention,
     manual: "none",
     row: Object.freeze({
-      // A muted row's mention still shows, as it does on the NIP-RS path.
-      observedCount:
-        row.unread || attention > 0 ? Math.max(1, base.observedCount ?? 0) : 0,
+      observedCount: observed,
       attentionCount: attention,
       threadCount: threads.filter((thread) => thread.unread).length,
       markedCount: 0,
@@ -310,8 +315,10 @@ function rowViews(
           })
         : activity,
   );
+  // Each subscription owns its store listener: callers pass one callback
+  // for many targets, and the store's set would hold it once for all.
   const both = (stop: () => void, listener: () => void) => {
-    const stopStore = store.subscribe(listener);
+    const stopStore = store.subscribe(() => listener());
     return () => {
       stop();
       stopStore();
@@ -361,15 +368,20 @@ function relayReading(
     return Object.freeze({
       view: handle.view,
       dispose: handle.dispose,
+      // Only what the lease read goes to the relay: a dwell a newer Mark as
+      // unread invalidated must not clear it on every device.
       async observe(messageIds: readonly string[]) {
-        await handle.observe(messageIds);
-        send(intents.messages(messageIds.filter(tagsYou)));
+        const read = (await handle.observe(messageIds)) ?? messageIds;
+        send(intents.messages(read.filter(tagsYou)));
+        return read;
       },
       async catchUp(messageId: string, replyRoot?: string) {
-        await handle.catchUp(messageId, replyRoot);
+        const read = (await handle.catchUp(messageId, replyRoot)) ?? true;
+        if (!read) return false;
         const root = replyRoot ?? rootId;
         const target = root ? { channelId, rootId: root } : { channelId };
         send([{ type: "mark_through", target, messageId }]);
+        return true;
       },
     });
   };
@@ -493,7 +505,9 @@ export function createActivityUnread({
 }: ActivityUnreadOptions): UnreadCapability {
   const rows = new RelayRows(store);
   const intents = new ActivityIntents(rows, base, event);
-  const send: Send = (sent) => void store.send(sent).catch(() => {});
+  const send: Send = (sent) => {
+    if (sent.length) void store.send(sent).catch(() => {});
+  };
   const tagsYou = (id: string) => {
     const found = event(id);
     return !!found && tagsViewer(found, viewer);
