@@ -400,7 +400,7 @@ it.each([
   ["admin", "member", false],
   ["admin", "admin", false],
   ["owner", "writer", true],
-  ["admin", "writer", false],
+  ["admin", "writer", true],
 ] as const)(
   "lets an %s add someone directly as %s from the split menu (Agent: %s)",
   async (actor, role, agent) => {
@@ -472,29 +472,35 @@ it.each([
   },
 );
 
-it("leaves post only out of the split menu in an open channel", async () => {
-  const t = await setup(
-    "owner",
-    "absent",
-    true,
-    undefined,
-    false,
-    undefined,
-    false,
-    true,
-    undefined,
-    undefined,
-    "public",
-  );
-  await t.user.type(screen.getByRole("searchbox"), "Morgan");
-  await t.user.click(
-    await screen.findByRole("button", { name: /^Add Morgan .* as$/ }),
-  );
-  await screen.findByRole("menuitem", { name: /^View only/ });
-  expect(
-    screen.queryByRole("menuitem", { name: /^Post only/ }),
-  ).not.toBeInTheDocument();
-});
+it.each([
+  ["an agent in an open channel", true, "public"],
+  ["a person in a private channel", false, "private"],
+] as const)(
+  "leaves post only out of the split menu for %s",
+  async (_, agent, visibility) => {
+    const t = await setup(
+      "owner",
+      "absent",
+      true,
+      undefined,
+      agent,
+      undefined,
+      false,
+      true,
+      undefined,
+      undefined,
+      visibility,
+    );
+    await t.user.type(screen.getByRole("searchbox"), "Morgan");
+    await t.user.click(
+      await screen.findByRole("button", { name: /^Add Morgan .* as$/ }),
+    );
+    await screen.findByRole("menuitem", { name: /^View only/ });
+    expect(
+      screen.queryByRole("menuitem", { name: /^Post only/ }),
+    ).not.toBeInTheDocument();
+  },
+);
 
 it("cancels an addition from the split menu and retains the search and keyboard focus", async () => {
   const t = await setup("owner", "absent");
@@ -1344,15 +1350,16 @@ it.each([
   ["the owner of an open channel", "owner", "public", false],
   ["a member of a private channel", "member", "private", false],
   ["the owner of a Huddle room", "owner", "huddle", false],
+  ["an admin of a private channel, for a person", "admin", "private", false],
 ] as const)(
   "offers posting only to %s: %s",
-  async (_, actor, visibility, offered) => {
+  async (name, actor, visibility, offered) => {
     const t = await setup(
       actor,
       "member",
       true,
       undefined,
-      false,
+      !name.endsWith("for a person"),
       undefined,
       false,
       true,
@@ -1414,7 +1421,13 @@ it.each(["member", "bot", "admin", "guest", "writer"] as const)(
     await screen.findByRole("menuitem", { name: "Remove from channel" });
     expect(
       screen.getAllByRole("menuitemradio").map((item) => item.textContent),
-    ).toEqual(["Admin", "Participating", "Viewing only", "Posting only"]);
+    ).toEqual([
+      "Admin",
+      "Participating",
+      "Viewing only",
+      // Writer is offered only to agents (the bot row); a person who has it still sees it checked.
+      ...(role === "writer" || role === "bot" ? ["Posting only"] : []),
+    ]);
     expect(
       screen.getByRole("menuitemradio", { name: caption }),
     ).toHaveAttribute("aria-checked", "true");

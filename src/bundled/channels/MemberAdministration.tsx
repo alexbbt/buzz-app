@@ -291,7 +291,7 @@ export function MemberRow({
   messagePending?: boolean | undefined;
   /** Names the conversation in actions: Remove from chat or channel. */
   place: "chat" | "channel" | "DM";
-  /** Hosts that manage their own roles (docs, plugin records) never get writer. */
+  /** Writer is for integrations: offered only to agents, and never by hosts that manage their own roles. */
   canGrantWriter?: boolean | undefined;
   invitationAction?: ReactNode;
   /** The search highlight, for rows a picker can choose with Enter. */

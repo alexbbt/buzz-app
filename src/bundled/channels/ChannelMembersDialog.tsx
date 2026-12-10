@@ -270,7 +270,7 @@ const MemberIdentityRow = memo(function MemberIdentityRow({
   busy: boolean;
   addDisabled: boolean;
   canAddWithRole: boolean;
-  /** Offer writer only where the viewer may grant it in a real channel. */
+  /** Offer writer only where the viewer may grant it in a real channel; rows offer it only to agents. */
   canGrantWriter: boolean;
   /** Set on rows the search highlight can choose. */
   highlightId?: string | undefined;
@@ -376,7 +376,7 @@ const MemberIdentityRow = memo(function MemberIdentityRow({
       session={session}
       channelId={channelId}
       place={place}
-      canGrantWriter={canGrantWriter}
+      canGrantWriter={canGrantWriter && isAgent}
       pubkey={pubkey}
       name={name}
       agent={isAgent}
@@ -417,7 +417,9 @@ const MemberIdentityRow = memo(function MemberIdentityRow({
                     <MenuGroupLabel>Add as</MenuGroupLabel>
                     {additionRoles
                       .filter(
-                        (option) => option.role !== "writer" || canGrantWriter,
+                        (option) =>
+                          option.role !== "writer" ||
+                          (canGrantWriter && isAgent),
                       )
                       .map((option) => (
                         <MenuItem
