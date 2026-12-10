@@ -12555,6 +12555,112 @@ describe("a turn closing or reloading the app stopped", () => {
         vi.useRealTimers();
       }
     });
+    it("asks once custody unknown mid-read turns out lost and comes back", async () => {
+      const asked = ownerMessage("saved", "Echo, go on", nowSeconds(), [
+        ["p", bot],
+      ]);
+      const storage = auto(memoryStorage());
+      await writeInterrupted(storage, bot, { [asked.id]: "saved" });
+      let confirm!: () => void;
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.useFakeTimers();
+      try {
+        const app = await setup({
+          storage,
+          identities: [echo],
+          resumes: true,
+          history: [asked],
+          answer: ({ workingUntil }) => workingUntil(working()),
+          extend: ({ session }) => {
+            const resolve = session.channels.resolve;
+            if (!resolve) throw new Error("No channel resolve");
+            vi.mocked(resolve).mockImplementationOnce(
+              () =>
+                new Promise<never>((done) => {
+                  confirm = () => done(undefined as never);
+                }),
+            );
+          },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(confirm).toBeDefined();
+        app.native.claim.mockRejectedValue(new Error("Custody unknown"));
+        await vi.advanceTimersByTimeAsync(60_000);
+        confirm();
+        await vi.advanceTimersByTimeAsync(0);
+        // Another copy holds Echo, and may run the turn; then hands it back.
+        app.native.claim.mockResolvedValue(false);
+        await vi.advanceTimersByTimeAsync(60_000);
+        app.native.claim.mockResolvedValue(true);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(names(app.service.snapshot().interrupted)).toEqual(["Echo"]);
+        expect(app.run).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+        warn.mockRestore();
+      }
+    });
+
+    it("pauses follow-ups for an agent another copy took during its check, once held again", async () => {
+      const asked = mention();
+      const other = ownerMessage(channel, "Birch, go on", nowSeconds(), [
+        ["p", sibling],
+      ]);
+      const local = auto(memoryStorage());
+      await writeInterrupted(local, bot, { [asked.id]: channel });
+      await writeInterrupted(local, sibling, { [other.id]: channel });
+      local.setItem(
+        `${AUTO_RESUMED_PREFIX}${sibling}`,
+        JSON.stringify([other.id]),
+      );
+      let open!: () => void;
+      const gate = new Promise<void>((done) => {
+        open = done;
+      });
+      let gated = true;
+      const storage: AgentStore = {
+        ...local,
+        read: async (key) => {
+          if (gated && key === `${AUTO_RESUMED_PREFIX}${sibling}`) await gate;
+          return local.read(key);
+        },
+      };
+      const birch = { ...echo, pubkey: sibling, name: "Birch" };
+      const notBirch = async (pubkey: string) => pubkey !== sibling;
+      let pause!: MockInstance<ReturnType<typeof followUpQueue>["pauseAfter"]>;
+      vi.useFakeTimers();
+      try {
+        const app = await setup({
+          storage,
+          identities: [echo, birch],
+          resumes: true,
+          history: [asked, other],
+          answer: ({ workingUntil }) => workingUntil(working()),
+          extend: ({ native, session }) => {
+            pause = vi.spyOn(followUpQueue(session), "pauseAfter");
+            native.claim.mockImplementation(notBirch);
+          },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(resumedOf(app.run)).toEqual(["Echo, go on (resumed)"]);
+        // Birch is held, and taken again while the check reads its record.
+        app.native.claim.mockResolvedValue(true);
+        await vi.advanceTimersByTimeAsync(60_000);
+        app.native.claim.mockImplementation(notBirch);
+        await vi.advanceTimersByTimeAsync(60_000);
+        gated = false;
+        open();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(pause.mock.calls.map(([agent]) => agent)).not.toContain(sibling);
+        app.native.claim.mockResolvedValue(true);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(names(app.service.snapshot().interrupted)).toEqual(["Birch"]);
+        expect(pause).toHaveBeenCalledWith(sibling, { [other.id]: channel });
+        pause.mockRestore();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("resumes a placed mention in the place, and with the notes, its first turn was given", async () => {

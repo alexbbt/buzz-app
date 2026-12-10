@@ -3111,7 +3111,11 @@ export class AgentsService extends Service implements Agents {
       on: boolean;
       resuming: readonly Agent[];
     }) => {
-      for (const agent of fresh) this.autoSaving.delete(agent.key);
+      for (const agent of fresh) {
+        this.autoSaving.delete(agent.key);
+        // Another copy took it during the check: considered again once held.
+        if (!runners.runs(agent.key)) this.autoTried.delete(agent.key);
+      }
       const still = runners.interrupted();
       const keys = resuming
         .map((agent) => agent.key)

@@ -1052,6 +1052,16 @@ export class AgentRunners {
     )
       this.followUpHolds.delete(key);
   }
+  /** Drops the choice to resume `key`'s turns, as another copy holds it
+   * now and may run them: if this copy holds it again, the notice asks. */
+  private forgetResume(key: AgentKey) {
+    this.resuming.delete(key);
+    this.automatic.delete(key);
+    this.autoTries.delete(key);
+    this.resumeRetries.delete(key);
+    this.autoKept.delete(key);
+    this.autoAsked.delete(key);
+  }
   /** Forgets the turns the app left `keys` working on last time. */
   dismissInterrupted(keys: readonly AgentKey[]) {
     for (const key of keys) {
@@ -2329,12 +2339,7 @@ export class AgentRunners {
         // turns, and the notice asks if it holds it again.
         if (!this.runs(runner.key)) {
           this.left = { ...this.left, [runner.key]: left };
-          this.resuming.delete(runner.key);
-          this.automatic.delete(runner.key);
-          this.autoTries.delete(runner.key);
-          this.resumeRetries.delete(runner.key);
-          this.autoKept.delete(runner.key);
-          this.autoAsked.delete(runner.key);
+          this.forgetResume(runner.key);
           this.host.abandonFollowUps?.(agent, channels);
           return;
         }
@@ -4875,10 +4880,11 @@ export class AgentRunners {
   private claim(runner: Runner) {
     return this.custodied(runner.member.pubkey, async () => {
       try {
-        return this.claimed(
-          runner,
-          (await this.host.custody?.claim(runner.member.pubkey)) ?? false,
-        );
+        const held =
+          (await this.host.custody?.claim(runner.member.pubkey)) ?? false;
+        // Another copy holds it: that copy may run its turns meanwhile.
+        if (!held) this.forgetResume(runner.key);
+        return this.claimed(runner, held);
       } catch (error) {
         this.claimed(runner, false, false);
         // Uncertain custody must not admit a stale protection policy.
