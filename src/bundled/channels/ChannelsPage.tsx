@@ -72,9 +72,11 @@ import {
 import type { Seen } from "../../features/seen/service";
 import {
   type ConversationTab,
+  choseSince,
   entryPane,
   panelTabId,
   rootOfTab,
+  type TabSelection,
   tabPane,
   threadTab,
   useChannelTabState,
@@ -1302,6 +1304,8 @@ function ChannelWorkspace({
     !!navigation.target.detail &&
     navigation.target.context === "channel";
   const detailReply = detailSource && requestedMessage !== requestedThread;
+  // A held visit the person chose something else over; its tab opens behind.
+  const supersededThread = useRef<PageNavigation>(undefined);
   const routedThread = useMemo(
     () =>
       !cached &&
@@ -1730,7 +1734,10 @@ function ChannelWorkspace({
     // replaced. Main-pane threads keep their place and state, as before.
     hostPanes: fullscreenMedia ? ["main"] : undefined,
     navigation: navigator,
-    routed: routedThread,
+    routed:
+      routedThread && supersededThread.current === routedThread.navigation
+        ? { ...routedThread, behind: true }
+        : routedThread,
     onVisitPanel: visitPanel,
     onCloseTabs: (tabs, entries, keep) => {
       const remaining = tabState.entries.filter(
@@ -1967,15 +1974,10 @@ function ChannelWorkspace({
   // sheet's is: the conversation stays as it is until no page takes it.
   const [heldThread, setHeldThread] = useState<PageNavigation>();
   const releasedThread = useRef<PageNavigation>(undefined);
-  // The selection when the hold began. Choosing another tab, or opening or
-  // closing the side pane, during it ends the offer, and the visit then opens
-  // behind that choice.
-  const heldSelection = useRef<{
-    side: string;
-    main: string | undefined;
-    paneShown: boolean;
-  }>(undefined);
-  const supersededThread = useRef<PageNavigation>(undefined);
+  // The selection when the hold began. Choosing another tab, showing or
+  // hiding the side pane, or opening a side launcher during it ends the
+  // offer, and the visit then opens behind that choice.
+  const heldSelection = useRef<TabSelection>(undefined);
   // A thread chosen in this conversation and offered to pages first.
   const chosenThread = useRef<{
     channelId: string;
@@ -2064,11 +2066,7 @@ function ChannelWorkspace({
       holdsMessageLinkOffer(navigation)
     ) {
       if (heldThread !== navigation) {
-        heldSelection.current = {
-          side: tabState.getSelected(),
-          main: tabState.getMainSelected(),
-          paneShown: tabState.getPaneShown(),
-        };
+        heldSelection.current = tabState.getSelection();
         setHeldThread(navigation);
       }
       return;
@@ -2277,7 +2275,7 @@ function ChannelWorkspace({
     tabState.setPaneOpen,
     tabState.getSelected,
     tabState.getMainSelected,
-    tabState.getPaneShown,
+    tabState.getSelection,
     handoff?.activityAgent,
     currentId,
     panels,
@@ -2289,27 +2287,14 @@ function ChannelWorkspace({
   useLayoutEffect(() => {
     const held = heldThread;
     const from = heldSelection.current;
-    if (
-      !held ||
-      !from ||
-      (tabState.selected === from.side &&
-        tabState.mainSelected === from.main &&
-        tabState.paneShown === from.paneShown)
-    )
-      return;
+    if (!held || !from || !choseSince(from, tabState.selection)) return;
     // The person chose another tab while pages were offered the thread: no
     // page takes it now, and it opens behind their choice.
     supersededThread.current = held;
     chosenThread.current = undefined;
     spendMessageLinkOffer(held);
     releaseThread();
-  }, [
-    heldThread,
-    tabState.selected,
-    tabState.mainSelected,
-    tabState.paneShown,
-    releaseThread,
-  ]);
+  }, [heldThread, tabState.selection, releaseThread]);
   const mounted = useRef(false);
   const channel = useRef(current?.id);
   useLayoutEffect(() => {
@@ -4106,7 +4091,14 @@ function ChannelWorkspace({
                     drag={secondary.drag.side}
                     value={selectedTab}
                     focusOnMount={
-                      !membersOpen && (continuingVisit || !!routedThread)
+                      !membersOpen &&
+                      // A thread opened behind the person's choice leaves
+                      // focus where they put it.
+                      !(
+                        routedThread &&
+                        supersededThread.current === routedThread.navigation
+                      ) &&
+                      (continuingVisit || !!routedThread)
                     }
                     select={selectPanelTab}
                     items={[

@@ -19,6 +19,7 @@ import type {
 import { readView, writeView } from "../../shared/view-state";
 import {
   channelTabs,
+  choseSince,
   panelTabId,
   rootOfTab,
   useChannelTabState,
@@ -1815,5 +1816,55 @@ test("a thread opened behind the person's choice leaves the side tab shown in pl
     }),
   );
   expect(h.result.current.selected).toBe(panelTabId(pins));
+  expect(h.result.current.mainSelected).toBe("thread:alpha:first");
+});
+
+test("during a hold, a launcher or a tab chosen counts as a choice, and an agent's tab or a launcher-only pane's held tab does not", () => {
+  const session = tabSession();
+  const tabs = channelTabs(session);
+  const h = renderHook(() => useChannelTabState(session, "alpha"));
+  const drawer = {
+    panel: { key: "example/side", channelPlacement: "side" },
+    context: { channelId: "alpha" },
+    target: "side",
+  } as unknown as ChannelDrawerOpening;
+  const pins: PanelOpening = {
+    channelId: "alpha",
+    panel: { key: "pins" } as RegisteredPanel,
+    target: "alpha-pins",
+  };
+  act(() => h.result.current.setEntries([pins]));
+  act(() => h.result.current.openThreadTab("alpha", "first", "first"));
+  // A side launcher opened while the pane already shows a tab.
+  let from = h.result.current.getSelection();
+  act(() => {
+    h.result.current.setSideDrawer(drawer);
+    h.result.current.setSidePanel(true);
+  });
+  expect(choseSince(from, h.result.current.selection)).toBe(true);
+  // The person moves the side thread to main: a choice. An agent's tab
+  // opened after it settles on the side tab already shown: none.
+  from = h.result.current.getSelection();
+  act(() => h.result.current.moveTab("thread:alpha:first", "main", 0));
+  expect(choseSince(from, h.result.current.selection)).toBe(true);
+  from = h.result.current.getSelection();
+  act(() => {
+    tabs.open("alpha", "agent");
+  });
+  expect(choseSince(from, h.result.current.selection)).toBe(false);
+  // With only the launcher left in the side pane, a thread opened behind
+  // stays out of main and leaves the pane open on the launcher.
+  act(() => h.result.current.setEntries([]));
+  act(() => h.result.current.closeTabs("thread:alpha:first"));
+  act(() =>
+    h.result.current.enterVisit("held:thread", {
+      channelId: "alpha",
+      messageId: "held",
+      rootId: "held",
+      behind: true,
+    }),
+  );
+  expect(h.result.current.paneOpen).toBe(true);
+  expect(h.result.current.sideDrawer).toBe(drawer);
   expect(h.result.current.mainSelected).toBe("thread:alpha:first");
 });

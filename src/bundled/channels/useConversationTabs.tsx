@@ -266,7 +266,14 @@ export function useConversationTabs({
   navigation?: Pick<Navigation, "open"> | undefined;
   /** The route's thread request, handed only to the tab that matches it. */
   routed?:
-    | { channelId: string; messageId: string; navigation: PageNavigation }
+    | {
+        channelId: string;
+        messageId: string;
+        navigation: PageNavigation;
+        /** Its tab opened behind the person's choice: its reader opens as an
+         * ordinary tab, leaving focus where they put it. */
+        behind?: boolean | undefined;
+      }
     | undefined;
   onCloseThread?(
     tab: Extract<Tab, { kind: "thread" }>,
@@ -1274,7 +1281,8 @@ export function useConversationTabs({
       else if (!visitTab.shown.has(tab.id)) return [];
       const route =
         routed?.channelId === tab.channelId &&
-        routed.messageId === tab.messageId
+        routed.messageId === tab.messageId &&
+        !routed.behind
           ? routed.navigation
           : undefined;
       return [

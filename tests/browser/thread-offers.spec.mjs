@@ -354,9 +354,16 @@ test.describe("Side-pane thread placement", () => {
       await expect(
         page.getByRole("region", { name: "Side fixture panel", exact: true }),
       ).toBeVisible();
+      // The thread's tab, behind, leaves focus where the person put it.
       await expect(
-        page.getByRole("textbox", { name: "Reply to thread", exact: true }),
-      ).not.toBeFocused();
+        tabs.getByRole("tab", { name: /Thread root 1/ }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", {
+          name: "Toggle side panel fixture",
+          exact: true,
+        }),
+      ).toBeFocused();
     });
   });
 

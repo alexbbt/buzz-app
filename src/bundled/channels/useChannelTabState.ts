@@ -162,6 +162,35 @@ const sideEmpty = (state: State) =>
   !state.settings &&
   !sideEntries(state).length &&
   !state.tabs.some((tab) => tabPane(tab) === "side");
+/** What the person has chosen to see in a channel's panes. */
+export type TabSelection = Readonly<{
+  side: string;
+  /** The side tab shown, which may stand in for a selection that is gone. */
+  sideShown: string;
+  main: string | undefined;
+  /** Whether the side pane shows anything: open, and with something in it. */
+  paneShown: boolean;
+  sidePanel: boolean;
+  sideDrawer: ChannelDrawerOpening | undefined;
+}>;
+const selectionOf = (state: State): TabSelection => ({
+  side: state.selected,
+  sideShown: sideSelection(state) || state.selected,
+  main: state.mainSelected,
+  paneShown: state.paneOpen && !sideEmpty(state),
+  sidePanel: !!state.sidePanel,
+  sideDrawer: state.sideDrawer,
+});
+/** Whether the person chose something else to see since `from`: another
+ * tab, the side pane shown or hidden, or a side launcher. A selection that
+ * settles on the tab already shown in its place, as when a tab opens into a
+ * pane whose selection was gone, is no choice. */
+export const choseSince = (from: TabSelection, now: TabSelection) =>
+  (now.side !== from.side && now.side !== from.sideShown) ||
+  now.main !== from.main ||
+  now.paneShown !== from.paneShown ||
+  now.sidePanel !== from.sidePanel ||
+  now.sideDrawer !== from.sideDrawer;
 export const selectedTabId = (selected: string, ids: readonly string[]) =>
   ids.includes(selected) ? selected : (ids[0] ?? "");
 const sideSelection = (state: State) =>
@@ -1099,21 +1128,20 @@ export function useChannelTabState(
     () => snapshot()[key]?.mainSelected,
     [key, snapshot],
   );
-  // Whether the side pane shows anything: open, and with something in it.
-  const getPaneShown = useCallback(() => {
-    const current = snapshot()[key] ?? empty;
-    return current.paneOpen && !sideEmpty(current);
-  }, [key, snapshot]);
+  const getSelection = useCallback(
+    () => selectionOf(snapshot()[key] ?? empty),
+    [key, snapshot],
+  );
   // Workspace callbacks list this object as a dependency; a fresh object per
   // render would recreate them and re-render every memoized message row.
   return useMemo(
     () => ({
       ...state,
-      paneShown: state.paneOpen && !sideEmpty(state),
+      selection: selectionOf(state),
       // Synchronous actions need the selection before React rerenders.
       getSelected,
       getMainSelected,
-      getPaneShown,
+      getSelection,
       threadVisits,
       detailVisits,
       setEntries,
@@ -1140,7 +1168,7 @@ export function useChannelTabState(
       state,
       getSelected,
       getMainSelected,
-      getPaneShown,
+      getSelection,
       threadVisits,
       detailVisits,
       setEntries,
