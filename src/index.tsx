@@ -258,7 +258,8 @@ export function apply(ctx: PluginContext) {
     looks,
   ))
     ctx.agents.addTool(tool);
-  ctx.agents.addInstructions({
+  // An older Buzz has no plugin instructions; the tools still work there.
+  ctx.agents.addInstructions?.({
     id: "canvas",
     text: "To show people a web page, map or video beside the conversation, open it on the canvas with canvas_open; call canvas_read first for the view types and their state. canvas_look shows you a view as a picture and canvas_act clicks, types or presses a key in it: use them only when someone here asks what a view shows or asks you to do something in it.",
   });
