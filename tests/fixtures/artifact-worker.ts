@@ -42,13 +42,18 @@ const handlers = {
   },
   async work({ count }) {
     const start = Date.now();
+    // The plugin's own compute on its rows, before any storage I/O.
+    Array.from({ length: count }, (_, index) =>
+      definition.project({ record: { id: "task-" + index }, preference: { pinned: true } }),
+    ).sort((a, b) => b[0].order.localeCompare(a[0].order));
+    const computed = Date.now();
     for (let index = 0; index < count; index++)
       await tasks.preferences.update("task-" + index, (current) => ({
         ...current,
         pinned: true,
       }));
     const page = await tasks.page({ index: "pin", value: "true", limit: count + 10 });
-    return { start, end: Date.now(), read: page.entries.length };
+    return { start, computed, end: Date.now(), read: page.entries.length };
   },
   async get({ key }) {
     return { value: await tasks.preferences.get(key) };
