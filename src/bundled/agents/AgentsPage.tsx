@@ -416,8 +416,15 @@ export function AgentsPage({
   // Removing an agent closes only its own panel, without asking.
   const removed = (pubkey: string) =>
     setSelectedKey((key) => (key === pubkey ? undefined : key));
-  const moved = (from: string, to: string) =>
-    setSelectedKey((key) => (key === from ? to : key));
+  // Follows an agent's setup to `to` only while its panel is still the one
+  // shown, and runs `then` just when it does. The panel here is the agent's
+  // own finishing setup, which has no edits to discard.
+  const moved = (from: string, to: string, then?: () => void) => {
+    if (leave.current.selectedKey !== from) return;
+    leave.current.selectedKey = to;
+    setSelectedKey(to);
+    then?.();
+  };
   // Focus inside the panel goes with it, so the closed agent's card takes it
   // once the close goes ahead. Focus elsewhere stays.
   const profileSide = useRef<HTMLElement>(null);
@@ -1755,7 +1762,7 @@ function AgentPeek({
   onReplaced(from: string, to: string): void;
   /** Shows the agent setup ended on: this one, its replacement, or the
    * owner's first agent from another device. */
-  onFinished(from: string, to: string): void;
+  onFinished(from: string, to: string, then?: () => void): void;
   /** Finish setup's last failure, which outlives this panel. */
   failure: unknown;
   onFailure(reason: unknown): void;
@@ -1774,8 +1781,7 @@ function AgentPeek({
       onFinished(current, live.pubkey);
     } catch (reason) {
       if (reason instanceof AdoptExistingAgent) {
-        onFinished(current, reason.pubkey);
-        completeAdoption(reason);
+        onFinished(current, reason.pubkey, () => completeAdoption(reason));
       } else onFailure(reason);
     }
     setFinishing(false);

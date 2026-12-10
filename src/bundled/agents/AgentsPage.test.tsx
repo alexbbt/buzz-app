@@ -7040,6 +7040,30 @@ it("ends the pending adoption once Finish setup opens the winner another device 
   expect(pendingAdoption(pending)).toBeUndefined();
 });
 
+it("keeps the pending adoption when the owner switched panels while Finish setup recovered its winner", async () => {
+  const user = userEvent.setup();
+  const sky: Agent = { ...agent("Sky", 4), place: "hosted", unfinished: true };
+  const far: Agent = { ...agent("Far", 3), place: "elsewhere", attention: {} };
+  const { agents } = setup([sky, far, agent("Ada", 1)]);
+  const pending = ["target", "subject", "Sky", "wss://c.example"] as const;
+  const winner = new AdoptExistingAgent(far.pubkey, "request-1");
+  rememberAdoption(pending, winner.pubkey, "request-1");
+  let recovered!: () => void;
+  agents.finish.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        recovered = () => reject(winner);
+      }),
+  );
+  await user.click(screen.getByText("Sky"));
+  await user.click(screen.getByRole("button", { name: "Finish setup" }));
+  await user.click(screen.getByText("Ada"));
+  expect(await screen.findByRole("heading", { name: "Ada" })).toBeVisible();
+  await act(async () => recovered());
+  expect(screen.getByRole("heading", { name: "Ada" })).toBeVisible();
+  expect(pendingAdoption(pending)).toMatchObject({ pubkey: far.pubkey });
+});
+
 it("keeps an adoption pending through an agent card's creation until the agent from another device is opened", async () => {
   const user = userEvent.setup();
   const base = {
