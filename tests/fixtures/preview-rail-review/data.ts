@@ -257,3 +257,22 @@ export const media = (url: string) => sources.get(url);
 export const landscapes = Array.from({ length: 10 }, (_, i) =>
   image(`Trip ${i + 1}.jpg`, 1600, 1067, scenery("", (i * 36 + 190) % 360)),
 );
+
+/** Ten trip photos in a usual camera-roll mix, interleaved: 6 landscape (4:3
+ * and 3:2), 3 portrait (3:4 and 2:3) and 1 square. */
+export const tripPhotos = (
+  [
+    [1600, 1200],
+    [1200, 1600],
+    [1600, 1067],
+    [1600, 1200],
+    [1400, 1400],
+    [1600, 1067],
+    [1067, 1600],
+    [1600, 1200],
+    [1200, 1600],
+    [1600, 1067],
+  ] as const
+).map(([width, height], i) =>
+  image(`Coast ${i + 1}.jpg`, width, height, scenery("", (i * 36 + 190) % 360)),
+);

@@ -6,7 +6,7 @@ import { MediaAttachment } from "../../../src/features/messages/MediaAttachment"
 import { MessageAttachments } from "../../../src/features/messages/MessageAttachments";
 import styles from "../../../src/features/messages/Messages.module.css";
 import type { Attachment } from "../../../src/features/relay/contracts";
-import { audioClip, clip, files, landscapes, media } from "./data";
+import { audioClip, clip, files, landscapes, media, tripPhotos } from "./data";
 import { conversation, makeConversation } from "./plugins";
 import { type Example, Message, openMedia, row, session } from "./session";
 
@@ -30,11 +30,15 @@ type Content = Readonly<{
   pluginLinks?: readonly string[];
 }>;
 
-type Layout = "A" | "B" | "C" | "D" | "today";
+type Layout = "A" | "A2" | "B" | "C" | "D" | "today";
 const layouts: Record<Layout, { label: string; note: string }> = {
   A: {
     label: "A. Two rows, media first",
     note: "Composed: the large photo rail, then the small rail.",
+  },
+  A2: {
+    label: "A2. Medium photo rail",
+    note: "A with the large rail's tiles at 11rem, about a grid tile's height.",
   },
   B: {
     label: "B. One rail, media first",
@@ -325,8 +329,13 @@ function Draw({
         </div>
       );
     case "A":
+    case "A2":
       return (
-        <div className="media-first">
+        <div
+          className={
+            layout === "A2" ? "media-first medium-rail" : "media-first"
+          }
+        >
           <Placed
             example={example(extras)}
             block={[
@@ -378,6 +387,7 @@ export function Decide() {
   const panels: readonly { label: string; layout: Layout }[] = [
     { label: "Today", layout: "today" },
     { label: "A · Large photo rail", layout: "A" },
+    { label: "A2 · Medium photo rail", layout: "A2" },
     { label: "B · One large rail", layout: "B" },
     { label: "C · Bigger grid", layout: "C" },
     { label: "D · One small rail", layout: "D" },
@@ -452,7 +462,7 @@ const eats = [
 const current: Content = {
   id: "current",
   text: `Catching up on the news from the trip ${news.join(" ")}`,
-  media: landscapes,
+  media: tripPhotos,
 };
 
 export const scenarioQuestions = [

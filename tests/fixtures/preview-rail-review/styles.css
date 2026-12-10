@@ -101,6 +101,10 @@ body {
 .one-small-rail .buzz-scroll-row {
   --rail-large-height: var(--rail-small-height);
 }
+/* Fixture-only: A2's photo tiles at about a grid tile's height. */
+.medium-rail .buzz-scroll-row {
+  --rail-large-height: 11rem;
+}
 /* Not a design option: wraps the rail so a screenshot shows every item. */
 .unrolled .buzz-scroll-row {
   flex-wrap: wrap;
