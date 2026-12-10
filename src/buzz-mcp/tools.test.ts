@@ -803,6 +803,7 @@ it.each([
   // A key-qualified name tags its member outright.
   [`hi @Bob (${bob})`, [], [bob]],
   [`hi @Bob (${"e".repeat(64)})`, [], "Not in this channel"],
+  [`hi @Alice Smith, check event (${"e".repeat(64)})`, [], [alice]],
   // Only that key's own name qualifies it, so an earlier @name still counts.
   [`hi @Alice Smith and @Bob (${bob})`, [], [alice, bob]],
   [`hi @Alice Smith, ask Bob (${bob})`, [], [alice]],

@@ -3488,8 +3488,6 @@ class Tools {
         // otherwise the lazy name could swallow an earlier `@name`.
         const qualified = QUALIFIED.exec(rest);
         const key = qualified?.[2];
-        if (key && !members.some((member) => member.pubkey === key))
-          throw new Error(`Not in this channel: ${key}`);
         if (qualified && key && byName.get(qualified[1] as string)?.has(key)) {
           keys.add(key);
           named.push({
@@ -3500,6 +3498,16 @@ class Tools {
           continue;
         }
         const { name, found, captured } = resolve(rest);
+        // A non-member key refuses only when it qualifies this one name.
+        if (
+          qualified &&
+          key &&
+          !members.some((member) => member.pubkey === key) &&
+          (name
+            ? rest.slice(name.length).startsWith(` (${key})`)
+            : !qualified[1]?.includes("@"))
+        )
+          throw new Error(`Not in this channel: ${key}`);
         if (captured) {
           const written = prose.slice(at, at + captured.length);
           throw new Error(
