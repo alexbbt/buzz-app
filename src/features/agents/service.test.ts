@@ -128,6 +128,7 @@ import { saveOwnerSections } from "./prompt-sections";
 import { startingFolder } from "./conversation-folders";
 import { memoryStorage } from "./test-fakes";
 import { rememberFirstAgent } from "../../bundled/bestie/FirstAgentWelcome";
+import { pendingAdoption, rememberAdoption } from "./adopt-existing-agent";
 import { readView } from "../../shared/view-state";
 import { SyncedTeams } from "./team-config";
 import { TEAM_MOVES_KEY, TeamMoves } from "./team-migration";
@@ -17714,6 +17715,34 @@ it("never skips the archive of a finished hosted agent with no profile", async (
   );
   expect(remote.remove).not.toHaveBeenCalled();
   expect(service.find(hostedKey)?.place).toBe("hosted");
+});
+
+it("retires a pending adoption of a hosted agent only once its provider confirms deleting it", async () => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => saved.set(key, value),
+    removeItem: (key: string) => saved.delete(key),
+    key: (index: number) => [...saved.keys()][index] ?? null,
+    get length() {
+      return saved.size;
+    },
+  });
+  try {
+    const { service, plugin } = await setup();
+    const { type, remote } = cloud();
+    plugin.agents.register(type);
+    await service.create({ type: "example/cloud", name: "Sky" });
+    const scope = ["target", "subject", "Sky", "wss://c.example"] as const;
+    rememberAdoption(scope, hostedKey, "request-1");
+    remote.remove.mockRejectedValueOnce(new Error("provider down"));
+    await expect(service.remove(hostedKey)).rejects.toThrow("provider down");
+    expect(pendingAdoption(scope)).toMatchObject({ pubkey: hostedKey });
+    await service.remove(hostedKey);
+    expect(pendingAdoption(scope)).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("deletes a hosted agent from its provider, then from its community", async () => {

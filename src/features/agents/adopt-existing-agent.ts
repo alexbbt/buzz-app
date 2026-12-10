@@ -113,3 +113,22 @@ export function completeAdoption(
     // A record left behind only repeats an adoption already done.
   }
 }
+
+/** Ends every pending adoption of `pubkey`: the provider confirmed deleting
+ * it, so no adoption of it remains to wait for. Never for an agent that is
+ * only missing from a list, which a lagging replica also shows. */
+export function retireAdoptions(pubkey: string) {
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const storageKey = localStorage.key(i);
+      if (!storageKey?.startsWith(PENDING)) continue;
+      if (
+        JSON.parse(localStorage.getItem(storageKey) ?? "null")?.pubkey ===
+        pubkey
+      )
+        localStorage.removeItem(storageKey);
+    }
+  } catch {
+    // A record left behind only keeps its name waiting for the agent.
+  }
+}

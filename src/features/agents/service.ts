@@ -138,6 +138,7 @@ import {
   AdoptExistingAgent,
   adoption,
   AgentNotFound,
+  retireAdoptions,
 } from "./adopt-existing-agent";
 import { type CancelTurnStatus, ControlUnanswered } from "./agent-control";
 import { AgentInbox } from "./inbox";
@@ -6138,6 +6139,8 @@ export class AgentsService extends Service implements Agents {
         // Only an unfinished setup is listed here without its provider.
         if (!remote) throw new Error("its plugin isn't installed in this app");
         await remote.remove({ pubkey, community: agent.relay, signal });
+        // Its provider no longer has it, so no adoption of it can complete.
+        retireAdoptions(pubkey);
       } catch (error) {
         console.warn(`Agent ${agent.name} was not removed`, error);
         const detail = message(error).replace(/\.$/, "");

@@ -1001,6 +1001,28 @@ it("doesn't let a completed request clear a newer pending adoption for the same 
     pubkey: viewer,
   });
 });
+it.each([
+  [
+    "is missing from the provider's list, as a lagging replica would show",
+    () => response({ status: "LIST_AGENTS_STATUS_SUCCESS", agents: [] }),
+  ],
+  ["can't be looked up", () => Promise.reject(new Error("offline")) as never],
+])("keeps blocking the name while its pending winner %s", async (_, answer) => {
+  const h = await fixture();
+  await recoveredWinner(h, "Helper");
+  const registers = () =>
+    vi
+      .mocked(h.host.request)
+      .mock.calls.filter(([input]) => input.url.endsWith("/register-agent"))
+      .length;
+  const before = registers();
+  vi.mocked(h.host.request).mockImplementation(async () => answer());
+  await expect(ordinaryRegister(h, "Helper")).rejects.toMatchObject({
+    pubkey: viewer,
+  });
+  expect(registers()).toBe(before);
+});
+
 it("rejects an adopted agent without a valid key", async () => {
   const h = await fixture();
   vi.mocked(h.host.request).mockResolvedValue(
