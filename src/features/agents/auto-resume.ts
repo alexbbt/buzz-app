@@ -33,10 +33,10 @@ export async function readAutoResumed(
   storage: AgentStore,
   agent: AgentKey,
 ): Promise<ReadonlySet<string>> {
+  // A failed read rejects, so the caller asks: unread history is not empty.
+  const text = await storage.read(`${AUTO_RESUMED_PREFIX}${agent}`);
   try {
-    const saved: unknown = JSON.parse(
-      (await storage.read(`${AUTO_RESUMED_PREFIX}${agent}`)) ?? "[]",
-    );
+    const saved: unknown = JSON.parse(text ?? "[]");
     return new Set(
       Array.isArray(saved)
         ? saved.filter(

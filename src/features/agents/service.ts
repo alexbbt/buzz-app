@@ -891,8 +891,6 @@ export class AgentsService extends Service implements Agents {
   /** Those waiting for the device to check and save the try, kept out of the
    * notice. */
   private readonly autoSaving = new Set<AgentKey>();
-  /** Chats of turns this page resumed without asking. */
-  private readonly autoChats = new Set<string>();
   /** The local memberships gateway routing was last told about. */
   private gatewayKeys = new Set<AgentKey>();
   private readonly coreMemory: CoreMemoryCache;
@@ -1308,6 +1306,14 @@ export class AgentsService extends Service implements Agents {
         if (session) followUpQueue(session).pauseAfter(agent.pubkey, turns);
         return !!session;
       },
+      autoResumes: () =>
+        readAutoResumes(this.storage).catch((error) => {
+          console.warn(
+            "The choice to resume without asking was not read",
+            error,
+          );
+          return false;
+        }),
       // As `readInterrupted` does: the session drops events of a channel
       // known only from the saved roster, as at startup.
       confirmChannels: async (agent, channels, signal) => {
@@ -3102,20 +3108,20 @@ export class AgentsService extends Service implements Agents {
       const keys = resuming
         .map((agent) => agent.key)
         .filter((key) => still.has(key) && runners.runs(key));
-      if (on && keys.length && autoResumes(this.storage))
-        for (const key of keys)
-          for (const chat of Object.values(runners.interruptedTurns(key)))
-            if (chat) this.autoChats.add(chat);
-      // Follow-ups in chats an agent resumed without asking shares with one
-      // that asks also wait for that one, until the owner resumes or forgets
-      // its turns.
-      if (this.autoChats.size)
-        runners.holdFollowUps(
-          [...still].filter((key) => !keys.includes(key) && runners.runs(key)),
-          this.autoChats,
+      if (on && keys.length && autoResumes(this.storage)) {
+        // Follow-ups in a chat these agents resume in, shared with an agent
+        // that asks, wait for the owner's Send rather than for these turns.
+        const chats = new Set(
+          keys.flatMap((key) =>
+            Object.values(runners.interruptedTurns(key)).filter(Boolean),
+          ),
         );
-      if (on && keys.length && autoResumes(this.storage))
+        runners.pauseFollowUps(
+          [...still].filter((key) => !keys.includes(key) && runners.runs(key)),
+          chats,
+        );
         runners.resumeInterrupted(keys, true);
+      }
       this.update();
     };
     void check().then(done, (error) => {

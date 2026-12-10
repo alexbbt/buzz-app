@@ -694,6 +694,9 @@ export type RunnerHost = RunnerHandleHost & {
     channels: readonly string[],
     signal: AbortSignal,
   ): Promise<boolean>;
+  /** Whether the owner's choice to resume without asking is still saved:
+   * false when it is off or could not be read. */
+  autoResumes?(): Promise<boolean>;
   /** False when the agent's session is gone, so nothing was released. */
   abandonFollowUps?(
     agent: Agent,
@@ -1016,6 +1019,21 @@ export class AgentRunners {
       if (!this.runners.get(key)?.type?.resumes) continue;
       this.followUpHolds.set(key, agent);
       this.host.resumeFollowUps?.(agent, turns);
+    }
+  }
+  /** Follow-ups queued in `chats` before the restart wait for the owner's
+   * Send instead of going once another agent's turn there ends: `keys`'
+   * stopped turns there still ask. */
+  pauseFollowUps(keys: readonly AgentKey[], chats: ReadonlySet<string>) {
+    for (const key of keys) {
+      const agent = this.host.agent(key);
+      const turns = Object.fromEntries(
+        Object.entries(interruptedChannels(this.left[key])).filter(
+          ([, channel]) => chats.has(channel),
+        ),
+      );
+      if (agent && Object.keys(turns).length)
+        this.host.abandonFollowUps?.(agent, turns);
     }
   }
   /** Lets follow-ups go that waited for `key`'s turns still unanswered, as
@@ -2216,6 +2234,7 @@ export class AgentRunners {
     if (
       !this.resuming.has(runner.key) ||
       !left ||
+      !this.runs(runner.key) ||
       !agent ||
       !runner.type ||
       community?.connection.since === undefined ||
@@ -2242,6 +2261,13 @@ export class AgentRunners {
       // Each read failing leaves its turns for the next try; the other still
       // resumes what it finds.
       let retry: readonly string[] = [];
+      // The owner may have turned it off since, here or in another copy.
+      if (
+        automatic &&
+        this.host.autoResumes &&
+        !(await this.host.autoResumes())
+      )
+        return { events: [], retry: ids, off: true };
       // Without the owner's click it may run before the session discovered
       // its channels: a turn not found then may only be hidden, so it stays.
       const confirmed =
@@ -2285,17 +2311,31 @@ export class AgentRunners {
       return {
         events: [...owned, ...(agents ?? [])],
         retry: retry.filter((id) => !recovered.has(id)),
+        off: false,
       };
     };
     void read().then(
-      ({ events, retry }) => {
+      ({ events, retry, off }) => {
+        // Another copy holds it now: this one neither starts nor forgets its
+        // turns, and the notice asks if it holds it again.
+        if (!this.runs(runner.key)) {
+          this.left = { ...this.left, [runner.key]: left };
+          this.resuming.delete(runner.key);
+          this.automatic.delete(runner.key);
+          this.autoTries.delete(runner.key);
+          this.resumeRetries.delete(runner.key);
+          this.autoKept.delete(runner.key);
+          this.autoAsked.delete(runner.key);
+          this.host.abandonFollowUps?.(agent, channels);
+          return;
+        }
         // Without the owner's click, a few failed tries ask instead: a
         // channel may never be confirmed, as when the owner left it.
         const tries =
           automatic && retry.length
             ? (this.autoTries.get(runner.key) ?? 0) + 1
             : 0;
-        const giveUp = tries >= AUTO_RESUME_TRIES;
+        const giveUp = off || tries >= AUTO_RESUME_TRIES;
         if (tries && !giveUp) this.autoTries.set(runner.key, tries);
         else this.autoTries.delete(runner.key);
         const settled = !retry.length || giveUp;
@@ -2341,8 +2381,15 @@ export class AgentRunners {
             ),
           };
         if (asks.size) this.autoAsked.add(runner.key);
-        // Once nothing is left to read, the notice asks about them.
+        // Once nothing is left to read, the notice asks about them. Their
+        // chats' follow-ups wait for the owner's Send, not for an answer that
+        // may never come; the owner's Resume holds them again.
         if (settled) {
+          if (automatic && back.length)
+            this.host.abandonFollowUps?.(
+              agent,
+              Object.fromEntries(back.map((id) => [id, channels[id] ?? ""])),
+            );
           this.automatic.delete(runner.key);
           if (back.length) {
             this.resuming.delete(runner.key);
@@ -4805,12 +4852,13 @@ export class AgentRunners {
     };
   }
 
-  private claimed(runner: Runner, held: boolean) {
+  /** `lost` unless custody is only uncertain, as when a claim failed. */
+  private claimed(runner: Runner, held: boolean, lost = !held) {
     const before = this.runs(runner.key);
     runner.mayHold = held;
     runner.asked = true;
     this.heldChanged(runner, before);
-    if (!this.runs(runner.key)) this.releaseFollowUps(runner.key);
+    if (lost && !this.runs(runner.key)) this.releaseFollowUps(runner.key);
     if (before !== this.runs(runner.key)) this.host.ownershipChanged?.();
     return held;
   }
@@ -4822,7 +4870,7 @@ export class AgentRunners {
           (await this.host.custody?.claim(runner.member.pubkey)) ?? false,
         );
       } catch (error) {
-        this.claimed(runner, false);
+        this.claimed(runner, false, false);
         // Uncertain custody must not admit a stale protection policy.
         console.warn(
           `Agent ${this.host.agent(runner.key)?.name} was not claimed`,
