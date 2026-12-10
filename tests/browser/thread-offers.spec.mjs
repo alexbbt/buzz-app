@@ -81,7 +81,7 @@ test("a page claims a thread opened from its row, and Back returns to the channe
   await expect(destination(page)).toBeVisible();
   expect(await drawn(page)).toEqual({ sheet: false, tab: false });
   expect((await state(page)).entry.target).toMatchObject({ kind: "page" });
-  expect(await offers(page)).toEqual([offered(app, root)]);
+  await expect.poll(() => offers(page)).toEqual([offered(app, root)]);
   await page.goBack();
   await expect.poll(async () => (await state(page)).entry.id).toBe(origin.id);
   await expect(destination(page)).toHaveCount(0);
@@ -91,7 +91,7 @@ test("a page claims a thread opened from its row, and Back returns to the channe
   await page.goForward();
   await expect(destination(page)).toBeVisible();
   expect(await drawn(page)).toEqual({ sheet: false, tab: false });
-  expect(await offers(page)).toHaveLength(2);
+  await expect.poll(() => offers(page)).toHaveLength(2);
   await page.goBack();
   await expect.poll(async () => (await state(page)).entry.id).toBe(origin.id);
 
@@ -100,7 +100,7 @@ test("a page claims a thread opened from its row, and Back returns to the channe
   await activate(viewThread(page, root));
   await expect(sheet(page)).toBeVisible();
   await expect(destination(page)).toHaveCount(0);
-  expect(await offers(page)).toHaveLength(3);
+  await expect.poll(() => offers(page)).toHaveLength(3);
 });
 
 test("a page claims a thread opened from the channel's activity card", async ({
@@ -157,12 +157,14 @@ test("a page claims an Activity row's thread before its tab opens", async ({
   await expect(destination(page)).toBeVisible();
   expect(await drawn(page)).toEqual({ sheet: false, tab: false });
   const root = roots(app)[1];
-  expect(await offers(page)).toEqual([
-    {
-      ...offered(app, root),
-      messageId: expect.stringMatching(/^[a-f0-9]{64}$/),
-    },
-  ]);
+  await expect
+    .poll(() => offers(page))
+    .toEqual([
+      {
+        ...offered(app, root),
+        messageId: expect.stringMatching(/^[a-f0-9]{64}$/),
+      },
+    ]);
   await page.goBack();
   await expect.poll(async () => (await state(page)).entry.id).toBe(origin.id);
   await expect(destination(page)).toHaveCount(0);
@@ -210,7 +212,7 @@ test.describe("Side-pane thread placement", () => {
         .getByRole("tab", { name: /Thread root 0/ }),
     ).toBeVisible();
     await expect(destination(page)).toHaveCount(0);
-    expect(await offers(page)).toHaveLength(3);
+    await expect.poll(() => offers(page)).toHaveLength(3);
   });
 
   test("an open thread's tab is offered again, another tab chosen meanwhile keeps the selection, and a page out of time gets none", async ({
@@ -242,7 +244,7 @@ test.describe("Side-pane thread placement", () => {
     // A thread whose tab is open is offered again; declined, its tab shows.
     await activate(viewThread(page, first));
     await expect(tab(/Thread root 0/)).toHaveAttribute("aria-selected", "true");
-    expect(await offers(page)).toHaveLength(3);
+    await expect.poll(() => offers(page)).toHaveLength(3);
     await expect(destination(page)).toHaveCount(0);
 
     // Choosing another tab while a page decides ends the offer: a late claim
