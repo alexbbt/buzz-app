@@ -18,6 +18,7 @@ import { ChoiceRow } from "../../shared/design-system/ui/ChoiceRow";
 import { Combobox } from "../../shared/design-system/ui/Combobox";
 import { AgentCreateDialog } from "../agents/AgentCreateDialog";
 import { RemoteBestieConfirm, remoteAgent } from "../agents/BestieChoice";
+import { completeAdoption } from "../../features/agents/adopt-existing-agent";
 import { rememberFirstAgent } from "./FirstAgentWelcome";
 import { FIRST_AGENT_NAME, ONBOARDING_INSTRUCTIONS } from "./onboarding";
 import {
@@ -104,6 +105,7 @@ export function BestieChooser({
     setError("");
     try {
       await chooseDefaultAgent(session, scope, pubkey);
+      completeAdoption(pubkey);
       setCreated("");
       setRemote(undefined);
     } catch (reason) {
@@ -214,6 +216,7 @@ export function BestieChooser({
         setError(anotherDevice);
       // A Bestie chosen or removed meanwhile is newer, and stays.
       else if (unchanged()) await choose(winner, true, true);
+      else completeAdoption(winner);
     } catch (reason) {
       setError(message(reason));
     } finally {

@@ -3,7 +3,10 @@ import {
   splitChecked,
   useCheckedAtOpen,
 } from "../../features/search/checked-first";
-import { AdoptExistingAgent } from "../../features/agents/adopt-existing-agent";
+import {
+  AdoptExistingAgent,
+  completeAdoption,
+} from "../../features/agents/adopt-existing-agent";
 import { candidatesFor, onAutomatic } from "../../features/agents/recommended";
 import { visibleTeams } from "../../features/agents/visible-teams";
 import { profileKey } from "../../features/profiles/target";
@@ -1108,6 +1111,7 @@ export function AgentsPage({
               throw new Error(
                 "Your agent from another device isn't available here yet. Try again.",
               );
+            completeAdoption(pubkey);
             setCreating(false);
             changeTab("yours");
             build(pubkey);

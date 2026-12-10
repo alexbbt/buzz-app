@@ -11,6 +11,10 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { AgentChoicesSnapshot } from "../../features/agents/choices";
+import {
+  pendingAdoption,
+  rememberAdoption,
+} from "../../features/agents/adopt-existing-agent";
 import type { Agent, Agents } from "../../features/agents/service";
 import type { RelaySession } from "../../features/relay/session";
 import {
@@ -524,6 +528,32 @@ it("saves the agent another device won the first-agent reservation with, once it
   expect(await screen.findByLabelText("creation welcome")).toHaveTextContent(
     "welcome",
   );
+});
+
+const pendingFor = [
+  "builderlab",
+  "user",
+  "Pollen",
+  "wss://community.example",
+] as const;
+it("keeps an adopted winner pending while it is unavailable, and completes its adoption once it is chosen", async () => {
+  expect(rememberAdoption(pendingFor, pollen)).toBe(true);
+  const f = fixture(async () => {}, [], "hosted");
+  const reads = appearsOnRead(f, 4);
+  f.mount();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Create an agent" }));
+  await user.click(screen.getByRole("button", { name: "Adopt existing" }));
+  await screen.findByRole("alert", undefined, slow);
+  expect(f.session.mainAgent?.write).not.toHaveBeenCalled();
+  expect(pendingAdoption(pendingFor)).toBe(pollen);
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(
+    () => expect(f.session.mainAgent?.write).toHaveBeenCalledWith(pollen),
+    slow,
+  );
+  expect(reads()).toBeGreaterThanOrEqual(4);
+  await waitFor(() => expect(pendingAdoption(pendingFor)).toBeUndefined());
 });
 
 // Its Bestie is gone from this community, so the chooser offers another.

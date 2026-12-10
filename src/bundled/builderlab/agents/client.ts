@@ -8,6 +8,8 @@ import type { WelcomeClaim } from "../../../features/agents/service";
 import {
   AdoptExistingAgent,
   AgentNotFound,
+  pendingAdoption,
+  rememberAdoption,
 } from "../../../features/agents/adopt-existing-agent";
 import type {
   HostResponse,
@@ -820,6 +822,15 @@ export function createAgentClient(
         (replay || inCommunity === undefined
           ? undefined
           : pendingFirstAgent(target, account.subject, agentName, inCommunity));
+      if (!first && !replay && inCommunity !== undefined) {
+        const winner = pendingAdoption([
+          target,
+          account.subject,
+          agentName,
+          inCommunity,
+        ]);
+        if (winner) throw new AdoptExistingAgent(winner);
+      }
       if (!first && !asFirst && !replay) {
         const holder = firstAgentHoldingSlot(
           target,
@@ -869,8 +880,22 @@ export function createAgentClient(
         throw error;
       }
       if (asFirst && statusIs(result.status, USE_EXISTING, "USE_EXISTING")) {
+        const winner = existingAgent(result);
+        // Recovered, not asked for: the same name again must adopt the winner
+        // too, not register another agent, so it is kept until adopted. The
+        // request stays to be replayed while that can't be saved.
+        if (
+          !first &&
+          !rememberAdoption(
+            [target, account.subject, agentName, asFirst.community],
+            winner.pubkey,
+          )
+        )
+          throw new Error(
+            "Could not save the existing agent to adopt. Retry the same name.",
+          );
         clearRegistration(intent);
-        throw existingAgent(result);
+        throw winner;
       }
       const status = resultStatus(result.status);
       const rejected = new Map<string | number, string>([

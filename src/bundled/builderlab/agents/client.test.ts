@@ -3,7 +3,10 @@ import type { Host, HostResponse } from "../../../features/host/service";
 import { deferred, createTestSession } from "../test-helpers";
 import { createAgentClient } from "./client";
 import { clearRegistration } from "./registration";
-import { AgentNotFound } from "../../../features/agents/adopt-existing-agent";
+import {
+  AgentNotFound,
+  completeAdoption,
+} from "../../../features/agents/adopt-existing-agent";
 
 beforeEach(() => {
   vi.stubEnv("VITE_BUZZ_BUILDERLAB_URL", "https://builderlab.example");
@@ -839,6 +842,59 @@ it.each([
     expect(body(h, 1).idempotency_key).not.toBe(body(h, 0).idempotency_key);
   },
 );
+it("keeps the winner of a recovered first-agent request pending, across a reopened dialog and a restart, until its adoption completes", async () => {
+  const h = await fixture();
+  const requests = () => vi.mocked(h.host.request).mock.calls.length;
+  const ordinary = () =>
+    h.client.register(
+      "Helper",
+      h.signal,
+      h.retain,
+      undefined,
+      undefined,
+      undefined,
+      community,
+    );
+  vi.mocked(h.host.request).mockRejectedValueOnce(new Error("offline"));
+  await expect(
+    h.client.register("Helper", h.signal, h.retain, undefined, { community }),
+  ).rejects.toThrow("Retry the same name");
+  vi.mocked(h.host.request).mockResolvedValue(
+    response({ status: 7, agent_id: "other", agent_pubkey: viewer }),
+  );
+  await expect(ordinary()).rejects.toMatchObject({ pubkey: viewer });
+  const sent = requests();
+
+  // The dialog is closed and reopened, and the app restarted: the same name
+  // again, with the winner still unavailable here.
+  const restarted = createAgentClient(h.session, h.owner);
+  await expect(
+    restarted.register(
+      "Helper",
+      h.signal,
+      h.retain,
+      undefined,
+      undefined,
+      undefined,
+      community,
+    ),
+  ).rejects.toMatchObject({ pubkey: viewer });
+  expect(requests()).toBe(sent);
+  expect(h.retain).not.toHaveBeenCalled();
+
+  // Once the winner is adopted, the name is free again.
+  completeAdoption(viewer);
+  vi.mocked(h.host.request).mockResolvedValue(
+    response({
+      status: 1,
+      agent_id: row.agent_id,
+      agent_pubkey: row.agent_pubkey,
+    }),
+  );
+  await ordinary();
+  expect(requests()).toBe(sent + 1);
+  expect(body(h, sent)).not.toHaveProperty("first_agent");
+});
 it("rejects an adopted agent without a valid key", async () => {
   const h = await fixture();
   vi.mocked(h.host.request).mockResolvedValue(
