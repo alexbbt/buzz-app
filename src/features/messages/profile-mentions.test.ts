@@ -438,3 +438,29 @@ it("leaves a handle two tagged people share unbound, whichever is tagged first",
     ).toEqual(expected);
   }
 });
+
+it("lets frozen labels' verified names outrank a handle without profiles", () => {
+  const parts = (labels: NonNullable<ChannelMessage["mentionLabels"]>) =>
+    profileMentionParts(
+      {
+        ...row,
+        content: "@Kai Rivers please",
+        mentions: [alice, mic],
+        mentionLabels: labels,
+      },
+      undefined,
+    ).filter((part) => part.target);
+  const kai = { id: alice, names: ["kai"], handle: "kai", verified: ["kai"] };
+  // A preview carries the checked names; a forwarded copy, the bound ones.
+  for (const rivers of [
+    { id: mic, names: ["Kai Rivers"], verified: ["Kai Rivers"] },
+    { id: mic, names: ["Kai Rivers"] },
+  ])
+    expect(parts([kai, rivers])).toEqual([
+      { text: "@Kai Rivers", target: profileTarget(mic) },
+    ]);
+  // A preview's unverified longer name still loses to the handle.
+  expect(
+    parts([kai, { id: mic, names: ["Kai Rivers"], verified: [] }]),
+  ).toEqual([{ text: "@Kai", target: profileTarget(alice) }]);
+});

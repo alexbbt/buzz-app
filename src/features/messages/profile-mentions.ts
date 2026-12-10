@@ -13,6 +13,16 @@ export const checkedHandle = (profile: Profile | undefined) =>
     ? profile.verified.username
     : undefined;
 
+/** The names the relay verified for a person on a completed check. */
+export const checkedNames = (profile: Profile | undefined) => {
+  const checked = profile?.verified;
+  return checked?.status === "checked"
+    ? [checked.displayName, checked.fullName, checked.username].filter(
+        (name): name is string => !!name,
+      )
+    : [];
+};
+
 /** The names a person's signed prose mention binds by: their shown name and,
  * when verified, their verified names and username, so prose written under
  * either name preference, or by an agent tagging their handle, stays a
@@ -80,14 +90,12 @@ export function profileMentionParts(
     const handle = frozen ? frozen.handle : checkedHandle(profiles?.get(id));
     for (const username of [handle, profiles?.get(id)?.verified?.username])
       if (username) usernames.add(username.toLowerCase());
-    const checked = profiles?.get(id)?.verified;
-    if (checked?.status === "checked")
-      for (const name of [
-        checked.displayName,
-        checked.fullName,
-        checked.username,
-      ])
-        if (name) verify(name, target);
+    // A frozen copy's own names are the ones that bound when it was made.
+    for (const name of [
+      ...checkedNames(profiles?.get(id)),
+      ...(frozen ? (frozen.verified ?? frozen.names) : []),
+    ])
+      verify(name, target);
     if (handle) {
       verify(handle, target);
       const holders = handles.get(handle.toLowerCase()) ?? new Set<string>();
