@@ -1,4 +1,10 @@
-import type { Reminder, RemindersState } from "../../features/relay/reminders";
+import type { ChannelMessage } from "../../features/relay/contracts";
+import type {
+  Reminder,
+  RemindersState,
+  ReminderTarget,
+} from "../../features/relay/reminders";
+import { messagePreview } from "../../features/notifications/content";
 import { relativeTimestamp } from "../../shared/relative-timestamp";
 
 export const nowSeconds = () => Math.floor(Date.now() / 1000);
@@ -39,22 +45,34 @@ export function nextDelay(reminders: readonly Reminder[], now: number) {
     : Math.min((next - now) * 1000, MAX_DELAY_MS);
 }
 
-const pendingIds = new WeakMap<RemindersState, ReadonlySet<string>>();
-/** Message ids with a pending reminder, derived once per reminders snapshot. */
-export function pendingMessageIds(state: RemindersState) {
-  let ids = pendingIds.get(state);
-  if (!ids) {
-    ids = new Set(
-      state.reminders.flatMap((reminder) =>
-        reminder.status === "pending" && reminder.target
-          ? [reminder.target.eventId]
-          : [],
-      ),
-    );
-    pendingIds.set(state, ids);
+const pendingByMessage = new WeakMap<
+  RemindersState,
+  ReadonlyMap<string, readonly Reminder[]>
+>();
+/** Pending saved items by message id, derived once per reminders snapshot. */
+export function savedForMessages(state: RemindersState) {
+  let saved = pendingByMessage.get(state);
+  if (!saved) {
+    const byId = new Map<string, Reminder[]>();
+    for (const reminder of state.reminders)
+      if (reminder.status === "pending" && reminder.target)
+        byId.set(reminder.target.eventId, [
+          ...(byId.get(reminder.target.eventId) ?? []),
+          reminder,
+        ]);
+    saved = byId;
+    pendingByMessage.set(state, saved);
   }
-  return ids;
+  return saved;
 }
+
+/** The target a saved item keeps for a message. */
+export const messageTarget = (message: ChannelMessage): ReminderTarget => ({
+  eventId: message.id,
+  channelId: message.channelId,
+  preview: messagePreview(message.content),
+  authorPubkey: message.authorId,
+});
 
 export type SavedLabel = Readonly<{
   /** The stable id stored on the reminder. */

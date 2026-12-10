@@ -631,6 +631,17 @@ app quits.
 **Settings → Plugins → Attention** turns it off for all your local agents;
 mentions still work.
 
+## Saved
+
+Hover a message and choose the bookmark, or right-click it and choose
+**Save**, to keep it in **Saved** in the app dock. Choose the bookmark again to
+remove it. **⋯ → Remind me** saves it with a due time, which notifies you when
+it arrives. Saved lists items under **Due now** and **Later**, and filters them
+by label (**Reply later** or **Bookmark**) or shows **Completed** ones. An item
+without a label shows **No label** and appears only under **All**; change its
+label from the chip on its row. Saved items are encrypted so only you can read
+them, and sync across your devices.
+
 ## Smart routing
 
 Smart routing is a bundled plugin, off by default. Turn it on in **Settings →

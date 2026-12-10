@@ -13,7 +13,7 @@ import {
   nextDelay,
   nowSeconds,
   parseCustomDateTime,
-  pendingMessageIds,
+  savedForMessages,
   presetHint,
   savedCounts,
   savedGroups,
@@ -159,7 +159,7 @@ describe("reminder targets", () => {
     ).toBeUndefined();
   });
 
-  it("marks a message only while its reminder is pending, once per snapshot", () => {
+  it("marks a message only while it is saved and pending, once per snapshot", () => {
     const state = {
       status: "ready" as const,
       hydrated: true,
@@ -169,8 +169,8 @@ describe("reminder targets", () => {
         reminder({ id: "c" }),
       ],
     };
-    expect([...pendingMessageIds(state)]).toEqual(["m"]);
-    expect(pendingMessageIds(state)).toBe(pendingMessageIds(state));
+    expect([...savedForMessages(state).keys()]).toEqual(["m"]);
+    expect(savedForMessages(state)).toBe(savedForMessages(state));
   });
 });
 

@@ -1,16 +1,18 @@
-# Reminders
+# Saved
 
-Brings a message back to your attention at a time you choose.
+Keeps messages you want to come back to, with a label and an optional reminder.
 
 ## Getting started
 
-1. Open a message's menu and choose **Remind me**.
-2. Pick a time, like **In 1 hour** or **Tomorrow at 9am**, and add a note if you like.
-3. Open **Reminders** in the app dock to see what's coming up, and **Snooze** or **Mark done** when you're ready.
+1. Hover a message and choose the bookmark to save it. Choose it again to remove it.
+2. To be reminded, open the message's menu and choose **Remind me**, then pick a time like **In 1 hour** or **Tomorrow at 9am**.
+3. Open **Saved** in the app dock. Filter by **Reply later**, **Bookmark** or **Completed**, and **Snooze**, **Mark done** or **Dismiss** each item.
 
 ---
 
 ## Details
 
+- An item without a label shows **No label** and appears only under **All**.
+  Choose the chip on its row to give it one.
 - A reminder in a channel you aren't in still alerts when it's due. Its banner
-  opens **Reminders** in that community instead of the message.
+  opens **Saved** in that community instead of the message.

@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import type { ChannelMessage } from "../../features/relay/contracts";
 import type { RelaySession } from "../../features/relay/session";
-import { messagePreview } from "../../features/notifications/content";
 import { Button } from "../../shared/design-system/ui/Button";
 import { Dialog } from "../../shared/design-system/ui/Dialog";
 import { Field } from "../../shared/design-system/ui/Field";
@@ -13,7 +12,9 @@ import {
   TIME_PRESETS,
   customDefaultDate,
   formatDue,
+  messageTarget,
   parseCustomDateTime,
+  savedForMessages,
   shiftedFrom,
   todayDateString,
 } from "./model";
@@ -39,22 +40,24 @@ export function RemindDialog({
   const custom = parseCustomDateTime(date, time);
   const problem = custom === null ? customTimeProblem(date, time) : undefined;
   const preset = TIME_PRESETS.find((item) => item.label === when);
+  // Read once: the dialog sets a time on what was saved when it opened.
+  const [saved] = useState(() =>
+    session.reminders
+      ? savedForMessages(session.reminders.snapshot()).get(message.id)
+      : undefined,
+  );
   const submit = async (notBefore: number) => {
     const reminders = session.reminders;
     if (!reminders || pending) return;
     setPending(true);
     setError(undefined);
     try {
-      await reminders.create(
-        {
-          eventId: message.id,
-          channelId: message.channelId,
-          preview: messagePreview(message.content),
-          authorPubkey: message.authorId,
-        },
-        notBefore,
-        note,
-      );
+      // A message saved already gets the due time, not a second entry.
+      if (saved?.length)
+        await Promise.all(
+          saved.map(({ id }) => reminders.snooze(id, notBefore)),
+        );
+      else await reminders.create(messageTarget(message), notBefore, note);
       close();
     } catch {
       setError("The reminder could not be saved. Try again.");
@@ -150,16 +153,18 @@ export function RemindDialog({
             )}
           </>
         )}
-        <Field label="Note (optional)">
-          <Textarea
-            placeholder="What do you want to follow up on?"
-            rows={2}
-            maxLength={4096}
-            value={note}
-            disabled={pending}
-            onChange={(event) => setNote(event.target.value)}
-          />
-        </Field>
+        {!saved && (
+          <Field label="Note (optional)">
+            <Textarea
+              placeholder="What do you want to follow up on?"
+              rows={2}
+              maxLength={4096}
+              value={note}
+              disabled={pending}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </Field>
+        )}
         {error && (
           <p role="alert" className="text-body text-subtle">
             {error}

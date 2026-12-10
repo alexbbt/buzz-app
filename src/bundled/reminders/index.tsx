@@ -5,17 +5,22 @@ import type { Reminder, Reminders } from "../../features/relay/reminders";
 import type { OpenTarget } from "../../features/navigation/targets";
 import { plainText } from "../../features/markdown/plain-text";
 import { CountBadge } from "../../shared/design-system/ui/CountBadge";
-import { AlarmIcon } from "../../shared/design-system/icons/index";
+import {
+  AlarmIcon,
+  BookmarkFilledIcon,
+  BookmarkIcon,
+} from "../../shared/design-system/icons/index";
 import {
   countDue,
   dueSince,
   navigableTarget,
   nextDelay,
   nowSeconds,
-  pendingMessageIds,
+  savedForMessages,
 } from "./model";
 import { RemindDialog } from "./RemindDialog";
 import { RemindersPage } from "./RemindersPage";
+import { SaveToggle } from "./SaveToggle";
 import styles from "./Reminders.module.css";
 import { noState, noSubscribe, scopeOf, useReminders } from "./react";
 
@@ -252,6 +257,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
     ),
   });
 
+  /** A saved message's mark: an alarm while it has a due time. */
   function Marker({
     message,
     session,
@@ -265,17 +271,68 @@ export const apply: PluginModule["apply"] = (ctx) => {
       reminders?.snapshot ?? noState,
       reminders?.snapshot ?? noState,
     );
-    return pendingMessageIds(state).has(message.id) ? (
+    const saved = savedForMessages(state).get(message.id);
+    if (!saved) return null;
+    const dated = saved.some((item) => item.notBefore !== undefined);
+    const label = dated ? "Saved with a reminder" : "Saved";
+    const Icon = dated ? AlarmIcon : BookmarkFilledIcon;
+    return (
       <span
         className={styles.marker}
         role="img"
-        title="Reminder set"
-        aria-label="Reminder set"
+        title={label}
+        aria-label={label}
       >
-        <AlarmIcon size={14} aria-hidden="true" />
+        <Icon size={14} aria-hidden="true" />
       </span>
-    ) : null;
+    );
   }
+
+  const isSaved = (message: { id: string }, session: RelaySession) =>
+    !!session.reminders &&
+    savedForMessages(session.reminders.snapshot()).has(message.id);
+  // Rows read the saved state again whenever the ready session's list changes.
+  const subscribeSaved = (listener: () => void) => {
+    let bound: Reminders | undefined;
+    let off: (() => void) | undefined;
+    const bind = () => {
+      const connection = relay.snapshot();
+      const next =
+        connection.status === "ready"
+          ? connection.session.reminders
+          : undefined;
+      if (next === bound) return;
+      off?.();
+      bound = next;
+      off = next?.subscribe(listener);
+      if (stop) listener();
+    };
+    let stop: (() => void) | undefined;
+    bind();
+    stop = relay.subscribe(bind);
+    return () => {
+      stop?.();
+      off?.();
+    };
+  };
+
+  ctx.conversation.registerMessageAction({
+    id: "save",
+    title: "Save",
+    placement: "toolbar",
+    order: -1,
+    icon: ({ pressed }) =>
+      pressed ? (
+        <BookmarkFilledIcon size={16} aria-hidden="true" />
+      ) : (
+        <BookmarkIcon size={16} aria-hidden="true" />
+      ),
+    matches: (_message, session) => !!session.reminders,
+    pressed: isSaved,
+    subscribe: subscribeSaved,
+    component: SaveToggle,
+    marker: Marker,
+  });
 
   ctx.conversation.registerMessageAction({
     id: "remind-me",
@@ -284,6 +341,5 @@ export const apply: PluginModule["apply"] = (ctx) => {
     icon: () => <AlarmIcon size={16} aria-hidden="true" />,
     matches: (_message, session) => !!session.reminders,
     component: RemindDialog,
-    marker: Marker,
   });
 };

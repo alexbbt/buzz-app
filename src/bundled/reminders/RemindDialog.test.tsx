@@ -17,6 +17,8 @@ import userEvent from "@testing-library/user-event";
 import { RemindDialog } from "./RemindDialog";
 import { todayDateString } from "./model";
 
+const unsaved = () => ({ status: "ready", hydrated: true, reminders: [] });
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -35,7 +37,9 @@ it("redacts spoilers before handing the preview to reminder storage", async () =
           content: "The answer is ||Rosebud||",
         } as ChannelMessage
       }
-      session={{ reminders: { create } } as unknown as RelaySession}
+      session={
+        { reminders: { create, snapshot: unsaved } } as unknown as RelaySession
+      }
       close={() => {}}
     />,
   );
@@ -68,7 +72,9 @@ it("saves a preview that never splits an emoji at the cap", async () => {
           content,
         } as unknown as ChannelMessage
       }
-      session={{ reminders: { create } } as unknown as RelaySession}
+      session={
+        { reminders: { create, snapshot: unsaved } } as unknown as RelaySession
+      }
       close={() => {}}
     />,
   );
@@ -96,7 +102,9 @@ it("saves a well-formed preview when an emoji lands on the source cut after a st
           content,
         } as unknown as ChannelMessage
       }
-      session={{ reminders: { create } } as unknown as RelaySession}
+      session={
+        { reminders: { create, snapshot: unsaved } } as unknown as RelaySession
+      }
       close={() => {}}
     />,
   );
@@ -131,7 +139,9 @@ it("saves a well-formed preview from a signed agent message holding a lone surro
   render(
     <RemindDialog
       message={message}
-      session={{ reminders: { create } } as unknown as RelaySession}
+      session={
+        { reminders: { create, snapshot: unsaved } } as unknown as RelaySession
+      }
       close={() => {}}
     />,
   );
@@ -158,7 +168,9 @@ function dialog(
           content: "Review release",
         } as ChannelMessage
       }
-      session={{ reminders: { create } } as unknown as RelaySession}
+      session={
+        { reminders: { create, snapshot: unsaved } } as unknown as RelaySession
+      }
       close={close}
     />,
   );
@@ -347,7 +359,11 @@ it("stays open after a stray outside click", async () => {
           content: "hello",
         } as unknown as ChannelMessage
       }
-      session={{ reminders: { create: vi.fn() } } as unknown as RelaySession}
+      session={
+        {
+          reminders: { create: vi.fn(), snapshot: unsaved },
+        } as unknown as RelaySession
+      }
       close={close}
     />,
   );
@@ -357,4 +373,47 @@ it("stays open after a stray outside click", async () => {
   fireEvent.click(backdrop);
   await Promise.resolve();
   expect(close).not.toHaveBeenCalled();
+});
+
+it("sets the due time on a message saved already instead of saving it twice", async () => {
+  const create = vi.fn(async () => {});
+  const snooze = vi.fn(async () => {});
+  const saved = {
+    id: "r1",
+    status: "pending",
+    createdAt: 1,
+    target: { eventId: "m", channelId: "c" },
+  };
+  render(
+    <RemindDialog
+      message={
+        {
+          id: "m",
+          channelId: "c",
+          authorId: "a",
+          content: "x",
+        } as ChannelMessage
+      }
+      session={
+        {
+          reminders: {
+            create,
+            snooze,
+            snapshot: () => ({
+              status: "ready",
+              hydrated: true,
+              reminders: [saved],
+            }),
+          },
+        } as unknown as RelaySession
+      }
+      close={() => {}}
+    />,
+  );
+  expect(screen.queryByLabelText("Note (optional)")).toBeNull();
+  await userEvent
+    .setup()
+    .click(screen.getByRole("button", { name: "Set reminder" }));
+  expect(snooze).toHaveBeenCalledExactlyOnceWith("r1", expect.any(Number));
+  expect(create).not.toHaveBeenCalled();
 });
