@@ -813,6 +813,13 @@ export function createUnread({
       return tagged("buzz:workflow-mention", viewer);
     return true;
   }
+  /** The viewer wrote this message for people, so it makes its conversation
+   * the viewer's: an automatic follow. A message the viewer's key signed with
+   * the `audience: agents` tag is automation (a relay, brief or notice an app
+   * posted for the viewer), which never counts for anyone, so it claims
+   * nothing either. Explicit follow choices still win over both. */
+  const claims = (event: RelayEvent) =>
+    event.pubkey === viewer && !agentAudience(event);
   function markReferenced(event: RelayEvent) {
     for (const [name, id] of event.tags)
       if (name === "e" && id) referenced.add(id.toLowerCase());
@@ -824,7 +831,7 @@ export function createUnread({
     const rootId = root(event);
     const reference = threadReference(event);
     const parentId = reference?.parentId;
-    if (event.pubkey === viewer) {
+    if (claims(event)) {
       own.set(event.id, channel);
       ownThreads.add(conversationKey(channel, reference?.rootId ?? event.id));
       if (parentId) {
@@ -1988,6 +1995,35 @@ export function createUnread({
                 messageId: lastReply.event.id,
               });
             const shownRow = rowsById.get(shown.id);
+            const manual =
+              !!reads.localUnread(targetKey(target)) ||
+              readThrough.some(
+                ({ target }) => !!reads.localUnread(targetKey(target)),
+              ) ||
+              (timeline &&
+                (entries.some(
+                  (entry) => !!reads.localUnread(`msg:${entry.event.id}`),
+                ) ||
+                  // A Solo chat marked unread as a whole: the mark that
+                  // bolds its row also makes it need you.
+                  snapshot({ kind: "channel", channelId: channel.id })
+                    .manual !== "none"));
+            // An agent update: a channel thread whose unread messages all
+            // come from workflows or agents with a verified owner, none of
+            // them mentioning the viewer, and that the viewer didn't mark
+            // unread. Unverified authors count as people. DMs and Solo chats
+            // never qualify. Activity can fold these out of its count.
+            const agentUpdate =
+              !dm &&
+              !session &&
+              !manual &&
+              unread.length > 0 &&
+              unread.every(
+                ({ event, mentioned }) =>
+                  !mentioned &&
+                  (!!workflowOwner(event, workflowAuthority) ||
+                    !!recordedOwner(messageAuthor(event, signingAuthority))),
+              );
             return Object.freeze({
               id: `${channel.id}:${id}`,
               channelId: channel.id,
@@ -2037,19 +2073,8 @@ export function createUnread({
               ),
               thread: entries.some((entry) => entry.parentId !== undefined),
               unreadCount: unread.length,
-              manual:
-                !!reads.localUnread(targetKey(target)) ||
-                readThrough.some(
-                  ({ target }) => !!reads.localUnread(targetKey(target)),
-                ) ||
-                (timeline &&
-                  (entries.some(
-                    (entry) => !!reads.localUnread(`msg:${entry.event.id}`),
-                  ) ||
-                    // A Solo chat marked unread as a whole: the mark that
-                    // bolds its row also makes it need you.
-                    snapshot({ kind: "channel", channelId: channel.id })
-                      .manual !== "none")),
+              manual,
+              ...(agentUpdate ? { agentUpdate: true as const } : {}),
               ...(timeline ? { timeline: true as const } : {}),
               readThrough: freezeArray(
                 readThrough.map((step) =>
@@ -2515,7 +2540,7 @@ export function createUnread({
     const [target] = parents;
     if (
       !target ||
-      content.some((event) => decides(event, target)) ||
+      content.some((event) => claims(event) && decides(event, target)) ||
       oldest === until ||
       pages >= 9
     )
@@ -2626,11 +2651,13 @@ export function createUnread({
             );
             continue;
           }
-          const found = mine.filter((event) => decides(event, target));
+          const found = mine.filter(
+            (event) => claims(event) && decides(event, target),
+          );
           // The viewer's own parent or root, live and in this channel.
           const authored = [target.parentId, target.rootId].flatMap((id) => {
             const event = id === undefined ? undefined : structural(id);
-            return event?.pubkey === viewer && live(event) ? [event] : [];
+            return event && claims(event) && live(event) ? [event] : [];
           });
           const lookup: Lookup = {
             channelId,

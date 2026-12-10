@@ -920,6 +920,8 @@ function Timeline({
     chronologicalRows,
     queries.agentActivity,
     agentPubkeys,
+    undefined,
+    queries.viewer,
   );
   // Relayed runs fold, focus and restore through the same disclosures as activity.
   const activity = useMemo(

@@ -1746,8 +1746,18 @@ function ThreadMessages({
         activitySnapshot,
         agentPubkeys,
         rootId,
+        undefined,
+        undefined,
+        session.viewer,
       ),
-    [snapshot.root, snapshot.replies, activitySnapshot, agentPubkeys, rootId],
+    [
+      snapshot.root,
+      snapshot.replies,
+      activitySnapshot,
+      agentPubkeys,
+      rootId,
+      session.viewer,
+    ],
   );
   const rootActivity = rootId ? rootPresentation.byRow.get(rootId) : undefined;
   // A stopped note may follow only a reply that is always shown: collapsed
@@ -1768,8 +1778,9 @@ function ThreadMessages({
         rootId,
         undefined,
         loadedRows,
+        session.viewer,
       ),
-    [tree, activitySnapshot, agentPubkeys, rootId, loadedRows],
+    [tree, activitySnapshot, agentPubkeys, rootId, loadedRows, session.viewer],
   );
   const liveAgents = useLiveConversationAgents(session, channelId, rootId);
   const lastMessage = publicMessageNeighbor(rows, rows.length, -1);
@@ -2366,6 +2377,7 @@ function ThreadMessages({
       // A failure with replies needs its own visible branch controls.
       (failure) => !tree.children.get(failure.id)?.length,
       loadedRows,
+      session.viewer,
     );
     const groups = [
       ...presentation.groups,
