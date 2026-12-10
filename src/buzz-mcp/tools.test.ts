@@ -766,12 +766,79 @@ it("refuses to post a name it cannot resolve unless told who it means", async ()
       text: "hi @Carol",
     }),
   ).rejects.toThrow("No single channel member is @carol");
-  await callTool(client, context, "send", {
+  // A guessed name beside a recipient it leaves untagged most likely meant
+  // them: say what tags them.
+  await expect(
+    callTool(client, context, "send", {
+      audience: "everyone",
+      text: "hi @Carol",
+      mentions: [bob],
+    }),
+  ).rejects.toThrow(
+    "No single channel member is @carol, and this recipient doesn't show as a tag: Bob is @Bob.",
+  );
+  // Other @text stays once every recipient shows as a tag, and a recipient
+  // the prose doesn't name at all is notified silently.
+  for (const text of ["hi @Bob, see @types/node", "hi there"])
+    await callTool(client, context, "send", {
+      audience: "everyone",
+      text,
+      mentions: [bob],
+    });
+  expect(published.map((event) => event.tags)).toEqual([
+    expect.arrayContaining([["p", bob]]),
+    expect.arrayContaining([["p", bob]]),
+  ]);
+});
+
+it("refuses a name that would notify without showing as a tag, and names what tags", async () => {
+  const relay = keypair();
+  const will = keypair().pubkey;
+  const { client, published } = fake([
+    event({
+      kind: 39002,
+      tags: [
+        ["d", "chan"],
+        ["p", will, "", "member"],
+        ["p", me, "", "bot"],
+      ],
+    }),
+    // His own profile still carries a name the app no longer shows.
+    profile(will, "Will"),
+    eventDto(
+      signed(relay, {
+        kind: 30382,
+        content: "",
+        created_at: 100,
+        tags: [
+          ["d", will],
+          ["p", will],
+          ["active", "true"],
+          ["issuer_label", "Example"],
+          ["verified_at", "100"],
+          ["display_name", "Will Pfleger"],
+          ["username", "wpfleger"],
+        ],
+      }),
+    ),
+  ]);
+  const tagged = { ...client, relayAuthor: relay.pubkey };
+  const context = { channel: "chan" };
+  for (const mentions of [[], [will]])
+    await expect(
+      callTool(tagged, context, "send", {
+        audience: "everyone",
+        text: "thanks @Will",
+        mentions,
+      }),
+    ).rejects.toThrow(
+      "@Will won't show as a tag: Will Pfleger is @wpfleger. Write that instead. Nothing was posted.",
+    );
+  await callTool(tagged, context, "send", {
     audience: "everyone",
-    text: "hi @Carol",
-    mentions: [bob],
+    text: "thanks @wpfleger",
   });
-  expect(published[0]?.tags).toContainEqual(["p", bob]);
+  expect(published.at(-1)?.tags).toContainEqual(["p", will]);
 });
 
 it("tags a member by the names the relay verified, ahead of names people gave themselves", async () => {
@@ -849,7 +916,8 @@ it("tags a member by the names the relay verified, ahead of names people gave th
   for (const text of [
     "@Alice S see this",
     "@asmith see this",
-    "@alice smith-jones see this",
+    "@ASmith see this",
+    "@Alice Smith-Jones see this",
   ]) {
     await callTool(tagged, context, "send", { audience: "everyone", text });
     expect(published.at(-1)?.tags).toEqual([
@@ -858,6 +926,15 @@ it("tags a member by the names the relay verified, ahead of names people gave th
       ["p", alice],
     ]);
   }
+  // A name in another case notifies but would show as plain text.
+  await expect(
+    callTool(tagged, context, "send", {
+      audience: "everyone",
+      text: "@alice smith-jones see this",
+    }),
+  ).rejects.toThrow(
+    "@alice smith-jones won't show as a tag: Alice S is @asmith. Write that instead. Nothing was posted.",
+  );
   // A period ends a sentence but continues a handle.
   await callTool(tagged, context, "send", {
     audience: "everyone",
@@ -878,10 +955,17 @@ it("tags a member by the names the relay verified, ahead of names people gave th
       }),
     ).rejects.toThrow(`No single channel member is @${name}`);
   // Without the relay's key, verified names are not read at all, so only
-  // the names people gave themselves are left.
+  // the names people gave themselves are left; a profile's handle notifies
+  // but shows as plain text, as only its display name tags.
+  await expect(
+    callTool(client, context, "send", {
+      audience: "everyone",
+      text: "@asmith hi",
+    }),
+  ).rejects.toThrow("@asmith won't show as a tag: Alice S is @Alice S.");
   await callTool(client, context, "send", {
     audience: "everyone",
-    text: "@asmith hi",
+    text: "@Alice S hi",
   });
   expect(published.at(-1)?.tags).toContainEqual(["p", bob]);
 });
@@ -7133,4 +7217,43 @@ it("reads no verified names where the host's community advertises none", async (
       filters.some((filter) => (filter.kinds as number[]).includes(30382)),
     ),
   ).toBe(false);
+});
+
+it("suggests the key-qualified name for a recipient who shares their name", async () => {
+  const [first, second] = [keypair().pubkey, keypair().pubkey];
+  const { client, published } = fake([
+    event({
+      kind: 39002,
+      tags: [
+        ["d", "chan"],
+        ["p", first, "", "member"],
+        ["p", second, "", "member"],
+        ["p", me, "", "bot"],
+      ],
+    }),
+    profile(first, "Sam"),
+    profile(second, "Sam"),
+  ]);
+  const context = { channel: "chan" };
+  const mentions = [first, second];
+  await expect(
+    callTool(client, context, "send", {
+      audience: "everyone",
+      text: "@Sam hi",
+      mentions,
+    }),
+  ).rejects.toThrow(
+    `Sam is @Sam (${first}); Sam is @Sam (${second}). Write that instead`,
+  );
+  await callTool(client, context, "send", {
+    audience: "everyone",
+    text: `@Sam (${first}) and @Sam (${second}) hi`,
+    mentions,
+  });
+  expect(published.at(-1)?.tags).toEqual(
+    expect.arrayContaining([
+      ["p", first],
+      ["p", second],
+    ]),
+  );
 });

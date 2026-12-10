@@ -930,10 +930,10 @@ it("refreshes the viewer through the real session after roster setup, not a stal
         wire.pending.some((entry) => entry.filters[0]?.kinds?.[0] === 0),
       ).toBe(true),
     );
-    const lookup = wire.pending.find(
+    // The fresh read, and the profile directory's read of the viewer.
+    const lookups = wire.pending.filter(
       (entry) => entry.filters[0]?.kinds?.[0] === 0,
     );
-    if (!lookup) throw new Error("Missing profile read");
     // A disk/live cached record arriving during the fresh read must not suppress it.
     act(() => live.receive([profile(viewer, { name: "Old cached name" })]));
     fireEvent.click(screen.getByRole("button", { name: "Your profile" }));
@@ -942,11 +942,26 @@ it("refreshes the viewer through the real session after roster setup, not a stal
         screen.getByRole("menu", { name: "Old cached name" }),
       ).toBeVisible(),
     );
-    await act(async () =>
-      lookup.respond([
-        profile(viewer, { name: "Current community name" }, 1_700_000_001),
-      ]),
+    await act(async () => {
+      for (const lookup of lookups)
+        lookup.respond([
+          profile(viewer, { name: "Current community name" }, 1_700_000_001),
+        ]);
+    });
+    // The fresh read queues behind the directory's read on the same lane.
+    await waitFor(() =>
+      expect(wire.pending.some((entry) => entry.filters[0]?.limit === 5)).toBe(
+        true,
+      ),
     );
+    await act(async () => {
+      for (const lookup of wire.pending.filter(
+        (entry) => entry.filters[0]?.limit === 5,
+      ))
+        lookup.respond([
+          profile(viewer, { name: "Current community name" }, 1_700_000_001),
+        ]);
+    });
     expect(
       await screen.findByRole("menu", { name: "Current community name" }),
     ).toBeVisible();

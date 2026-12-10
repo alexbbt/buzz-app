@@ -41,6 +41,12 @@ import { createIdentityArchives } from "../features/relay/identity-archives";
 import type { RelayReader } from "../features/relay/reader";
 import { normalizeName } from "../features/search/person-match";
 import {
+  profileMentionNames,
+  renderedProfileMentionParts,
+} from "../features/messages/profile-mentions";
+import type { Profile } from "../features/relay/contracts";
+import { profileTarget } from "../features/profiles/target";
+import {
   VERIFIED_PROFILE_BATCH,
   type VerifiedProfile,
   type VerifiedProfileAuthority,
@@ -248,7 +254,7 @@ export const TOOLS: readonly Tool[] = [
   ),
   tool(
     "send",
-    "Post a message. Without channel, replies in the current thread. A reply goes in its message's thread. To wake yourself in another conversation, use self_handoff; self-mentions are refused, and so are mentions of anyone the relay archived.",
+    "Post a message. Without channel, replies in the current thread. A reply goes in its message's thread. To wake yourself in another conversation, use self_handoff; self-mentions are refused, and so are mentions of anyone the relay archived and an @name that wouldn't show as its person's tag; the refusal says what to write.",
     {
       text: str,
       path,
@@ -264,7 +270,7 @@ export const TOOLS: readonly Tool[] = [
   ),
   tool(
     "reply_in_subthread",
-    "Reply under a specific message, nested in a subthread below it rather than in the main thread. Use when asked to reply in a subthread, or to keep a side discussion under the message it is about. Takes send's text, path, files, mentions, audience, request and final; the channel is the parent's.",
+    "Reply under a specific message, nested in a subthread below it rather than in the main thread. Use when asked to reply in a subthread, or to keep a side discussion under the message it is about. Takes send's text, path, files, mentions, audience, request and final, and refuses what send refuses; the channel is the parent's.",
     {
       parent: { ...str, description: "Id of the message to reply under" },
       text: str,
@@ -3253,38 +3259,21 @@ class Tools {
     return { names, usernames };
   }
 
-  /** Every name `send` accepts after `@` for each of `pubkeys`, with its
-   * weight: lower wins when people share a name. A relay-verified name
-   * outranks a name someone gave their own profile, so a profile cannot take
-   * a verified person's name. */
-  async aliases(pubkeys: readonly string[], deadline = archiveDeadline()) {
+  /** The profiles and relay-verified names of `pubkeys`. */
+  async directory(pubkeys: readonly string[], deadline = archiveDeadline()) {
     const wanted = [...new Set(pubkeys)];
-    const aliases = new Map<string, Map<string, number>>();
-    const add = (pubkey: string, name: unknown, weight: number) => {
-      if (typeof name !== "string" || !name.trim()) return;
-      const lower = name.trim().toLowerCase();
-      const names = aliases.get(lower) ?? new Map<string, number>();
-      names.set(pubkey, Math.min(names.get(pubkey) ?? weight, weight));
-      aliases.set(lower, names);
-    };
-    if (!wanted.length) return aliases;
-    const profiles = await this.client.query([
-      { kinds: [0], authors: wanted, limit: wanted.length },
+    const profiles = new Map<string, Record<string, unknown>>();
+    if (!wanted.length)
+      return { profiles, verified: new Map<string, VerifiedProfile>() };
+    const [events, verified] = await Promise.all([
+      this.client.query([
+        { kinds: [0], authors: wanted, limit: wanted.length },
+      ]),
+      this.verifiedNames(wanted, deadline),
     ]);
-    for (const event of newest(profiles)) {
-      const profile = parse(event.content);
-      add(event.pubkey, profile.display_name, NAME_WEIGHT.displayName);
-      add(event.pubkey, profile.name, NAME_WEIGHT.name);
-    }
-    for (const [pubkey, verified] of await this.verifiedNames(
-      wanted,
-      deadline,
-    )) {
-      add(pubkey, verified.displayName, NAME_WEIGHT.verifiedDisplayName);
-      add(pubkey, verified.username, NAME_WEIGHT.verifiedUsername);
-      add(pubkey, verified.fullName, NAME_WEIGHT.verifiedFullName);
-    }
-    return aliases;
+    for (const event of newest(events))
+      profiles.set(event.pubkey, parse(event.content));
+    return { profiles, verified };
   }
 
   /** The relay's verified names (kind 30382) for `pubkeys`, read as the app
@@ -3401,7 +3390,10 @@ class Tools {
   }
 
   /** Who `content` notifies: `mentions`, `nostr:npub…` links, and `@Name`
-   * for a channel member, as the CLI resolves them. Each must be a member. */
+   * for a channel member, as the CLI resolves them. Each must be a member.
+   * Refuses an `@Name` that would notify someone without showing as their
+   * tag, and a guessed `@Name` beside a recipient it leaves untagged, saying
+   * what to write instead. */
   async mentions(
     channel: string,
     content: string,
@@ -3420,16 +3412,17 @@ class Tools {
     if (!tags.length && !keys.size) return [];
     const members = await this.members(channel);
     if (tags.length) {
-      const byName = await this.aliases(
-        members.map((member) => member.pubkey),
+      const directory = await this.directory(
+        [...members.map((member) => member.pubkey), ...keys],
         deadline,
       );
+      const byName = aliasesOf(directory);
+      const named = new Map<string, string>();
       const longest = [...byName.keys()].sort((a, b) => b.length - a.length);
       const unknown: string[] = [];
       for (const match of tags) {
-        const rest = prose
-          .slice((match.index ?? 0) + match[0].length)
-          .toLowerCase();
+        const at = (match.index ?? 0) + match[0].length;
+        const rest = prose.slice(at).toLowerCase();
         const name = longest.find(
           (candidate) =>
             rest.startsWith(candidate) &&
@@ -3438,8 +3431,13 @@ class Tools {
             ),
         );
         const found = name ? bestNamed(byName.get(name)) : [];
-        if (found.length === 1) keys.add(found[0] as string);
-        else {
+        if (found.length === 1) {
+          keys.add(found[0] as string);
+          named.set(
+            found[0] as string,
+            `@${prose.slice(at, at + (name ?? "").length)}`,
+          );
+        } else {
           const token = name ?? rest.match(/^[a-z0-9._-]+/)?.[0];
           if (token)
             unknown.push(`@${token}${found.length ? " (ambiguous)" : ""}`);
@@ -3448,6 +3446,24 @@ class Tools {
       if (unknown.length && !explicit.length)
         throw new Error(
           `No single channel member is ${unknown.join(", ")}. Pass their pubkeys in mentions, or drop the @.`,
+        );
+      const recipients = [...keys];
+      const profiles = shownProfiles(directory);
+      const tagged = new Set(renderedTags(content, recipients, profiles));
+      const who = (key: string) =>
+        `${profiles.get(key)?.name || key} is ${taggingName(key, recipients, profiles)}`;
+      // Each name written must show as its person's tag, or they are
+      // notified by a name the app shows as plain text.
+      const plain = [...named].filter(([key]) => !tagged.has(key));
+      if (plain.length)
+        throw new Error(
+          `${plain.map(([key, written]) => `${written} won't show as a tag: ${who(key)}`).join("; ")}. Write that instead. Nothing was posted.`,
+        );
+      // A guessed name beside a recipient left untagged most likely meant them.
+      const untagged = explicit.map(pubkey).filter((key) => !tagged.has(key));
+      if (unknown.length && untagged.length)
+        throw new Error(
+          `No single channel member is ${unknown.join(", ")}, and ${untagged.length > 1 ? "these recipients don't" : "this recipient doesn't"} show as a tag: ${untagged.map(who).join("; ")}. Write that instead, or drop the @. Nothing was posted.`,
         );
     }
     const outside = [...keys].filter(
@@ -3827,6 +3843,84 @@ const verifiedAliases = (verified: VerifiedProfile | undefined) =>
         (name): name is string => !!name,
       )
     : [];
+
+/** Every name `send` accepts after `@` for each person in `directory`, with
+ * its weight: lower wins when people share a name. A relay-verified name
+ * outranks a name someone gave their own profile, so a profile cannot take a
+ * verified person's name. */
+function aliasesOf({ profiles, verified }: Directory) {
+  const aliases = new Map<string, Map<string, number>>();
+  const add = (pubkey: string, name: unknown, weight: number) => {
+    if (typeof name !== "string" || !name.trim()) return;
+    const lower = name.trim().toLowerCase();
+    const names = aliases.get(lower) ?? new Map<string, number>();
+    names.set(pubkey, Math.min(names.get(pubkey) ?? weight, weight));
+    aliases.set(lower, names);
+  };
+  for (const [pubkey, profile] of profiles) {
+    add(pubkey, profile.display_name, NAME_WEIGHT.displayName);
+    add(pubkey, profile.name, NAME_WEIGHT.name);
+  }
+  for (const [pubkey, found] of verified) {
+    add(pubkey, found.displayName, NAME_WEIGHT.verifiedDisplayName);
+    add(pubkey, found.username, NAME_WEIGHT.verifiedUsername);
+    add(pubkey, found.fullName, NAME_WEIGHT.verifiedFullName);
+  }
+  return aliases;
+}
+
+type Directory = Awaited<ReturnType<Tools["directory"]>>;
+
+/** People in `directory` as the app shows them to the renderer: a verified
+ * person by their verified name, with their verification checked. */
+function shownProfiles({ profiles, verified }: Directory) {
+  const shown = new Map<string, Profile>();
+  for (const key of new Set([...profiles.keys(), ...verified.keys()])) {
+    const found = verified.get(key);
+    const own = profiles.get(key);
+    shown.set(key, {
+      name: found?.displayName ?? (own && profileName(own)) ?? "",
+      ...(found ? { verified: { ...found, status: "checked" as const } } : {}),
+    });
+  }
+  return shown;
+}
+
+/** The people `content` would show as tags, as the app renders it. */
+function renderedTags(
+  content: string,
+  recipients: readonly string[],
+  profiles: ReadonlyMap<string, Profile>,
+) {
+  const tagged = new Set<string>();
+  for (const part of renderedProfileMentionParts(
+    { content, mentions: recipients },
+    profiles,
+  ))
+    if (part.target) tagged.add(part.target);
+  for (const match of content.matchAll(/nostr:(npub1[02-9ac-hj-np-z]{58})/g))
+    tagged.add(`nostr:${match[1]}`);
+  return recipients.filter((key) => tagged.has(profileTarget(key) ?? ""));
+}
+
+/** What to write so `key` shows as a tag beside `recipients`: the first of
+ * their names that renders as theirs, or a name qualified by their key. */
+function taggingName(
+  key: string,
+  recipients: readonly string[],
+  profiles: ReadonlyMap<string, Profile>,
+) {
+  const profile = profiles.get(key);
+  const names = [
+    profile?.verified?.username,
+    ...profileMentionNames(profile),
+  ].filter((name): name is string => !!name);
+  const tags = (text: string) =>
+    renderedTags(text, recipients, profiles).includes(key);
+  const bare = names.find((name) => tags(`@${name}`));
+  if (bare) return `@${bare}`;
+  return `@${names[0] ?? key} (${key})`;
+}
 
 /** Who a name tags: everyone holding it in its strongest form. */
 function bestNamed(holders: ReadonlyMap<string, number> | undefined) {

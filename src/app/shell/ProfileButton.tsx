@@ -254,8 +254,10 @@ export function ProfileButton({
     if (!reconcilable || !profiles || !viewer) return;
     void reconcileKey;
     const event = profiles.event?.(viewer);
+    // Finding no profile is the fresh read's to conclude.
+    if (!event) return;
     const controller = new AbortController();
-    reconcile(Promise.resolve(event ? [event] : []), controller.signal);
+    reconcile(Promise.resolve([event]), controller.signal);
     return () => controller.abort();
   }, [reconcilable, reconcileKey, profiles, viewer]);
   const profile = selected ? communityProfile : localProfile;
