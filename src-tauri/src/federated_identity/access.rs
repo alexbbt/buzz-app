@@ -42,8 +42,9 @@ pub(crate) struct Request {
     /// An Apps deploy: this archive, POSTed as a multipart form.
     upload: Option<Upload>,
     /// With the session of the sign-in server for this community
-    /// (`server_for`) instead of the build's Builderlab: the bundled
-    /// Builderlab plugin's API calls only, never Apps.
+    /// (`server_for`) instead of the build's Builderlab, never Apps: the
+    /// bundled Builderlab plugin's API calls, and any plugin's whose grant
+    /// names that server.
     relay: Option<String>,
 }
 #[derive(Deserialize)]
@@ -58,8 +59,8 @@ pub(crate) struct Upload {
     content_type: String,
 }
 /// The plugin whose Apps tools may reach the Apps Platform, and whose API
-/// calls may name a community's sign-in server. Its id is reserved, so no
-/// installed plugin can claim it.
+/// calls may name any community's sign-in server without listing it. Its id
+/// is reserved, so no installed plugin can claim it.
 const APPS_PLUGIN: (&str, &str) = ("block.builderlab", "bundled");
 fn method() -> String {
     "GET".into()

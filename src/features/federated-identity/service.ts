@@ -282,11 +282,11 @@ export class FederatedIdentityService
       );
     // The account this call started under; native refuses another's token.
     const target = request.relay ? this.forCommunity(request.relay) : this;
-    // A community's session that nothing has watched yet is still unread.
+    // Nothing may be watching a community's session, so its last snapshot can
+    // be unread or from before a sign-in: read it for each call.
     const session = (
-      (request.relay && target.snapshot().status === "restoring"
-        ? await target.recheck?.()
-        : undefined) ?? target.snapshot()
+      (request.relay ? await target.recheck?.() : undefined) ??
+      target.snapshot()
     ).revision;
     for (let attempt = 0; ; attempt++) {
       const registration = this.registration(owner);

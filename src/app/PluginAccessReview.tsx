@@ -234,10 +234,18 @@ function hostDeclarations(
         title: `${named}:`,
         label: `${operation.method} ${operation.path}`,
         hint: several
-          ? "Buzz can call this route on each of these sign-in servers, with your session there, for the plugin."
+          ? `Buzz can call this route on each of these sign-in servers, with your session there, for the plugin: ${authorities.join(", ")}.`
           : "Buzz can call this route with your community session for the plugin.",
         icon: GlobeIcon,
-        details: <code className={styles.sourcePath}>{operation.path}</code>,
+        details: (
+          <>
+            <code className={styles.sourcePath}>{operation.path}</code>
+            <p className="mb-0 mt-1">
+              {several ? "Sign-in servers" : "Sign-in server"}:{" "}
+              {authorities.join(", ")}
+            </p>
+          </>
+        ),
       };
     }),
     ...(manifest.host?.processes ?? []).map((process) => ({
