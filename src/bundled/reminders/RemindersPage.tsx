@@ -37,6 +37,7 @@ import {
 import {
   AlarmIcon,
   ArrowCounterClockwiseIcon,
+  SquareCheckBigIcon,
   ArrowSquareOutIcon,
   BookmarkIcon,
   ChatCircleIcon,
@@ -46,7 +47,6 @@ import {
 } from "../../shared/design-system/icons/index";
 import { Avatar } from "../../shared/design-system/ui/Avatar";
 import { Button } from "../../shared/design-system/ui/Button";
-import { Checkbox } from "../../shared/design-system/ui/Checkbox";
 import { EmptyState } from "../../shared/design-system/ui/EmptyState";
 import { FullPageSurface } from "../../shared/design-system/ui/FullPageSurface";
 import { InlineHeader } from "../../shared/design-system/ui/Header";
@@ -290,11 +290,12 @@ function ReminderSections({
       document.activeElement === trigger
     ) {
       const next = Array.from(
-        sections.current?.querySelectorAll<HTMLElement>('[role="checkbox"]') ??
+        sections.current?.querySelectorAll<HTMLElement>("[data-row-toggle]") ??
           [],
       ).find(
         (item) =>
           !item.closest("[inert]") &&
+          !item.matches(":disabled") &&
           item.getAttribute("aria-disabled") !== "true",
       );
       (
@@ -312,7 +313,7 @@ function ReminderSections({
     const released = (event: KeyboardEvent) => {
       if (event.key !== " ") return;
       completionKeyHeld.current = false;
-      // Let Space's native activation finish before focusing another checkbox.
+      // Let Space's native activation finish before focusing another row.
       frame = requestAnimationFrame(restoreCompletionFocus);
     };
     document.addEventListener("keyup", released);
@@ -437,13 +438,16 @@ function ReminderSections({
         }}
         onKeyDownCapture={(event) => {
           setPointerMotion(false);
+          // Mark done and Restore take their row away; focus moves on to the
+          // next row's. Space acts on release, Enter on press.
           keyboardCompletion.current =
-            event.key === " " &&
+            (event.key === " " || event.key === "Enter") &&
             event.target instanceof HTMLElement &&
-            event.target.getAttribute("role") === "checkbox"
+            event.target.matches("[data-row-toggle]")
               ? event.target
               : undefined;
-          completionKeyHeld.current = keyboardCompletion.current !== undefined;
+          completionKeyHeld.current =
+            keyboardCompletion.current !== undefined && event.key === " ";
         }}
       >
         <LayoutGroup>
@@ -561,13 +565,7 @@ function ReminderRow({
 }) {
   const id = useId();
   const [busy, setBusy] = useState(false);
-  const [completing, setCompleting] = useState(false);
   const present = useIsPresent();
-  useLayoutEffect(() => {
-    // A newer relay event can win a successful write. Reset surviving rows,
-    // but keep the completion check visible throughout an accepted exit.
-    if (!busy && present) setCompleting(false);
-  }, [busy, present]);
   const update = (action: () => Promise<unknown>) => {
     if (busy) return;
     setBusy(true);
@@ -715,20 +713,21 @@ function ReminderRow({
         </span>
       )}
       <div className={styles.rowSurface} aria-busy={busy}>
-        <span className={styles.completion} data-closed={!pending || undefined}>
+        <span className={styles.completion}>
+          {/* A check, not an empty box: it marks this item done, never
+              selects rows. Restore takes its place once the item closes. */}
           {pending ? (
-            <Checkbox
-              label={<span className="sr-only">Mark done: {sender}</span>}
-              checked={completing}
+            <IconButton
+              data-row-toggle=""
               disabled={busy}
-              onCheckedChange={() => {
-                setCompleting(true);
-                update(() => reminders.complete(reminder.id));
-              }}
+              aria-label={`Mark done: ${sender}`}
+              title="Mark done"
+              icon={<SquareCheckBigIcon size={16} />}
+              onClick={() => update(() => reminders.complete(reminder.id))}
             />
           ) : (
-            // Where the checkbox closed it, this brings it back.
             <IconButton
+              data-row-toggle=""
               disabled={busy}
               aria-label={`Restore: ${sender}`}
               title="Restore"

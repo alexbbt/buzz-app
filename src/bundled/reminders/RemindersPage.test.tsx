@@ -211,9 +211,7 @@ it("marks done, snoozes, relabels and dismisses a pending item from its row", as
   );
   await user.click(await screen.findByRole("menuitem", { name: "Bookmark" }));
   expect(reminders.relabel).toHaveBeenCalledWith("due soon", "bookmark");
-  await user.click(
-    within(row).getByRole("checkbox", { name: "Mark done: Ada" }),
-  );
+  await user.click(within(row).getByRole("button", { name: "Mark done: Ada" }));
   expect(reminders.complete).toHaveBeenCalledWith("due soon");
   await user.click(within(row).getByRole("button", { name: "Snooze: Ada" }));
   await user.click(await screen.findByRole("menuitem", { name: /^In 1 hour/ }));
@@ -933,9 +931,9 @@ it("blocks competing row updates while saving and recovers after failure", async
     subscribe: () => () => {},
     complete,
   } as unknown as Reminders);
-  const checkbox = screen.getByRole("checkbox", { name: "Mark done: Ada" });
-  await user.click(checkbox);
-  expect(checkbox).toHaveAttribute("aria-disabled", "true");
+  const markDone = screen.getByRole("button", { name: "Mark done: Ada" });
+  await user.click(markDone);
+  expect(markDone).toBeDisabled();
   expect(screen.getByRole("button", { name: "Snooze: Ada" })).toBeDisabled();
   expect(
     screen.getByRole("button", { name: "More actions: Ada" }),
@@ -943,44 +941,9 @@ it("blocks competing row updates while saving and recovers after failure", async
   expect(complete).toHaveBeenCalledOnce();
   await act(async () => reject(new Error("offline")));
   expect(screen.getByRole("alert")).toHaveTextContent("could not be updated");
-  expect(checkbox).not.toHaveAttribute("aria-disabled", "true");
-  expect(checkbox).not.toBeChecked();
+  expect(markDone).toBeEnabled();
   complete.mockImplementationOnce(async () => {});
-  await user.click(checkbox);
+  await user.click(markDone);
   expect(complete).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("alert")).toBeNull();
-});
-
-it("resets completion feedback when the settled write leaves the reminder pending", async () => {
-  const user = userEvent.setup();
-  let finish!: () => void;
-  const complete = vi.fn(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
-  const state = {
-    status: "ready",
-    reminders: [reminder("follow up", "pending", 1, now + 600)],
-  };
-  page({
-    snapshot: () => state,
-    subscribe: () => () => {},
-    complete,
-  } as unknown as Reminders);
-  const checkbox = screen.getByRole("checkbox", { name: "Mark done: Ada" });
-  await user.click(checkbox);
-  expect(checkbox).toBeChecked();
-  expect(checkbox).toHaveAttribute("aria-disabled", "true");
-  // A newer relay event can win without the completion promise rejecting.
-  await act(async () => finish());
-  expect(checkbox).not.toHaveAttribute("aria-disabled", "true");
-  expect(checkbox).not.toBeChecked();
-  expect(screen.queryByRole("alert")).toBeNull();
-  await user.click(checkbox);
-  expect(complete).toHaveBeenCalledTimes(2);
-  expect(checkbox).toBeChecked();
-  await act(async () => finish());
-  expect(checkbox).not.toBeChecked();
 });

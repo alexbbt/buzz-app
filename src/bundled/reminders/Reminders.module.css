@@ -83,21 +83,13 @@
   padding-block: var(--space-2);
 }
 
-/* As tall as the checkbox's choice row, so the checkbox and Restore both
-   center on the avatar. */
+/* Mark done and Restore center on the avatar: the slot is as tall as the
+   avatar's line. */
 .completion {
   display: flex;
   align-items: center;
   width: var(--size-control-sm);
   min-block-size: var(--size-control);
-}
-
-/* Restore's glyph sits on the center of the checkbox's 1.25rem box: the
-   button is wider, so it shifts by half the difference. Its hover fill may
-   cross the row's edge; the glyph is what aligns. */
-.completion[data-closed] {
-  position: relative;
-  inset-inline-start: calc((1.25rem - var(--size-control-sm)) / 2);
 }
 
 /* The row's padding puts its avatar this far down; the controls match it. */

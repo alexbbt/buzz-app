@@ -140,6 +140,12 @@ export const BookmarkFilledIcon = defineIcon(
   "tabler",
   TablerBookmarkFilledIcon,
 );
+// Lucide's square-check-big: a check breaking out of its square, for marking done.
+import TablerSquareCheckBigIcon from "@tabler/icons-react/dist/esm/icons/IconCheckbox.mjs";
+export const SquareCheckBigIcon = defineIcon(
+  "tabler",
+  TablerSquareCheckBigIcon,
+);
 import TablerBellIcon from "@tabler/icons-react/dist/esm/icons/IconBell.mjs";
 export const BellIcon = defineIcon("tabler", TablerBellIcon);
 import TablerBellSlashIcon from "@tabler/icons-react/dist/esm/icons/IconBellOff.mjs";
