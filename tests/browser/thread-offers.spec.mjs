@@ -29,6 +29,24 @@ const sheet = (page) =>
   page
     .locator("[data-details-sheet-surface]")
     .and(page.getByRole("dialog", { name: "Thread", exact: true }));
+// Whether a thread sheet or tab was ever drawn after this call: a claimed
+// thread must open straight to its page.
+const watchDrawn = (page) =>
+  page.evaluate(() => {
+    const drawn = { sheet: false, tab: false };
+    window.threadDrawn = drawn;
+    const check = () => {
+      drawn.sheet ||= !!document.querySelector("[data-details-sheet-surface]");
+      drawn.tab ||= !!document.querySelector(
+        '[role="tablist"][aria-label="Panel tabs"]',
+      );
+    };
+    new MutationObserver(check).observe(document.body, {
+      subtree: true,
+      childList: true,
+    });
+  });
+const drawn = (page) => page.evaluate(() => window.threadDrawn);
 const roots = (app) =>
   app.histories
     .get("primary/alpha")
@@ -57,9 +75,10 @@ test("a page claims a thread opened from its row, and Back returns to the channe
   await open(page, app);
   const [root] = roots(app);
   const origin = (await state(page)).entry;
+  await watchDrawn(page);
   await activate(viewThread(page, root));
   await expect(destination(page)).toBeVisible();
-  await expect(sheet(page)).toHaveCount(0);
+  expect(await drawn(page)).toEqual({ sheet: false, tab: false });
   expect((await state(page)).entry.target).toMatchObject({ kind: "page" });
   expect(await offers(page)).toEqual([offered(app, root)]);
   await page.goBack();
@@ -91,9 +110,11 @@ test("a page claims a thread opened from the channel's activity card", async ({
       .first()
       .click();
   };
+  await page.locator('button[data-channel-id="alpha"]').hover();
+  await watchDrawn(page);
   await unread();
   await expect(destination(page)).toBeVisible();
-  await expect(sheet(page)).toHaveCount(0);
+  expect(await drawn(page)).toEqual({ sheet: false, tab: false });
   const [seen] = await offers(page);
   expect(roots(app).map(({ id }) => offered(app, { id }))).toContainEqual(seen);
   await page.goBack();
@@ -122,8 +143,10 @@ test("a page claims an Activity row's thread before its tab opens", async ({
     .filter({ hasText: "Unread reply 1" })
     .getByRole("button", { name: /^Open / });
   const side = inbox.getByRole("tablist", { name: "Panel tabs" });
+  await watchDrawn(page);
   await row.click();
   await expect(destination(page)).toBeVisible();
+  expect(await drawn(page)).toEqual({ sheet: false, tab: false });
   const root = roots(app)[1];
   expect(await offers(page)).toEqual([
     {
@@ -140,4 +163,37 @@ test("a page claims an Activity row's thread before its tab opens", async ({
   await row.click();
   await expect(side.getByRole("tab")).toHaveText(["Thread root 1"]);
   await expect(destination(page)).toHaveCount(0);
+});
+
+test.describe("Side-pane thread placement", () => {
+  test.use({ threadPlacement: "side" });
+
+  test("a page claims a linked thread before its tab opens", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    const [root] = roots(app);
+    const url = `buzz://message?channel=alpha&id=${root.id}`;
+    app.append("primary", "beta", `Task thread: <${url}>`);
+    await channel(page, "beta");
+    const origin = (await state(page)).entry;
+    const link = page.locator(`[data-channel-timeline] a[href="${url}"]`);
+    await watchDrawn(page);
+    await activate(link);
+    await expect(destination(page)).toBeVisible();
+    expect(await drawn(page)).toEqual({ sheet: false, tab: false });
+    await page.goBack();
+    await expect.poll(async () => (await state(page)).entry.id).toBe(origin.id);
+
+    await decline(page);
+    await activate(link);
+    await expect(
+      page
+        .getByRole("tablist", { name: "Panel tabs" })
+        .getByRole("tab", { name: /Thread root 0/ }),
+    ).toBeVisible();
+    await expect(destination(page)).toHaveCount(0);
+    expect(await offers(page)).toHaveLength(2);
+  });
 });

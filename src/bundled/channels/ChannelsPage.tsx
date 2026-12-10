@@ -134,6 +134,8 @@ import { OpenPinnedMessagesContext } from "../../features/messages/use-pins";
 import { LinkThreadTabContext } from "../../features/conversation/LinkLabelContext";
 import { placeExactOpening } from "../../features/conversation/exact-opening";
 import { confirmedChannel } from "../../features/conversation/ConfirmedChannel";
+import { ThreadLinkOffer } from "../../features/messages/thread-link-offer";
+import { holdsMessageLinkOffer } from "../../features/messages/use-message-link-offer";
 import { flushSync } from "react-dom";
 import {
   useCallback,
@@ -1958,6 +1960,18 @@ function ChannelWorkspace({
   const reselected = useRef<string>(undefined);
   // Read as a visit is applied, so tab changes don't reapply it.
   const routingTabs = useRef(tabState.tabs);
+  // A thread a page may claim is offered before its tab opens, as the inline
+  // sheet's is: the conversation stays as it is until no page takes it.
+  const [heldThread, setHeldThread] = useState<PageNavigation>();
+  const releasedThread = useRef<PageNavigation>(undefined);
+  const releaseThread = useCallback(
+    () =>
+      setHeldThread((held) => {
+        releasedThread.current = held;
+        return undefined;
+      }),
+    [],
+  );
   routingTabs.current = tabState.tabs;
   useLayoutEffect(() => {
     // Navigation temporarily withdraws the old presentation while preparing
@@ -2008,6 +2022,26 @@ function ChannelWorkspace({
     // Each visit is applied once: Back/Forward switch tabs, never close them,
     // and a closed tab is not reopened by a re-render of the same visit. A
     // message still resolving its placement waits rather than recording.
+    if (
+      routedThread &&
+      !(
+        navigation.target.kind === "conversation" && navigation.target.detail
+      ) &&
+      releasedThread.current !== navigation &&
+      // Back and Forward restore the thread's tab, and a tab already showing
+      // the thread is only selected again; its reader offers the visit as it
+      // reveals it.
+      !navigation.traversal &&
+      !threadTab(
+        routingTabs.current,
+        routedThread.channelId,
+        routedThread.rootId,
+      ) &&
+      holdsMessageLinkOffer(navigation)
+    ) {
+      if (heldThread !== navigation) setHeldThread(navigation);
+      return;
+    }
     if (routedThread || !requestedMessage || exact?.inTimeline) {
       const detail =
         navigation.target.kind === "conversation"
@@ -2185,6 +2219,7 @@ function ChannelWorkspace({
     currentId,
     panels,
     panelTrigger,
+    heldThread,
   ]);
   const mounted = useRef(false);
   const channel = useRef(current?.id);
@@ -3561,6 +3596,18 @@ function ChannelWorkspace({
         />
       )}
       {current && <LayerReader channelId={current.id} />}
+      {heldThread && routedThread?.navigation === heldThread && (
+        <ThreadLinkOffer
+          key={heldThread.openingId}
+          session={queries}
+          confirmed={!!confirmedChannel("thread", current, viewer)}
+          channelId={routedThread.channelId}
+          messageId={routedThread.messageId}
+          threadRootId={routedThread.rootId}
+          navigation={heldThread}
+          onSettled={releaseThread}
+        />
+      )}
     </div>
   );
   const pinsPanel = available.find(

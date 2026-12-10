@@ -235,17 +235,26 @@ test("changing tabs cancels offers from retained thread and timeline readers", a
     localStorage.setItem("buzz-thread-placement.v1", "main"),
   );
   const { activate } = await links(page, app);
-  await page.evaluate(() => {
-    window.fixtureMessageLinks.mode = "hold";
-  });
   const conversation = page
     .locator("[data-main-workspace]")
     .getByRole("tab", { name: "Alpha", exact: true });
+  // A new thread's tab opens only once its offer settles; this one's tab is
+  // open already, so its reader offers the link again.
+  await page.evaluate(() => {
+    window.fixtureMessageLinks.mode = "decline";
+  });
+  await activate(4);
+  await expect.poll(async () => (await state(page)).status).toBe("opened");
+  await conversation.press("Enter");
+  await expect(conversation).toHaveAttribute("aria-selected", "true");
+  await page.evaluate(() => {
+    window.fixtureMessageLinks.mode = "hold";
+  });
   // Give the relay time to prove the root and keep the provider deadline
   // paused until the tab change cancels the offer.
   await pauseClock(page);
   try {
-    await activate(0);
+    await activate(4);
     await expect
       .poll(() => page.evaluate(() => !!window.fixtureMessageLinks.release))
       .toBe(true);
@@ -320,7 +329,8 @@ test("an explicit root link waits for fresh proof when a closed thread has a res
   try {
     await activate(3);
     await read.started;
-    await expect(row(page, reply.id)).toBeVisible();
+    // The thread isn't drawn while its offer waits for fresh proof.
+    await expect(row(page, reply.id)).toHaveCount(0);
     expect((await state(page)).status).toBe("opening");
     expect(await offers(page)).toEqual([]);
   } finally {
@@ -630,38 +640,38 @@ test.describe("Inline thread placement", () => {
     await expect(linkedTab).toHaveAttribute("aria-selected", "true");
   });
 
-  test("closing an inline thread cancels the pending offer and retires its visit", async ({
+  test("an inline thread offer draws no sheet until the page answers, and draws it once the page runs out of time", async ({
     page,
     app,
   }) => {
     await page.clock.install();
-    const { activate } = await links(page, app);
+    const { reply, activate } = await links(page, app);
     await page.evaluate(() => {
       window.fixtureMessageLinks.mode = "hold";
     });
+    const linked = sheet(page).locator(row(page, reply.id));
     await pauseClock(page);
     try {
       await activate(4);
-      // Let the sheet mount its reader before waiting for the offer.
       await page.clock.runFor(50);
       await expect
         .poll(() => page.evaluate(() => !!window.fixtureMessageLinks.release))
         .toBe(true);
-      await dismiss(page);
       await expect(sheet(page)).toHaveCount(0);
+      // The page runs out of time: its offer ends and the sheet draws.
+      await page.clock.runFor(1000);
       await expect
         .poll(() =>
-          page.evaluate(() => window.fixtureMessageLinks.signal.reason?.name),
+          page.evaluate(() => window.fixtureMessageLinks.signal.aborted),
         )
-        .toBe("AbortError");
+        .toBe(true);
     } finally {
       await page.clock.resume();
       await page.evaluate(() => window.fixtureMessageLinks.release?.());
     }
+    await expect.poll(async () => (await state(page)).status).toBe("opened");
     await expect(destination(page)).toHaveCount(0);
-    await page.goBack();
-    await page.goForward();
-    await expect(sheet(page)).toHaveCount(0);
+    await expect(linked).toBeVisible();
     expect(await offers(page)).toHaveLength(1);
   });
 });
