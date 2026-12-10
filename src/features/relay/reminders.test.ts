@@ -228,26 +228,47 @@ describe("reminder writes and reconciliation", () => {
     ]);
   });
 
-  it("applies a suggestion once, in one write, and never over the user's label", async () => {
+  it("applies a suggestion in one write, only while the item is unchanged since it was asked", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: 100_000 });
     const h = harness();
     await h.model.capability.refresh();
+    const revisionOf = (id: string) =>
+      h.model.capability.snapshot().reminders.find((r) => r.id === id)
+        ?.eventId ?? "";
     const id = await h.model.capability.create(target);
-    expect(h.signed[0]?.d).toBe(id);
-    await h.model.capability.suggest(id, { label: "reply", notBefore: 700 });
+    const asked = revisionOf(id);
+    await h.model.capability.suggest(id, asked, {
+      label: "reply",
+      notBefore: 700,
+    });
     expect(h.signed[1]).toMatchObject({
       d: id,
       notBefore: 700,
       content: { status: "pending", label: "reply" },
     });
-    await h.model.capability.suggest(id, { label: "bookmark" });
+    // A second answer for the same save changes nothing.
+    await h.model.capability.suggest(id, asked, { label: "bookmark" });
     expect(h.signed).toHaveLength(2);
-    const dated = await h.model.capability.create(target, 900);
-    await h.model.capability.suggest(dated, {
+    // Nor does one that arrives after the user's edit, even an edit that
+    // left the item pending, unlabeled and undated.
+    const edited = await h.model.capability.create(target, 900);
+    const before = revisionOf(edited);
+    await h.model.capability.snooze(edited, undefined);
+    await h.model.capability.suggest(edited, before, {
       label: "bookmark",
       notBefore: 1,
     });
-    expect(h.signed[3]).toMatchObject({ notBefore: 900 });
+    expect(h.signed).toHaveLength(4);
+    // A dated save keeps its own due time.
+    const dated = await h.model.capability.create(target, 900);
+    await h.model.capability.suggest(dated, revisionOf(dated), {
+      label: "bookmark",
+      notBefore: 1,
+    });
+    expect(h.signed[5]).toMatchObject({
+      notBefore: 900,
+      content: { label: "bookmark" },
+    });
   });
 
   it("restores a dismissed item as undated and pending", async () => {

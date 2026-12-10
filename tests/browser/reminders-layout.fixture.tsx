@@ -162,7 +162,8 @@ const reminders: Reminders = {
     return id;
   },
   relabel: async (id, label) => update(id, { label }),
-  suggest: async (id, { label, notBefore }) => update(id, { label, notBefore }),
+  suggest: async (id, _revision, { label, notBefore }) =>
+    update(id, { label, notBefore }),
   restore: async (id) => update(id, { status: "pending" }),
   complete: async (id) => update(id, { status: "done", notBefore: undefined }),
   snooze: async (id, notBefore) => update(id, { status: "pending", notBefore }),

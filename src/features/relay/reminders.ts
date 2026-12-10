@@ -72,12 +72,14 @@ export type Reminders = Readonly<{
   snooze(id: string, notBefore: number | undefined): Promise<void>;
   /** Moves a reminder to another label, or to none when undefined. */
   relabel(id: string, label: string | undefined): Promise<void>;
-  /** Files a pending, unlabeled item under a suggested label, and gives it a
-   * suggested due time while it has none, in one write. Writes nothing once
-   * the item is closed or has a label, so a suggestion that arrives late
-   * never overrides the user. */
+  /** Files an item under a suggested label, and gives it a suggested due
+   * time while it has none, in one write. `revision` is the item's `eventId`
+   * when the suggestion was asked for: once anything has changed the item
+   * since, it writes nothing, so a suggestion that arrives late never undoes
+   * the user's edits. */
   suggest(
     id: string,
+    revision: string,
     suggestion: Readonly<{ label: string; notBefore?: number }>,
   ): Promise<void>;
   complete(id: string): Promise<void>;
@@ -413,10 +415,9 @@ export function createReminders(options: {
               content: content(current, current.status, label),
             },
       ),
-    suggest: (id, { label, notBefore }) =>
+    suggest: (id, revision, { label, notBefore }) =>
       replace(id, (current) => {
-        if (current.status !== "pending" || current.label !== undefined)
-          return undefined;
+        if (current.eventId !== revision) return undefined;
         const due = current.notBefore ?? notBefore;
         return {
           ...(due !== undefined ? { notBefore: due } : {}),

@@ -288,7 +288,10 @@ export const apply: PluginModule["apply"] = (ctx) => {
         community:
           connection.session === session ? connection.origin : undefined,
       })
-        .then((suggestion) => suggestion && reminders.suggest(id, suggestion))
+        .then(
+          (suggestion) =>
+            suggestion && reminders.suggest(id, item.eventId, suggestion),
+        )
         .catch(() => {
           // The save stands unlabeled; the user can still file it by hand.
         });
