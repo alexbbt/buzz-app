@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Host, HostResponse } from "../../../features/host/service";
 import { deferred, createTestSession } from "../test-helpers";
 import { createAgentClient } from "./client";
+import { clearRegistration } from "./registration";
 import { AgentNotFound } from "../../../features/agents/adopt-existing-agent";
 
 beforeEach(() => {
@@ -758,6 +759,40 @@ it("recovers a first agent whose response was lost when the same name is created
   expect(agent.id).toBe(row.agent_id);
   expect(body(h, 1)).toEqual(body(h, 0));
   expect(h.retain).toHaveBeenCalledOnce();
+});
+it("replays both a first agent's request and an ordinary one pending for the name, clearing each on its own completion", async () => {
+  const h = await fixture();
+  const lost = () =>
+    vi.mocked(h.host.request).mockRejectedValueOnce(new Error("offline"));
+  lost();
+  await expect(h.client.register("Helper", h.signal, h.retain)).rejects.toThrow(
+    "Retry the same name",
+  );
+  lost();
+  await expect(
+    h.client.register("Helper", h.signal, h.retain, undefined, { community }),
+  ).rejects.toThrow("Retry the same name");
+  vi.mocked(h.host.request).mockResolvedValue(
+    response({
+      status: 1,
+      agent_id: row.agent_id,
+      agent_pubkey: row.agent_pubkey,
+    }),
+  );
+  h.retain.mockImplementation((_agent, intent) => clearRegistration(intent));
+  await h.client.register("Helper", h.signal, h.retain);
+  const copy = localStorage.getItem(
+    `buzz.builderlab.registration.v1:${JSON.stringify(["https://builderlab.example/api/goose", "user", "Helper"])}`,
+  );
+  expect(JSON.parse(copy ?? "{}").key).toBe(body(h, 1).idempotency_key);
+  await h.client.register("Helper", h.signal, h.retain);
+  const [ordinary, first, again, then] = [0, 1, 2, 3].map((call) =>
+    body(h, call),
+  );
+  expect(again).toEqual(ordinary);
+  expect(then).toEqual(first);
+  expect(then).toMatchObject({ first_agent: true });
+  expect(localStorage.length).toBe(0);
 });
 it.each([
   ["number", 7],

@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { clearRegistration, registrationIntent } from "./registration";
 
+const ordinarySlot = (name: string) =>
+  `buzz.builderlab.registration.v1:${JSON.stringify([target, "account", name])}`;
+const saved = (key: string) => JSON.parse(localStorage.getItem(key) ?? "null");
+const community = { community: "wss://a.example" };
+
 const target = "https://builderlab.example/api/goose";
 
 beforeEach(() => {
@@ -9,6 +14,10 @@ beforeEach(() => {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => values.set(key, value),
     removeItem: (key: string) => values.delete(key),
+    get length() {
+      return values.size;
+    },
+    key: (index: number) => [...values.keys()][index] ?? null,
   });
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-10-06T00:00:00Z"));
@@ -88,4 +97,57 @@ it("replays the picture a pending creation was first made with", () => {
   expect(
     registrationIntent(target, "account", "Plain").picture,
   ).toBeUndefined();
+});
+it("also saves a first agent's request where an ordinary one for the name is read, but never over one pending", () => {
+  const first = registrationIntent(
+    target,
+    "account",
+    "Helper",
+    "https://a.png",
+    community,
+  );
+  expect(saved(ordinarySlot("Helper"))).toEqual(saved(first.storageKey));
+  expect(saved(ordinarySlot("Helper")).key).toBe(first.key);
+
+  const ordinary = registrationIntent(target, "account", "Kept");
+  registrationIntent(target, "account", "Kept", undefined, community);
+  expect(saved(ordinarySlot("Kept")).key).toBe(ordinary.key);
+
+  localStorage.setItem(ordinarySlot("Stale"), "{");
+  const replaced = registrationIntent(
+    target,
+    "account",
+    "Stale",
+    undefined,
+    community,
+  );
+  expect(saved(ordinarySlot("Stale")).key).toBe(replaced.key);
+});
+it("clears a first agent's request from the ordinary slot only while it holds its key", () => {
+  const mirrored = registrationIntent(
+    target,
+    "account",
+    "Helper",
+    undefined,
+    community,
+  );
+  expect(saved(ordinarySlot("Helper")).key).toBe(mirrored.key);
+  clearRegistration(mirrored);
+  expect(localStorage.getItem(ordinarySlot("Helper"))).toBeNull();
+
+  const first = registrationIntent(
+    target,
+    "account",
+    "Helper",
+    undefined,
+    community,
+  );
+  const other = {
+    key: "6f1c2a4e-1b2d-4c3e-8f40-0123456789ab",
+    createdAt: Date.now(),
+  };
+  localStorage.setItem(ordinarySlot("Helper"), JSON.stringify(other));
+  clearRegistration(first);
+  expect(localStorage.getItem(first.storageKey)).toBeNull();
+  expect(saved(ordinarySlot("Helper"))).toEqual(other);
 });

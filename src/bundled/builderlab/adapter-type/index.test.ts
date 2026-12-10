@@ -28,6 +28,8 @@ const pendingCreations = () =>
   [...storage.keys()].filter((key) =>
     key.startsWith("buzz.builderlab.registration.v1:"),
   );
+const pendingFirstAgents = () =>
+  pendingCreations().filter((key) => key.includes("first-agent"));
 beforeEach(() => {
   vi.stubEnv("VITE_BUZZ_BUILDERLAB_URL", "https://builderlab.example");
   storage = new Map<string, string>();
@@ -35,6 +37,10 @@ beforeEach(() => {
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, value: string) => storage.set(key, value),
     removeItem: (key: string) => storage.delete(key),
+    get length() {
+      return storage.size;
+    },
+    key: (index: number) => [...storage.keys()][index] ?? null,
   });
 });
 afterEach(() => {
@@ -180,6 +186,19 @@ it("recovers an ordinary creation whose response was lost with its original key,
   expect(h.bodies()[1]).not.toHaveProperty("first_agent");
 });
 
+it("doesn't take a first agent's saved request for an ordinary creation to recover", async () => {
+  const h = await fixture();
+  h.request.mockRejectedValueOnce(new Error("offline"));
+  await expect(
+    h.remote.provision({ ...provision, firstAgent: true }),
+  ).rejects.toThrow("Retry the same name");
+  h.request.mockClear();
+  expect(
+    await h.remote.recover?.({ name: "Helper", ...removal }),
+  ).toBeUndefined();
+  expect(h.request).not.toHaveBeenCalled();
+});
+
 const other = "cd".repeat(32);
 const fresh = "12".repeat(32);
 
@@ -194,14 +213,14 @@ it("keeps a first agent's creation until attestation is confirmed, unlike an ord
   expect(pendingCreations()).toEqual([]);
 
   await h.remote.provision({ ...provision, name: "First", firstAgent: true });
-  expect(pendingCreations()).toHaveLength(1);
+  expect(pendingFirstAgents()).toHaveLength(1);
   h.request.mockResolvedValueOnce(
     response({ status: "ATTEST_AGENT_STATUS_AGENT_NOT_FOUND" }),
   );
   await expect(
     h.remote.activate({ ...provision, name: "First", pubkey, auth: proof }),
   ).rejects.toMatchObject({ name: "AgentNotFound" });
-  expect(pendingCreations()).toHaveLength(1);
+  expect(pendingFirstAgents()).toHaveLength(1);
   h.request.mockResolvedValue(response({ status: 1 }));
   await h.remote.activate({ ...provision, name: "First", pubkey, auth: proof });
   expect(pendingCreations()).toEqual([]);
