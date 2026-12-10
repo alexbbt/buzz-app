@@ -18,7 +18,10 @@ import { ChoiceRow } from "../../shared/design-system/ui/ChoiceRow";
 import { Combobox } from "../../shared/design-system/ui/Combobox";
 import { AgentCreateDialog } from "../agents/AgentCreateDialog";
 import { RemoteBestieConfirm, remoteAgent } from "../agents/BestieChoice";
-import { completeAdoption } from "../../features/agents/adopt-existing-agent";
+import {
+  type AdoptExistingAgent,
+  completeAdoption,
+} from "../../features/agents/adopt-existing-agent";
 import { rememberFirstAgent } from "./FirstAgentWelcome";
 import { FIRST_AGENT_NAME, ONBOARDING_INSTRUCTIONS } from "./onboarding";
 import {
@@ -65,6 +68,7 @@ export function BestieChooser({
     channel?: string | undefined;
   }>({ agent: "", confirmed: false });
   const beforeCreating = useRef<(() => boolean) | undefined>(undefined);
+  const adopting = useRef<AdoptExistingAgent | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [claiming, setClaiming] = useState(false);
@@ -105,7 +109,8 @@ export function BestieChooser({
     setError("");
     try {
       await chooseDefaultAgent(session, scope, pubkey);
-      completeAdoption(pubkey);
+      if (adopting.current?.pubkey === pubkey)
+        completeAdoption(adopting.current);
       setCreated("");
       setRemote(undefined);
     } catch (reason) {
@@ -202,7 +207,9 @@ export function BestieChooser({
   /** Continues with the agent another device won the first-agent
    * reservation with, once it is available here, as it is the owner's
    * already-authorized first agent. */
-  const adopt = async (winner: string) => {
+  const adopt = async (adopted: AdoptExistingAgent) => {
+    const winner = adopted.pubkey;
+    adopting.current = adopted;
     setCreating(false);
     // Its DM asks for the greeting, which the winning device may never have.
     rememberFirstAgent(scope, winner);
@@ -216,7 +223,7 @@ export function BestieChooser({
         setError(anotherDevice);
       // A Bestie chosen or removed meanwhile is newer, and stays.
       else if (unchanged()) await choose(winner, true, true);
-      else completeAdoption(winner);
+      else completeAdoption(adopted);
     } catch (reason) {
       setError(message(reason));
     } finally {

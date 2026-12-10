@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { AgentChoicesSnapshot } from "../../features/agents/choices";
 import {
+  AdoptExistingAgent,
   pendingAdoption,
   rememberAdoption,
 } from "../../features/agents/adopt-existing-agent";
@@ -36,7 +37,7 @@ vi.mock("../agents/AgentCreateDialog", () => ({
     firstAgent,
   }: {
     onCreated(agent: { pubkey: string }): void;
-    onAdopted?(pubkey: string): void;
+    onAdopted?(adopted: AdoptExistingAgent): void;
     onCreating?(): void;
     hostedInstructions?: string;
     hostedName?: string;
@@ -55,7 +56,10 @@ vi.mock("../agents/AgentCreateDialog", () => ({
       <button type="button" onClick={() => onCreating?.()}>
         Start creation
       </button>
-      <button type="button" onClick={() => onAdopted?.(pollen)}>
+      <button
+        type="button"
+        onClick={() => onAdopted?.(new AdoptExistingAgent(pollen, "request-1"))}
+      >
         Adopt existing
       </button>
     </>
@@ -537,7 +541,7 @@ const pendingFor = [
   "wss://community.example",
 ] as const;
 it("keeps an adopted winner pending while it is unavailable, and completes its adoption once it is chosen", async () => {
-  expect(rememberAdoption(pendingFor, pollen)).toBe(true);
+  expect(rememberAdoption(pendingFor, pollen, "request-1")).toBe(true);
   const f = fixture(async () => {}, [], "hosted");
   const reads = appearsOnRead(f, 4);
   f.mount();
@@ -546,7 +550,7 @@ it("keeps an adopted winner pending while it is unavailable, and completes its a
   await user.click(screen.getByRole("button", { name: "Adopt existing" }));
   await screen.findByRole("alert", undefined, slow);
   expect(f.session.mainAgent?.write).not.toHaveBeenCalled();
-  expect(pendingAdoption(pendingFor)).toBe(pollen);
+  expect(pendingAdoption(pendingFor)).toMatchObject({ pubkey: pollen });
   await user.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(
     () => expect(f.session.mainAgent?.write).toHaveBeenCalledWith(pollen),

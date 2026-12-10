@@ -862,7 +862,8 @@ it("keeps the winner of a recovered first-agent request pending, across a reopen
   vi.mocked(h.host.request).mockResolvedValue(
     response({ status: 7, agent_id: "other", agent_pubkey: viewer }),
   );
-  await expect(ordinary()).rejects.toMatchObject({ pubkey: viewer });
+  const adopted = await ordinary().catch((error) => error);
+  expect(adopted).toMatchObject({ pubkey: viewer });
   const sent = requests();
 
   // The dialog is closed and reopened, and the app restarted: the same name
@@ -883,7 +884,7 @@ it("keeps the winner of a recovered first-agent request pending, across a reopen
   expect(h.retain).not.toHaveBeenCalled();
 
   // Once the winner is adopted, the name is free again.
-  completeAdoption(viewer);
+  completeAdoption(adopted);
   vi.mocked(h.host.request).mockResolvedValue(
     response({
       status: 1,
@@ -894,6 +895,111 @@ it("keeps the winner of a recovered first-agent request pending, across a reopen
   await ordinary();
   expect(requests()).toBe(sent + 1);
   expect(body(h, sent)).not.toHaveProperty("first_agent");
+});
+const recoveredWinner = async (
+  h: Awaited<ReturnType<typeof fixture>>,
+  name: string,
+  winner = viewer,
+) => {
+  vi.mocked(h.host.request).mockRejectedValueOnce(new Error("offline"));
+  await expect(
+    h.client.register(name, h.signal, h.retain, undefined, { community }),
+  ).rejects.toThrow("Retry the same name");
+  vi.mocked(h.host.request).mockResolvedValueOnce(
+    response({ status: 7, agent_id: "other", agent_pubkey: winner }),
+  );
+  return ordinaryRegister(h, name).catch((error) => error);
+};
+const ordinaryRegister = (
+  h: Awaited<ReturnType<typeof fixture>>,
+  name: string,
+) =>
+  h.client.register(
+    name,
+    h.signal,
+    h.retain,
+    undefined,
+    undefined,
+    undefined,
+    community,
+  );
+const sentRequests = (h: Awaited<ReturnType<typeof fixture>>) =>
+  vi.mocked(h.host.request).mock.calls.length;
+
+it("sends no registration while a pending adoption can't be read, and says to retry", async () => {
+  const h = await fixture();
+  await recoveredWinner(h, "Helper");
+  const sent = sentRequests(h);
+  const read = localStorage.getItem.bind(localStorage);
+  vi.spyOn(localStorage, "getItem").mockImplementation((key: string) => {
+    if (key.startsWith("buzz.agents.pending-adoption"))
+      throw new Error("denied");
+    return read(key);
+  });
+  await expect(ordinaryRegister(h, "Helper")).rejects.toThrow(
+    "No new agent was registered",
+  );
+  expect(sentRequests(h)).toBe(sent);
+});
+
+it("keeps a pending adoption however long it waits, until its adoption completes", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const h = await fixture();
+    const adopted = await recoveredWinner(h, "Helper");
+    const sent = sentRequests(h);
+    vi.setSystemTime(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    await expect(ordinaryRegister(h, "Helper")).rejects.toMatchObject({
+      pubkey: viewer,
+    });
+    expect(sentRequests(h)).toBe(sent);
+    completeAdoption(adopted);
+    vi.mocked(h.host.request).mockResolvedValue(
+      response({
+        status: 1,
+        agent_id: row.agent_id,
+        agent_pubkey: row.agent_pubkey,
+      }),
+    );
+    await ordinaryRegister(h, "Helper");
+    expect(sentRequests(h)).toBe(sent + 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("completes only the pending adoption of its own request", async () => {
+  const h = await fixture();
+  const first = await recoveredWinner(h, "Helper");
+  const other = await recoveredWinner(h, "Second");
+  expect(other.pubkey).toBe(first.pubkey);
+  completeAdoption(first);
+  const sent = sentRequests(h);
+  await expect(ordinaryRegister(h, "Second")).rejects.toMatchObject({
+    pubkey: viewer,
+  });
+  expect(sentRequests(h)).toBe(sent);
+  vi.mocked(h.host.request).mockResolvedValue(
+    response({
+      status: 1,
+      agent_id: row.agent_id,
+      agent_pubkey: row.agent_pubkey,
+    }),
+  );
+  await ordinaryRegister(h, "Helper");
+  expect(sentRequests(h)).toBe(sent + 1);
+});
+
+it("doesn't let a completed request clear a newer pending adoption for the same name", async () => {
+  const h = await fixture();
+  const older = await recoveredWinner(h, "Helper");
+  completeAdoption(older);
+  const newer = await recoveredWinner(h, "Helper");
+  expect(newer.request).not.toBe(older.request);
+  completeAdoption(older);
+  await expect(ordinaryRegister(h, "Helper")).rejects.toMatchObject({
+    pubkey: viewer,
+  });
 });
 it("rejects an adopted agent without a valid key", async () => {
   const h = await fixture();

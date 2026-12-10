@@ -203,7 +203,7 @@ function setup(
   community?: string,
   request?: AgentCreationRequest,
   hosted?: { instructions: string; name: string },
-  first?: { onAdopted(pubkey: string): void },
+  first?: { onAdopted(adopted: { pubkey: string }): void },
 ) {
   const agents = {
     ...noAvatarSources,
@@ -2382,7 +2382,11 @@ it("marks only a hosted creation as the first agent, and hands an adopted agent 
   );
   await adopted.user.click(createButton());
   await adopted.user.click(screen.getByRole("button", { name: "Let’s go" }));
-  await waitFor(() => expect(onAdopted).toHaveBeenCalledWith(winner));
+  await waitFor(() =>
+    expect(onAdopted).toHaveBeenCalledWith(
+      expect.objectContaining({ pubkey: winner }),
+    ),
+  );
   expect(adopted.agents.create).toHaveBeenCalledWith(
     expect.objectContaining({ type: "test/hosted", firstAgent: true }),
   );
@@ -3679,7 +3683,7 @@ describe("Recommended setup", () => {
 it("stays open with the error and tries again when the adopted agent is not available yet", async () => {
   const localType = carrying("test/local", "Local", false);
   const onAdopted = vi
-    .fn<(pubkey: string) => Promise<void>>()
+    .fn<(adopted: { pubkey: string }) => Promise<void>>()
     .mockRejectedValueOnce(new Error("Not available here yet."))
     .mockResolvedValueOnce(undefined);
   const { agents, dialog, user } = setup(
@@ -3699,6 +3703,8 @@ it("stays open with the error and tries again when the adopted agent is not avai
   );
   await user.click(createButton());
   await waitFor(() => expect(onAdopted).toHaveBeenCalledTimes(2));
-  expect(onAdopted).toHaveBeenLastCalledWith("9".repeat(64));
+  expect(onAdopted).toHaveBeenLastCalledWith(
+    expect.objectContaining({ pubkey: "9".repeat(64) }),
+  );
   expect(agents.create).toHaveBeenCalledTimes(1);
 });

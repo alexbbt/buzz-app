@@ -4,7 +4,12 @@ const PUBKEY = /^[0-9a-f]{64}$/;
  * have one, `pubkey`'s, from another device. Nothing was made or changed for
  * this request, so the caller adopts that agent instead of making another. */
 export class AdoptExistingAgent extends Error {
-  constructor(readonly pubkey: string) {
+  /** `request` is the creation request whose answer named the winner, when
+   * Buzz keeps that answer pending until it is adopted. */
+  constructor(
+    readonly pubkey: string,
+    readonly request?: string,
+  ) {
     super("Your agent from another device is already set up.");
     this.name = "AdoptExistingAgent";
   }
@@ -28,9 +33,6 @@ export class AgentNotFound extends Error {
 }
 
 const PENDING = "buzz.agents.pending-adoption.v1:";
-// Beekeeper replays a first agent's request for seven days; the answer is
-// the winner's for as long.
-const PENDING_WINDOW = 7 * 24 * 60 * 60 * 1000 - 5 * 60 * 1000;
 
 /** What names a creation: the account, the name and the community whose first
  * agent it asked for. */
@@ -44,15 +46,19 @@ export type AdoptionScope = readonly [
 const pendingKey = (scope: AdoptionScope) =>
   PENDING + JSON.stringify([scope[0], scope[1], scope[2], scope[3]]);
 
-/** Keeps the winner of a creation's lost first-agent request until its
- * adoption completes, so the same name again adopts it and never registers a
- * second agent, in a reopened dialog or after a restart. Whether it was
- * saved is returned. */
-export function rememberAdoption(scope: AdoptionScope, pubkey: string) {
+/** Keeps the winner of a creation's lost first-agent request, answered for
+ * `request`, until its adoption completes, so the same name again adopts it
+ * and never registers a second agent, in a reopened dialog or after a
+ * restart. Whether it was saved is returned. */
+export function rememberAdoption(
+  scope: AdoptionScope,
+  pubkey: string,
+  request: string,
+) {
   try {
     localStorage.setItem(
       pendingKey(scope),
-      JSON.stringify({ pubkey, createdAt: Date.now() }),
+      JSON.stringify({ pubkey, request }),
     );
     return true;
   } catch {
@@ -60,35 +66,46 @@ export function rememberAdoption(scope: AdoptionScope, pubkey: string) {
   }
 }
 
-/** The winner still waiting to be adopted for this creation. */
+/** The winner still waiting to be adopted for this creation. It never
+ * expires: only its adoption completing ends it. One that can't be read
+ * throws, since the winner's fate is then unknown and a new registration could
+ * make a second agent. */
 export function pendingAdoption(scope: AdoptionScope) {
-  const storageKey = pendingKey(scope);
+  let saved: { pubkey?: unknown; request?: unknown } | null;
   try {
-    const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
-    if (
-      typeof saved?.pubkey === "string" &&
-      PUBKEY.test(saved.pubkey) &&
-      Number.isFinite(saved.createdAt) &&
-      Date.now() - saved.createdAt < PENDING_WINDOW
-    )
-      return saved.pubkey as string;
-    if (saved) localStorage.removeItem(storageKey);
+    saved = JSON.parse(localStorage.getItem(pendingKey(scope)) ?? "null");
   } catch {
-    // An unreadable record names no winner.
+    throw new Error(
+      "Could not read the pending adoption. No new agent was registered. Retry, or check the agent list before creating with a different name.",
+    );
   }
-  return undefined;
+  if (!saved) return undefined;
+  if (
+    typeof saved.pubkey !== "string" ||
+    !PUBKEY.test(saved.pubkey) ||
+    typeof saved.request !== "string"
+  )
+    throw new Error(
+      "The pending adoption cannot be used. No new agent was registered. Check the agent list before creating with a different name.",
+    );
+  return new AdoptExistingAgent(saved.pubkey, saved.request);
 }
 
-/** Ends the pending adoption of `pubkey`, once it is available here and
- * chosen or opened. */
-export function completeAdoption(pubkey: string) {
+/** Ends the pending adoption `adoption` names, once its agent is available
+ * here and chosen or opened. A different or newer pending request for the
+ * same agent or name is left alone. */
+export function completeAdoption(
+  adoption: Pick<AdoptExistingAgent, "pubkey" | "request">,
+) {
+  if (adoption.request === undefined) return;
   try {
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const storageKey = localStorage.key(i);
       if (!storageKey?.startsWith(PENDING)) continue;
+      const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
       if (
-        JSON.parse(localStorage.getItem(storageKey) ?? "null")?.pubkey ===
-        pubkey
+        saved?.pubkey === adoption.pubkey &&
+        saved.request === adoption.request
       )
         localStorage.removeItem(storageKey);
     }

@@ -326,7 +326,7 @@ export function AgentCreateDialog({
   /** Called, instead of showing an error, when the provider already has an
    * agent for this first one, with its key. The dialog is then done, unless
    * this rejects, which keeps it open to try again. */
-  onAdopted?(pubkey: string): void | Promise<void>;
+  onAdopted?(adopted: AdoptExistingAgent): void | Promise<void>;
   /** Called as creation starts, before anything is sent. */
   onCreating?(): void;
   /** Edits `agent` instead, starting from its settings with the request's
@@ -382,7 +382,7 @@ export function AgentCreateDialog({
   const nameTyped = useRef(false);
   /** The agent the provider named in place of a new one, kept while adopting it
    * fails, so the next try adopts it again instead of creating another. */
-  const adopted = useRef<string>(undefined);
+  const adopted = useRef<AdoptExistingAgent>(undefined);
   const migration = (item: RegisteredAgentType | undefined) => {
     if (!edited || !item || item.key === edited.type) return undefined;
     try {
@@ -766,9 +766,9 @@ export function AgentCreateDialog({
       setPending(false);
       if (reason instanceof AdoptExistingAgent) {
         if (onAdopted) {
-          adopted.current = reason.pubkey;
+          adopted.current = reason;
           try {
-            await onAdopted(reason.pubkey);
+            await onAdopted(reason);
             adopted.current = undefined;
             return;
           } catch (adopting) {
@@ -776,7 +776,7 @@ export function AgentCreateDialog({
             return;
           }
         }
-        completeAdoption(reason.pubkey);
+        completeAdoption(reason);
         setExisting(true);
       }
       if (settings) throw reason;

@@ -150,11 +150,11 @@ const AGENT_NOT_FOUND = 3;
 
 /** The agent that already won a first agent's reservation, from a response
  * that names it. */
-function existingAgent(result: Record<string, unknown>) {
+function existingAgent(result: Record<string, unknown>, request?: string) {
   const pubkey = result.agent_pubkey;
   if (typeof pubkey !== "string" || !/^[0-9a-f]{64}$/.test(pubkey))
     throw new Error("Builderlab returned an invalid existing agent.");
-  return new AdoptExistingAgent(pubkey);
+  return new AdoptExistingAgent(pubkey, request);
 }
 
 function agentStatus(value: unknown): RemoteAgent["status"] {
@@ -829,7 +829,7 @@ export function createAgentClient(
           agentName,
           inCommunity,
         ]);
-        if (winner) throw new AdoptExistingAgent(winner);
+        if (winner) throw winner;
       }
       if (!first && !asFirst && !replay) {
         const holder = firstAgentHoldingSlot(
@@ -880,7 +880,7 @@ export function createAgentClient(
         throw error;
       }
       if (asFirst && statusIs(result.status, USE_EXISTING, "USE_EXISTING")) {
-        const winner = existingAgent(result);
+        const winner = existingAgent(result, intent.key);
         // Recovered, not asked for: the same name again must adopt the winner
         // too, not register another agent, so it is kept until adopted. The
         // request stays to be replayed while that can't be saved.
@@ -889,6 +889,7 @@ export function createAgentClient(
           !rememberAdoption(
             [target, account.subject, agentName, asFirst.community],
             winner.pubkey,
+            intent.key,
           )
         )
           throw new Error(
