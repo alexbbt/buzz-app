@@ -24,9 +24,19 @@ export type DraftAttachment = Readonly<{
   /** Host-reported bytes for the current prepared transfer. */
   transfer?: Readonly<{ sent: number; total: number }> | undefined;
 }>;
+export type RecoveredReplyDestination = Readonly<{
+  attachmentIds: readonly string[];
+  revision: string;
+  retirementCursor: number | undefined;
+  broadcast: boolean;
+}>;
 export type AttachmentDraft = {
   snapshot(): readonly DraftAttachment[];
   subscribe(listener: () => void): () => void;
+  recoveredDestination(): RecoveredReplyDestination | undefined;
+  setRecoveredDestination(
+    destination: RecoveredReplyDestination | undefined,
+  ): void;
   /** Admits the files that fit, in order. A lone file that does not fit throws
    * why; otherwise one sentence per reason names the first files left out
    * and counts the rest. `folders` are the files a drop found to be folders. */
@@ -162,6 +172,8 @@ export function attachmentDraft(
   if (existing) return existing;
   const owners = partition;
   let items: readonly DraftAttachment[] = saved ? restoreFiles(saved) : [];
+  // This follows the recovered local files and has the same tab lifetime.
+  let recoveredDestination: RecoveredReplyDestination | undefined;
   const listeners = new Set<() => void>();
   let paused = false;
   let holds = 0;
@@ -186,6 +198,12 @@ export function attachmentDraft(
   };
   let count = items.length;
   const emit = () => {
+    const recovered = recoveredDestination;
+    if (
+      recovered &&
+      !items.some((item) => recovered.attachmentIds.includes(item.id))
+    )
+      recoveredDestination = undefined;
     for (const listener of listeners) listener();
     save();
     if (items.length === count) return;
@@ -354,6 +372,14 @@ export function attachmentDraft(
   }
   const store = {
     snapshot: () => items,
+    recoveredDestination: () => recoveredDestination,
+    setRecoveredDestination(
+      destination: RecoveredReplyDestination | undefined,
+    ) {
+      if (destination === recoveredDestination) return;
+      recoveredDestination = destination;
+      for (const listener of listeners) listener();
+    },
     subscribe(listener: () => void) {
       owners.set(key, store);
       listeners.add(listener);

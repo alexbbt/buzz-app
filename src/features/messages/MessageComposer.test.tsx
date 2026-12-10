@@ -3383,10 +3383,11 @@ const uploadThreadRoot = "b".repeat(64);
 const uploadBroadcastChoice = () =>
   screen.getByRole("checkbox", { name: "Also send to #General" });
 
-async function startThreadUpload(broadcast: boolean) {
+async function startThreadUpload(broadcast: boolean, editable = false) {
   const h = await mountUploadComposer({
     threadRootId: uploadThreadRoot,
     allowChannelBroadcast: true,
+    editable,
   });
   attachByPaste(h.input(), attachmentFile("original.txt"));
   await userEvent.type(h.input(), "original caption");
@@ -3443,20 +3444,46 @@ it.each([
   },
 );
 
-it("does not replay recovered routing after an unmounted draft is discarded and recreated", async () => {
+it.each(["before display", "after display"])(
+  "does not replay recovered routing after a draft is discarded and recreated %s",
+  async (when) => {
+    const h = await startThreadUpload(true);
+    if (when === "before display") h.rerender(null);
+    await act(async () =>
+      h.uploadCalls[0]?.result.reject(new Error("offline")),
+    );
+    if (when === "after display") {
+      await waitFor(() => expect(uploadBroadcastChoice()).toBeChecked());
+      h.rerender(null);
+    }
+    const key = `draft:channel:thread:${uploadThreadRoot}`;
+    const restored = readView(h.scope, key, null);
+    expect(restored).toMatchObject({ text: "original caption" });
+    act(() => {
+      clearDraft(h.owner.session, key);
+      writeView(h.scope, key, restored);
+    });
+    h.present(true);
+    expect(h.input()).toHaveValue("original caption");
+    expect(uploadBroadcastChoice()).not.toBeChecked();
+    fireEvent.click(h.send());
+    await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
+    const sent = h.publish.mock.calls[0]?.[0];
+    expect(sent?.content).toBe("original caption");
+    expect(sent?.tags).toContainEqual(["e", uploadThreadRoot, "", "reply"]);
+    expect(
+      sent?.tags.some(([name]) => name === "broadcast" || name === "imeta"),
+    ).toBe(false);
+  },
+);
+
+it("clears a recovered thread upload's destination when its file is removed", async () => {
   const h = await startThreadUpload(true);
-  h.rerender(null);
   await act(async () => h.uploadCalls[0]?.result.reject(new Error("offline")));
-  const key = `draft:channel:thread:${uploadThreadRoot}`;
-  const restored = readView(h.scope, key, null);
-  expect(restored).toMatchObject({ text: "original caption" });
-  act(() => {
-    clearDraft(h.owner.session, key);
-    writeView(h.scope, key, restored);
-  });
-  h.present(true);
-  expect(h.input()).toHaveValue("original caption");
-  expect(uploadBroadcastChoice()).not.toBeChecked();
+  await waitFor(() => expect(uploadBroadcastChoice()).toBeChecked());
+  await userEvent.click(
+    screen.getByRole("button", { name: "Remove original.txt" }),
+  );
   fireEvent.click(h.send());
   await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
   const sent = h.publish.mock.calls[0]?.[0];
@@ -3524,31 +3551,98 @@ it.each([
   { broadcast: true, view: "mounted" },
   { broadcast: true, view: "hidden" },
   { broadcast: true, view: "remounted" },
+  { broadcast: true, view: "hide after recovery" },
+  { broadcast: true, view: "remount after recovery" },
+  { broadcast: true, view: "uncheck and remount" },
+  { broadcast: false, view: "check and remount" },
+  { broadcast: true, view: "uncheck before an edit closes" },
+  { broadcast: true, view: "load replacement" },
   { broadcast: false, view: "mounted" },
   { broadcast: true, view: "continued" },
 ])(
   "restores a thread upload's channel choice on file Retry ($broadcast, $view)",
   async ({ broadcast, view }) => {
-    const h = await startThreadUpload(broadcast);
-    const composer = () => (
-      <MessageComposer
-        session={h.owner.session}
-        scope={h.scope}
-        channelId="channel"
-        channelName="General"
-        threadRootId={uploadThreadRoot}
-        allowChannelBroadcast
-      />
-    );
+    const editingPeer = view === "uncheck before an edit closes";
+    const h = await startThreadUpload(broadcast, editingPeer);
+    const viewer = h.owner.session.viewer;
+    if (!viewer) throw new Error("Expected upload viewer");
+    const row = editableMessage({ authorId: viewer });
+    const peer = editingPeer
+      ? render(
+          <MessageComposer
+            session={h.owner.session}
+            scope={h.scope}
+            channelId="channel"
+            channelName="General"
+            threadRootId={uploadThreadRoot}
+            allowChannelBroadcast
+            editMessages={[row]}
+          />,
+          { wrapper: ToastProvider },
+        )
+      : undefined;
+    if (peer) {
+      const editor = within(peer.container).getByRole("textbox");
+      fireEvent.keyDown(editor, { key: "ArrowUp" });
+      expect(editor).toHaveAccessibleName("Edit message");
+    }
     if (view === "remounted") h.rerender(null);
     if (view === "hidden") h.present(false);
     await act(async () =>
       h.uploadCalls[0]?.result.reject(new Error("offline")),
     );
-    if (view === "remounted") h.rerender(composer());
-    if (view === "hidden") h.present(true);
+    if (view === "remounted" || view === "hidden") h.present(true);
     await waitFor(() => expect(h.input()).toHaveValue("original caption"));
+    const choice = () =>
+      within(h.form()).getByRole("checkbox", { name: "Also send to #General" });
+    if (broadcast) await waitFor(() => expect(choice()).toBeChecked());
+    if (view === "uncheck and remount" || view === "check and remount") {
+      await userEvent.click(choice());
+      h.present(false);
+    }
+    if (peer) {
+      await userEvent.click(choice());
+      fireEvent.click(
+        within(peer.container).getByRole("button", { name: "Cancel edit" }),
+      );
+      await waitFor(() =>
+        expect(within(peer.container).getByRole("textbox")).toHaveValue(
+          "original caption",
+        ),
+      );
+      expect(within(peer.container).getByRole("checkbox")).not.toBeChecked();
+      peer.unmount();
+    }
+    if (view === "hide after recovery") {
+      h.present(false);
+      h.present(true);
+    }
     if (view === "continued") h.fill("original caption continued");
+    if (view === "load replacement") {
+      h.fill("unsaved caption");
+      act(() =>
+        writeView(
+          h.scope,
+          `draft:channel:thread:${uploadThreadRoot}`,
+          "Replacement caption",
+        ),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Load saved draft" }),
+      );
+      expect(h.input()).toHaveValue("Replacement caption");
+    }
+    if (
+      [
+        "remount after recovery",
+        "uncheck and remount",
+        "check and remount",
+        "continued",
+      ].includes(view)
+    ) {
+      h.rerender(null);
+      h.present(true);
+    }
     const retry = await screen.findByRole("button", {
       name: "Retry original.txt",
     });
@@ -3562,7 +3656,11 @@ it.each([
     await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
     const sent = h.publish.mock.calls[0]?.[0];
     const caption =
-      view === "continued" ? "original caption continued" : "original caption";
+      view === "continued"
+        ? "original caption continued"
+        : view === "load replacement"
+          ? "Replacement caption"
+          : "original caption";
     expect(sent?.content).toBe(
       `${caption}\n\n[original.txt](<${uploaded.url}>)`,
     );
@@ -3575,9 +3673,30 @@ it.each([
       `x ${uploaded.sha256}`,
       "filename original.txt",
     ]);
+    const expectedBroadcast =
+      view === "check and remount" ||
+      (broadcast &&
+        ![
+          "uncheck and remount",
+          "uncheck before an edit closes",
+          "load replacement",
+        ].includes(view));
     expect(sent?.tags.filter(([name]) => name === "broadcast")).toEqual(
-      broadcast ? [["broadcast", "1"]] : [],
+      expectedBroadcast ? [["broadcast", "1"]] : [],
     );
+    if (view === "remount after recovery") {
+      h.rerender(null);
+      h.present(true);
+      h.fill("fresh reply");
+      fireEvent.click(h.send());
+      await waitFor(() => expect(h.publish).toHaveBeenCalledTimes(2));
+      expect(h.publish.mock.calls[1]?.[0].content).toBe("fresh reply");
+      expect(
+        h.publish.mock.calls[1]?.[0].tags.some(
+          ([name]) => name === "broadcast",
+        ),
+      ).toBe(false);
+    }
   },
 );
 
