@@ -58,7 +58,11 @@ export function BestieChooser({
   const [firstCreation, setFirstCreation] = useState(false);
   const [selected, setSelected] = useState("");
   const [created, setCreated] = useState("");
-  const reservation = useRef({ agent: "", confirmed: false });
+  const reservation = useRef<{
+    agent: string;
+    confirmed: boolean;
+    channel?: string | undefined;
+  }>({ agent: "", confirmed: false });
   const beforeCreating = useRef<(() => boolean) | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -129,8 +133,10 @@ export function BestieChooser({
           ))
         )
           setCreated("");
-      } else if (created && unchanged())
+      } else if (created && unchanged()) {
+        rememberGreeted(created, reservation.current.channel);
         await choose(created, true, created === agent && confirmed);
+      }
     } catch (reason) {
       setError(message(reason));
     } finally {
@@ -159,9 +165,17 @@ export function BestieChooser({
   };
   /** Holds the chooser for the owner's first agent from another device, so
    * it offers only Try again until that agent is saved. */
-  const reserve = (agent: string, confirmed: boolean) => {
-    reservation.current = { agent, confirmed };
+  const reserve = (agent: string, confirmed: boolean, channel?: string) => {
+    reservation.current = { agent, confirmed, channel };
     setCreated(agent);
+  };
+  /** Saves the DM the provider greeted the owner in, which a failed write
+   * leaves for Try again to save. */
+  const rememberGreeted = (agent: string, channel: string | undefined) => {
+    if (channel && !rememberWelcomedChat(scope, agent, channel))
+      throw new Error(
+        "Your chat with this agent couldn’t be saved on this device. Try again.",
+      );
   };
   /** Continues with the agent the provider claimed for the owner, if any. */
   const continueWith = async (
@@ -171,8 +185,13 @@ export function BestieChooser({
   ) => {
     if (!claimed) return false;
     followProviderName(scope, claimed.agent);
-    rememberWelcomedChat(scope, claimed.agent, claimed.channel);
-    reserve(claimed.agent, confirmed);
+    reserve(claimed.agent, confirmed, claimed.channel);
+    try {
+      rememberGreeted(claimed.agent, claimed.channel);
+    } catch (reason) {
+      setError(message(reason));
+      return true;
+    }
     if (!claimed.here) setError(anotherDevice);
     // A Bestie chosen or removed meanwhile is newer, and stays.
     else if (unchanged()) await choose(claimed.agent, true, confirmed);
