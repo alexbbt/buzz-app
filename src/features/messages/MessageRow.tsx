@@ -43,6 +43,7 @@ import { messagePreviewText } from "../conversation/message-preview-text";
 import { profileMentionParts } from "./profile-mentions";
 import { addressedMessage } from "./audience-address";
 import { WorkflowByline } from "./WorkflowByline";
+import { workflowLabel } from "../relay/workflow-attribution";
 import { threadWorkingAgents } from "../agents/thread-working";
 import { TypingDots } from "../../shared/design-system/ui/TypingDots";
 import { ComposerAccessories } from "../conversation/ComposerAccessories";
@@ -216,6 +217,10 @@ export type MessageRowProps = {
   /** Replaces the message management items: pin, edit, delete and follow. */
   overflowItems?: ReactNode;
   layout?: "timeline" | "thread" | "continuation";
+  /** Draw a workflow message as a quiet line. Only the channel timeline does:
+   * a thread's workflow root is its context, and other surfaces show one
+   * message on its own. */
+  workflowLines?: boolean | undefined;
   /** A nested reply: the small avatar in bubbles, the chosen size in a flat list. */
   compactAvatar?: boolean;
   /** The small avatar in every density, for rows beside other content such
@@ -1614,12 +1619,17 @@ function MessageRowContent({
                 data-copy-time={showTime ? row.createdAt : undefined}
               >
                 {row.workflowOwnerId && workflowOwnerName ? (
-                  <WorkflowByline
-                    ownerId={row.workflowOwnerId}
-                    ownerName={workflowOwnerName}
-                    canOpenLink={canOpenLink}
-                    onOpenLink={openLink}
-                  />
+                  // A grouped workflow line shows its byline below its body.
+                  stackPrevious ? (
+                    workflowLabel(workflowOwnerName)
+                  ) : (
+                    <WorkflowByline
+                      ownerId={row.workflowOwnerId}
+                      ownerName={workflowOwnerName}
+                      canOpenLink={canOpenLink}
+                      onOpenLink={openLink}
+                    />
+                  )
                 ) : (
                   <span className={styles.authorWithStatus}>
                     <strong className={styles.author} data-row-author="">
@@ -1911,7 +1921,8 @@ export const MessageRow = memo(function AudienceMessageRow(
         <RelayedMessageRow {...props} />
       ) : titleLine(props, titleRenderer) ? (
         <ThreadTitleRow {...props} />
-      ) : row.audience === "agents" ? (
+      ) : row.audience === "agents" ||
+        (row.workflowOwnerId && props.workflowLines) ? (
         <AgentsMessageRow {...props} />
       ) : (
         <FullMessageRow {...props} />
@@ -2014,7 +2025,29 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
       shape: agent ? ("squircle" as const) : ("circle" as const),
     };
   };
-  const author = person(row.authorId, props.profile);
+  // A workflow message is the workflow's quiet line, never its owner's.
+  const workflowOwner = failure ? undefined : row.workflowOwnerId;
+  const ownerName =
+    workflowOwner &&
+    resolveName(
+      workflowOwner,
+      directory.profiles.get(workflowOwner)?.name ??
+        `${workflowOwner.slice(0, 10)}…`,
+    );
+  const author = ownerName
+    ? {
+        pubkey: row.authorId,
+        name: workflowLabel(ownerName),
+        picture: undefined,
+        shape: "squircle" as const,
+      }
+    : person(row.authorId, props.profile);
+  const replies =
+    workflowOwner && row.replyCount > 0
+      ? row.replyCount === 1
+        ? "1 reply"
+        : `${row.replyCount} replies`
+      : undefined;
   const to = recipients.map((pubkey) =>
     person(pubkey, directory.profiles.get(pubkey)),
   );
@@ -2034,16 +2067,26 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
       : addressedPreview.join("");
   const avatar = (who: typeof author) => (
     <span className={styles.audienceAvatar} title={who.name}>
-      <AgentAvatar
-        session={session}
-        agentPubkey={who.pubkey}
-        channelId={row.channelId}
-        src={who.picture}
-        alt=""
-        fallback={who.name}
-        size="fill"
-        shape={who.shape}
-      />
+      {workflowOwner ? (
+        <Avatar
+          alt=""
+          fallback="Workflow"
+          fallbackContent={<LightningIcon size={12} />}
+          size="fill"
+          shape="squircle"
+        />
+      ) : (
+        <AgentAvatar
+          session={session}
+          agentPubkey={who.pubkey}
+          channelId={row.channelId}
+          src={who.picture}
+          alt=""
+          fallback={who.name}
+          size="fill"
+          shape={who.shape}
+        />
+      )}
     </span>
   );
   const content = (
@@ -2090,6 +2133,7 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
           <div
             className={styles.audienceRow}
             data-audience="agents"
+            data-workflow={workflowOwner ? "" : undefined}
             data-coordination={to.length > 0 || undefined}
             data-layout={props.layout ?? "timeline"}
             data-stack-previous={props.stackPrevious || undefined}
@@ -2146,10 +2190,10 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
                 ref={trigger}
                 data-buzz-ui=""
                 className={styles.audienceLine}
-                aria-label={`${author.name}${to.length ? ` to ${to.map((who) => who.name).join(", ")}` : ""}: ${preview}${row.edited ? " (edited)" : ""}`}
+                aria-label={`${author.name}${to.length ? ` to ${to.map((who) => who.name).join(", ")}` : ""}: ${preview}${row.edited ? " (edited)" : ""}${replies ? `, ${replies}` : ""}`}
               >
                 {!bubble && avatar(author)}
-                {!open && (
+                {!open && !workflowOwner && (
                   <RemoteWorkIcon
                     session={session}
                     viewer={props.viewer ?? session?.viewer}
@@ -2165,6 +2209,12 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
                   </span>
                 )}
                 {!open && row.edited && <EditedMarker />}
+                {/* Opening the line shows the thread control and its unread cue. */}
+                {!open && replies && (
+                  <span className={styles.audienceReplies} aria-hidden="true">
+                    {replies}
+                  </span>
+                )}
               </Collapsible.Trigger>
               {/* Expanded, each line keeps its send time, so the gaps between
                   agents' messages stay readable. Outside the trigger: a
@@ -2184,6 +2234,21 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
               >
                 <div className={styles.activityExpansionContent}>
                   <div className={styles.audienceContent}>{message}</div>
+                  {workflowOwner && ownerName && (
+                    <p className={styles.workflowFooter}>
+                      <WorkflowByline
+                        ownerId={workflowOwner}
+                        ownerName={ownerName}
+                        canOpenLink={props.canOpenLink}
+                        onOpenLink={(url) =>
+                          props.onOpenLink(url, {
+                            rootId: row.threadRootId ?? row.id,
+                            ...(view && { view: { rootId: view.rootId } }),
+                          })
+                        }
+                      />
+                    </p>
+                  )}
                 </div>
               </Collapsible.Panel>
             </Collapsible.Root>

@@ -3357,6 +3357,43 @@ function renderWorkflowMessage(open = vi.fn(() => true)) {
   };
 }
 
+it("draws a workflow message as one quiet line that keeps its reply count", () => {
+  const ownerId = "ab".repeat(32);
+  try {
+    renderMessage({
+      row: {
+        ...row,
+        authorId: "cd".repeat(32),
+        workflowOwnerId: ownerId,
+        content: "Check the release feed",
+        replyCount: 2,
+      },
+      participantProfiles: new Map([[ownerId, { name: "Wes" }]]),
+      canOpenLink: () => true,
+      workflowLines: true,
+    });
+    const line = screen.getByRole("button", {
+      name: "Workflow · owned by Wes: Check the release feed, 2 replies",
+    });
+    expect(line).toHaveAttribute("aria-expanded", "false");
+    expect(line).toHaveTextContent("2 replies");
+    // It is drawn as a quiet agents line, not a full message.
+    expect(document.querySelector("[data-audience='agents']")).not.toBeNull();
+    fireEvent.click(line);
+    expect(line).toHaveAttribute("aria-expanded", "true");
+    expect(line).not.toHaveTextContent("2 replies");
+    // Opened, it names its owner once, visibly, below the body.
+    expect(
+      screen.getAllByRole("button", { name: "Workflow message details" }),
+    ).toHaveLength(1);
+    expect(
+      screen.getByRole("button", { name: "View workflow owner Wes profile" }),
+    ).toBeVisible();
+  } finally {
+    cleanup();
+  }
+});
+
 it("presents automation, links the owner and explains the message without keys", async () => {
   const open = vi.fn(() => true);
   const user = userEvent.setup();
