@@ -34,8 +34,8 @@ const heard = [];
 const reply = (id, body) => self.postMessage({ id, ...body });
 const handlers = {
   async connect({ module, grant }) {
-    const { connectArtifactStorage } = await import(module);
-    storage = connectArtifactStorage(grant);
+    await import(module);
+    storage = self.buzzArtifactStorage.connect(grant);
     tasks = storage.open(definition);
     tasks.subscribeChanges((change) => heard.push(...(change.ids ?? ["reset"])));
     return {};

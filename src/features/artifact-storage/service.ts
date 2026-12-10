@@ -20,7 +20,7 @@ export type ArtifactStorage = {
   connectWorker?(): Promise<ArtifactWorkerAccess>;
 };
 export type ArtifactWorkerAccess = Readonly<{
-  /** The Worker module that exports `connectArtifactStorage`. */
+  /** The Worker module; importing it installs `self.buzzArtifactStorage`. */
   module: string;
   grant: ArtifactWorkerGrant;
 }>;
@@ -124,7 +124,7 @@ export class ArtifactStorageService extends Service implements ArtifactStorage {
   /**
    * Access to this plugin's collections from the plugin's own Worker, so its
    * storage work leaves the page thread. Transfer `grant.port` with the grant;
-   * in the Worker, import `module` and call `connectArtifactStorage(grant)`.
+   * in the Worker, import `module`, then call `buzzArtifactStorage.connect(grant)`.
    * Relay sync still needs a page handle from `open` for each collection.
    */
   async connectWorker(): Promise<ArtifactWorkerAccess> {
