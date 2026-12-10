@@ -276,6 +276,8 @@ if that desktop app is up and running.
   draft** or **Load saved draft**.
   A new direct message keeps a draft for each set of recipients, listed in
   **Drafts & sent** until you send it. **New DM** starts an empty one.
+  With **Drafts & sent** enabled, the **Drafts** sidebar card shows up to
+  five recent drafts. Select a draft to return to its composer.
 - **Message media.** Point at a message or Tab to the **Hide** button on or next
   to its media. Select it to collapse the group, and select the label to show it
   again. In a crowded forwarded gallery, the button has its own row above the
