@@ -46,6 +46,21 @@ function savedIntent(storageKey: string): RegistrationIntent | undefined {
   };
 }
 
+/** An ordinary creation of this name that may have registered without its
+ * response arriving. A first agent's request for the same name replays it
+ * first, so one name never has two outstanding requests started apart. */
+export function pendingOrdinary(
+  target: string,
+  subject: string,
+  name: string,
+): RegistrationIntent | undefined {
+  try {
+    return savedIntent(PREFIX + scopeKey(target, subject, name));
+  } catch {
+    return undefined;
+  }
+}
+
 /** The community of a first agent's request that may have registered without
  * its response arriving. An ordinary creation of the same name replays it
  * rather than allocate a second agent: Stable doesn't know these requests,
@@ -55,12 +70,8 @@ export function pendingFirstAgent(
   subject: string,
   name: string,
 ): Readonly<{ community: string }> | undefined {
+  if (pendingOrdinary(target, subject, name)) return undefined;
   const ordinary = PREFIX + scopeKey(target, subject, name);
-  try {
-    if (savedIntent(ordinary)) return undefined;
-  } catch {
-    return undefined;
-  }
   const firstPrefix = `${ordinary.slice(0, -1)},"first-agent",`;
   for (let i = 0; i < localStorage.length; i++) {
     const storageKey = localStorage.key(i);

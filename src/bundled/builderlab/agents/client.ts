@@ -27,6 +27,7 @@ import {
 import {
   clearRegistration,
   pendingFirstAgent,
+  pendingOrdinary,
   registrationIntent,
   type RegistrationIntent,
 } from "./registration";
@@ -790,15 +791,22 @@ export function createAgentClient(
       // The server this account is on, read with it.
       check(credential, signal);
       const target = sessionTarget(session);
-      // A first agent's request whose response was lost is recovered, not
-      // duplicated, when the same name is created without onboarding.
-      const asFirst =
-        first ??
-        (replay
-          ? undefined
-          : pendingFirstAgent(target, account.subject, agentName));
+      // A pending ordinary creation of the name is replayed before a first
+      // agent's request starts, and a first agent's request whose response
+      // was lost is recovered, not duplicated, by an ordinary one.
+      const ordinary =
+        first && !replay
+          ? pendingOrdinary(target, account.subject, agentName)
+          : undefined;
+      const asFirst = ordinary
+        ? undefined
+        : (first ??
+          (replay
+            ? undefined
+            : pendingFirstAgent(target, account.subject, agentName)));
       const intent =
         replay ??
+        ordinary ??
         registrationIntent(
           target,
           account.subject,
