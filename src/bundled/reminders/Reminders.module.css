@@ -202,3 +202,9 @@
 .dot[data-color="amber"] {
   background: var(--icon-categorical-amber);
 }
+
+/* A closed row's status sits after the source and never truncates. */
+.closed {
+  flex: none;
+  white-space: nowrap;
+}

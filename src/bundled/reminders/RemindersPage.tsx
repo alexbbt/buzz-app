@@ -30,7 +30,10 @@ import { selectProfiles } from "../../features/relay/profile-selection";
 import { useIdentityNames } from "../../features/identity-names/react";
 import { messagePreview } from "../../features/notifications/content";
 import { formatPublicKey } from "../../shared/identity/public-key";
-import { relativeTimestamp } from "../../shared/relative-timestamp";
+import {
+  relativeTimestamp,
+  shortRelativeTimestamp,
+} from "../../shared/relative-timestamp";
 import {
   AlarmIcon,
   ArrowCounterClockwiseIcon,
@@ -602,9 +605,7 @@ function ReminderRow({
           .replace(/^Tomorrow/, "tomorrow")
           .replace(/^Yesterday/, "yesterday")}`}
       </time>
-    ) : pending ? null : (
-      <span className="text-caption text-subtle">{closedLabel(reminder)}</span>
-    );
+    ) : null;
   const label = labelOf(reminder);
   // A label this build doesn't know, such as one a newer build added.
   const labelName =
@@ -633,6 +634,12 @@ function ReminderRow({
           {context && (
             <span className={`text-caption ${listRowStyles.source}`}>
               {context}
+            </span>
+          )}
+          {!pending && (
+            // How it closed, quietly: the row's description reads it aloud.
+            <span className={`text-caption text-subtle ${styles.closed}`}>
+              {`${closedLabel(reminder)} · ${shortRelativeTimestamp(reminder.createdAt, now)}`}
             </span>
           )}
         </span>
@@ -719,11 +726,15 @@ function ReminderRow({
                 update(() => reminders.complete(reminder.id));
               }}
             />
-          ) : // Decorative: the row's description already says Done or Dismissed.
-          reminder.status === "done" ? (
-            <CheckIcon size={20} className="text-subtle" />
           ) : (
-            <XIcon size={20} className="text-subtle" />
+            // Where the checkbox closed it, this brings it back.
+            <IconButton
+              disabled={busy}
+              aria-label={`Restore: ${sender}`}
+              title="Restore"
+              icon={<ArrowCounterClockwiseIcon size={16} />}
+              onClick={() => update(() => reminders.restore(reminder.id))}
+            />
           )}
         </span>
         {(open ?? openConversation) ? (
@@ -734,7 +745,7 @@ function ReminderRow({
             aria-describedby={[
               preview && `${id}-preview`,
               note && `${id}-note`,
-              due && `${id}-due`,
+              fullDue && `${id}-due`,
             ]
               .filter(Boolean)
               .join(" ")}
@@ -847,7 +858,7 @@ function ReminderRow({
                   <MenuSubmenuPopup>{labelItems}</MenuSubmenuPopup>
                 </MenuSubmenu>
               )}
-              {pending ? (
+              {pending && (
                 <MenuItem
                   disabled={busy}
                   onClick={() => update(() => reminders.cancel(reminder.id))}
@@ -856,16 +867,6 @@ function ReminderRow({
                     <XIcon size={16} />
                   </MenuIcon>
                   Dismiss
-                </MenuItem>
-              ) : (
-                <MenuItem
-                  disabled={busy}
-                  onClick={() => update(() => reminders.restore(reminder.id))}
-                >
-                  <MenuIcon>
-                    <ArrowCounterClockwiseIcon size={16} />
-                  </MenuIcon>
-                  Restore
                 </MenuItem>
               )}
             </MenuPopup>

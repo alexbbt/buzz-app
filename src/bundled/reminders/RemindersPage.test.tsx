@@ -159,6 +159,7 @@ it("lists done and dismissed items newest first under Completed", async () => {
       .getAllByRole("button")
       .map((button) => button.getAttribute("aria-label")),
   ).toEqual([
+    "Restore: Ada",
     "Open message from Ada in #general",
     "No label, change label: Ada",
     "Remind me again: Ada",
@@ -266,6 +267,7 @@ it("shows a note-only reminder without an open action", () => {
       .getAllByRole("button")
       .map((button) => button.getAttribute("aria-label")),
   ).toEqual([
+    "Restore: Reminder",
     "No label, change label: Reminder",
     "Remind me again: Reminder",
     "More actions: Reminder",
@@ -508,8 +510,9 @@ it("restores a dismissed item from Completed", async () => {
     restore,
   } as unknown as Reminders);
   await user.click(screen.getByRole("tab", { name: "Completed" }));
-  await user.click(screen.getByRole("button", { name: "More actions: Ada" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Restore" }));
+  // How it closed shows quietly beside the source.
+  expect(screen.getByText(/^Dismissed · /)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Restore: Ada" }));
   expect(restore).toHaveBeenCalledWith("dismissed");
 });
 
