@@ -16923,6 +16923,34 @@ describe("first-agent adoption", () => {
       expect(h.remote.provision).not.toHaveBeenCalled();
     });
 
+    it("publishes first-agent provenance before the unfinished setup is retired, so a failed cleanup keeps it", async () => {
+      const h = await start();
+      const heard = vi.fn();
+      h.service.onFirstAgent(heard);
+      h.remote.provision.mockResolvedValueOnce({
+        pubkey: hostedKey,
+        firstAgent: true,
+      });
+      const real = h.storage.set.bind(h.storage);
+      Object.assign(h.storage, {
+        set: async (key: string, value: string | null) => {
+          if (
+            key === "buzz.agents.unfinished.v1" &&
+            (value === null || !value.includes(hostedKey))
+          )
+            throw new Error("quota");
+          return real(key, value);
+        },
+      });
+      await expect(
+        h.service.create({ type: "example/cloud", name: "My agent" }),
+      ).rejects.toThrow("quota");
+      expect(heard).toHaveBeenCalledWith(expect.any(String), hostedKey);
+      expect(entries(h.storage)).toContainEqual(
+        expect.objectContaining({ pubkey: hostedKey, firstAgent: true }),
+      );
+    });
+
     it("keeps the first agent's provenance when the provider replayed its request for an ordinary creation", async () => {
       const h = await start();
       const heard = vi.fn();

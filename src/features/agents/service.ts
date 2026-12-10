@@ -3977,6 +3977,9 @@ export class AgentsService extends Service implements Agents {
       await attest();
     }
     const live = setup;
+    // Recorded before the setup shows as finished or its record goes, so a
+    // failure or exit from here on can't lose the greeting it is owed.
+    if (live.firstAgent) this.firstAgentIs(binding.scope, live.pubkey);
     // Live at its provider, it no longer offers what a failed Delete did.
     this.strand(binding.scope, live.pubkey);
     const { picture } = live;
@@ -3990,7 +3993,6 @@ export class AgentsService extends Service implements Agents {
     await this.writeUnfinished(
       this.unfinished.filter((entry) => entry.pubkey !== live.pubkey),
     );
-    if (live.firstAgent) this.firstAgentIs(binding.scope, live.pubkey);
     // Only its record makes a hosted agent a choice, so Solo chats can tag it.
     await binding.session.agentChoices.refresh(true, { fresh: true });
     const agent = this.find(live.pubkey);
