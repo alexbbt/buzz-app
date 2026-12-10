@@ -73,40 +73,50 @@ async function boot() {
   return { enqueue, run, choose, saved, chat };
 }
 
-const failWelcomeWrites = () => {
+const failWrites = (...parts: string[]) => {
   const set = Storage.prototype.setItem;
   return vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
     this: Storage,
     key,
     value,
   ) {
-    if (key.includes("bestie-welcome-kept")) throw new Error("full");
+    if (parts.some((part) => key.includes(part))) throw new Error("full");
     return set.call(this, key, value);
   });
 };
+const failWelcomeWrites = () => failWrites("bestie-welcome-kept");
 
-async function firstRun(chooses: boolean) {
+async function firstRun(
+  choice: "during" | "after" | "never",
+  failing = ["bestie-welcome-kept"],
+) {
   relay = { agent: undefined, version: 0 };
   const p = await boot();
   p.saved.rememberFirstAgent(scope, first);
   await p.choose(first);
-  p.enqueue.mockRejectedValue(new Error("offline"));
+  let fail!: (reason: unknown) => void;
+  p.enqueue.mockImplementation(
+    () => new Promise((_, reject) => (fail = reject)),
+  );
+  const unsaved = failWrites(...failing);
   const view = await p.run();
   await waitFor(() => expect(p.enqueue).toHaveBeenCalledOnce());
-  if (chooses) {
-    const full = failWelcomeWrites();
+  const reselect = async () => {
     await p.choose(other);
     await p.choose(first);
-    await act(async () => new Promise((r) => setTimeout(r, 20)));
-    full.mockRestore();
-  }
+  };
+  if (choice === "during") await reselect();
+  await act(async () => fail(new Error("offline")));
+  await act(async () => new Promise((r) => setTimeout(r, 20)));
+  if (choice === "after") await reselect();
   view.unmount();
+  unsaved.mockRestore();
   expect(relay.agent).toBe(first);
 }
 
 describe("a welcome recovered after a restart", () => {
   it("keeps the owner's explicit choice when its protection was never saved, and settles", async () => {
-    await firstRun(true);
+    await firstRun("during");
 
     const p = await boot();
     expect(p.saved.bestieKept(scope, first)).toBe(false);
@@ -125,7 +135,7 @@ describe("a welcome recovered after a restart", () => {
   });
 
   it("keeps it, and asks again, while its protection still can't be saved", async () => {
-    await firstRun(true);
+    await firstRun("during");
 
     const p = await boot();
     const full = failWelcomeWrites();
@@ -149,8 +159,41 @@ describe("a welcome recovered after a restart", () => {
     expect(relay.agent).toBe(first);
   });
 
+  it("keeps the owner's explicit choice when the welcome's start could not be saved and storage works again", async () => {
+    await firstRun("during", ["bestie-welcome-start"]);
+
+    const p = await boot();
+    p.enqueue.mockResolvedValue({
+      agent: winner,
+      channel: winnerDM,
+      state: "sent",
+    });
+    await p.run();
+    await waitFor(() =>
+      expect(p.chat.welcomedChat(scope, winner)).toBe(winnerDM),
+    );
+    expect(relay.agent).toBe(first);
+    expect(p.enqueue).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a choice made after an earlier attempt failed, and settles", async () => {
+    await firstRun("after");
+
+    const p = await boot();
+    p.enqueue.mockResolvedValue({
+      agent: winner,
+      channel: winnerDM,
+      state: "sent",
+    });
+    await p.run();
+    await waitFor(() =>
+      expect(p.chat.welcomedChat(scope, winner)).toBe(winnerDM),
+    );
+    expect(relay.agent).toBe(first);
+  });
+
   it("still adopts the provider's winner when no choice was made since it started", async () => {
-    await firstRun(false);
+    await firstRun("never");
 
     const p = await boot();
     p.enqueue.mockResolvedValue({
