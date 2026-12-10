@@ -8,6 +8,7 @@ import {
   afterEach,
   assert,
   beforeEach,
+  describe,
   expect,
   it,
   onTestFinished,
