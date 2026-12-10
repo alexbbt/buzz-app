@@ -13,6 +13,8 @@ const winnerDM = "22222222-2222-4222-8222-222222222222";
 
 type Relay = { agent: string | null | undefined; version: number };
 let relay: Relay;
+const readable = async () => relay.version || undefined;
+let readVersion: () => Promise<number | undefined> = readable;
 
 const account = {
   read: async () => relay.agent,
@@ -21,10 +23,11 @@ const account = {
     relay.agent = agent;
     relay.version++;
   },
-  version: async () => relay.version || undefined,
+  version: () => readVersion(),
 };
 
 afterEach(() => {
+  readVersion = readable;
   cleanup();
   localStorage.clear();
   vi.restoreAllMocks();
@@ -263,6 +266,74 @@ describe("a welcome recovered after a restart", () => {
       await p.choose(winner, true);
       expect(relay.agent).toBe(winner);
     });
+  });
+
+  it("keeps a choice made while the welcome's start was being read", async () => {
+    relay = { agent: undefined, version: 0 };
+    const p = await boot();
+    p.saved.rememberFirstAgent(scope, first);
+    await p.choose(first);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    readVersion = async () => {
+      await gate;
+      return relay.version;
+    };
+    const starting = p.start();
+    await p.choose(first, true);
+    release();
+    await starting;
+    readVersion = readable;
+    let fail!: (reason: unknown) => void;
+    p.enqueue.mockImplementation(
+      () => new Promise((_, reject) => (fail = reject)),
+    );
+    const view = await p.run();
+    await waitFor(() => expect(p.enqueue).toHaveBeenCalledOnce());
+    await act(async () => fail(new Error("offline")));
+    view.unmount();
+
+    const restarted = await boot();
+    restarted.enqueue.mockResolvedValue({
+      agent: winner,
+      channel: winnerDM,
+      state: "sent",
+    });
+    await restarted.run();
+    await waitFor(() =>
+      expect(restarted.chat.welcomedChat(scope, winner)).toBe(winnerDM),
+    );
+    expect(relay.agent).toBe(first);
+  });
+
+  describe("when the account's current version is unknown", () => {
+    it.each([
+      ["can't be read", () => Promise.reject(new Error("offline"))],
+      ["is missing", () => Promise.resolve(undefined)],
+    ])(
+      "keeps the Bestie, and adopts once it is known, when it %s",
+      async (_, unknown) => {
+        await firstRun("never");
+
+        const p = await boot();
+        readVersion = unknown;
+        p.enqueue.mockResolvedValue({
+          agent: winner,
+          channel: winnerDM,
+          state: "sent",
+        });
+        const view = await p.run();
+        await waitFor(() => expect(p.enqueue).toHaveBeenCalledOnce());
+        await act(async () => new Promise((r) => setTimeout(r, 50)));
+        expect(relay.agent).toBe(first);
+        expect(p.chat.welcomedChat(scope, winner)).toBeUndefined();
+
+        readVersion = readable;
+        view.unmount();
+        await p.run();
+        await waitFor(() => expect(relay.agent).toBe(winner));
+      },
+    );
   });
 
   it("still adopts the provider's winner when no choice was made since it started", async () => {
