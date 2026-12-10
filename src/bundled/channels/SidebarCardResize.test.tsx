@@ -624,6 +624,23 @@ it("pins the open conversation under the last row while it sorts past the edge",
   expect(screen.getByRole("separator")).toHaveAttribute("aria-valuenow", "7");
   // The size it saves is the card's own, not counting the pinned row.
   expect(saved()).toEqual({});
+  // Caught mid-slide, as a reorder made while the window is hidden leaves it,
+  // it still takes one row under the edge, not the slide's distance more.
+  vi.stubGlobal(
+    "DOMMatrixReadOnly",
+    class {
+      m42: number;
+      constructor(transform: string) {
+        this.m42 = Number(/translateY\((-?[\d.]+)px\)/.exec(transform)?.[1]);
+      }
+    },
+  );
+  pinned.dataset.moving = "";
+  pinned.style.transform = `translateY(${-ROW}px)`;
+  pinned.getBoundingClientRect = () =>
+    ({ top: 9 * ROW, bottom: 10 * ROW }) as DOMRect;
+  resized();
+  expect(list.style.maxHeight).toBe(`${8 * ROW}px`);
   // Opening one that shows, or none, puts it back.
   rerender(<Card rows={12} open={2} />);
   resized();

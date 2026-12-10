@@ -842,12 +842,14 @@ function clip(
   let room = 0;
   if (outside) {
     const top = listTop ?? list.getBoundingClientRect().top - list.scrollTop;
-    const outsideRect = outside.getBoundingClientRect();
+    // Where it lands, not where a slide has it now (a reorder's slide holds
+    // still while the window is hidden, and the card settles then).
+    const outsideTop =
+      outside.getBoundingClientRect().top - top - slideOffset(outside);
     let openEnd: number;
     if (ends) {
       openEnd = ends[open] ?? 0;
     } else {
-      const outsideTop = outsideRect.top - top - slideOffset(outside);
       let nextLine = list.scrollHeight;
       for (let i = open + 1; i < rows.length; i++) {
         const afterRow = rows[i];
@@ -861,7 +863,7 @@ function clip(
       }
       openEnd = Math.round(nextLine);
     }
-    room = openEnd - (outsideRect.top - top);
+    room = openEnd - outsideTop;
   }
   if (pinned) {
     // Writes only what changed: style and attribute writes wake the unread cue.
