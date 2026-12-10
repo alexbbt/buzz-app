@@ -3482,6 +3482,26 @@ describe("expiring unread (version 2)", () => {
     });
   });
 
+  it("without peers (after the relay carryover), another install's unread record still merges, so a new mark is stamped above its newer clear", async () => {
+    const f = fixture(T);
+    // Another device cleared "room" 5 s ahead of this clock (clock skew).
+    f.addRemote(
+      await peerUnreadMarker(f, "room", 0, {
+        createdAt: T,
+        set: T - 10,
+        clear: T + 5,
+      }),
+    );
+    const owner = complete(f, { peers: () => false });
+    await owner.ready;
+    await owner.refresh();
+    await owner.markLocalUnread("room", () => true);
+    // Stamped above the peer's clear, so Stable and mobile, which merge both
+    // records by the newest set and clear, show the mark too.
+    expect(owner.state().overrides.room?.set).toBe(T + 6);
+    expect(active(owner)).toBe(true);
+  });
+
   it("a captured read fence refuses a synced mark unread another window saved after the cut", async () => {
     const f = fixture(T);
     const owner = await started(f);

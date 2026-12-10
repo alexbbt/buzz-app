@@ -374,18 +374,22 @@ export type MarkCoverage = Readonly<{
   /** The channel of a loaded, verified message. */
   home: (id: string) => string | undefined;
 }>;
+const UNREAD_RECORD_PREFIX = `${UNREAD_TAG}:`;
 /** Which of the viewer's read-state records an owner decodes. With peers,
- * every one; without, only this installation's slot, spill and unread record,
- * and the rest are `undecoded`. Before the journal loads, every one. */
+ * every one; without, this installation's slot and spill and every
+ * installation's unread record, and the rest are `undecoded`. Unread records
+ * stay merged so a new Mark as unread is stamped above another device's
+ * newer clear, as Stable and mobile merge them, and another device's mark or
+ * clear still arrives. Before the journal loads, every one. */
 function readSelection(
   viewer: string,
   journal: ReadJournal | undefined,
   peers: () => boolean,
 ) {
-  const own = journal && !peers() ? ownCoordinates(journal) : undefined;
+  const kept = journal && !peers() ? keptWithoutPeers(journal) : undefined;
   const coordinate = (event: RelayEvent) =>
     event.pubkey === viewer ? readCoordinate(event) : undefined;
-  const mine = (at: string) => !own || own.has(at);
+  const mine = (at: string) => !kept || kept(at);
   return {
     decoded(event: RelayEvent) {
       const at = coordinate(event);
@@ -399,13 +403,15 @@ function readSelection(
   };
 }
 type ReadSelection = ReturnType<typeof readSelection>;
-function ownCoordinates(journal: ReadJournal): ReadonlySet<string> {
-  return new Set([
-    ...[journal.slot, ...(journal.spill ?? [])].map(
+/** Without peers: this installation's slot and spill slots, and any
+ * installation's unread record. */
+function keptWithoutPeers(journal: ReadJournal) {
+  const own = new Set(
+    [journal.slot, ...(journal.spill ?? [])].map(
       (slot) => `read-state:${slot}`,
     ),
-    ...(journal.unread ? [`read-state-unread-v2:${journal.unread.slot}`] : []),
-  ]);
+  );
+  return (at: string) => own.has(at) || at.startsWith(UNREAD_RECORD_PREFIX);
 }
 /** One durable domain owner. Read intent is not cache; one tab never saves over another's intent. */
 export function createReadState({

@@ -79,6 +79,15 @@ function nipRs() {
         rootId,
         unreadCount: 1,
       })),
+      mentions: [
+        {
+          channelId,
+          messageId: hex("e"),
+          authorId: peer.pubkey,
+          createdAt: 8,
+          preview: "hi",
+        },
+      ],
     }),
     subscribeActivity: () => () => {},
     reading: () => ({
@@ -90,6 +99,7 @@ function nipRs() {
     markChannelRead: vi.fn(ok),
     markAllChannelsRead: vi.fn(async () => []),
     markUnreadLocal: vi.fn(ok),
+    clearUnreadLocal: vi.fn(ok),
     markThrough: vi.fn(ok),
     enterChannel: vi.fn(async () => {}),
   } as unknown as UnreadCapability;
@@ -102,7 +112,11 @@ const ROWS = [
   threadRow(ROOT_B, CHANNEL, { unread: true, preview: hex("b") }),
 ];
 
-async function setup(events: RelayEvent[] = [], rows: unknown[] = ROWS) {
+async function setup(
+  events: RelayEvent[] = [],
+  rows: unknown[] = ROWS,
+  saved?: unknown,
+) {
   const relay = scriptedRelay();
   relay.read({
     rows,
@@ -112,7 +126,7 @@ async function setup(events: RelayEvent[] = [], rows: unknown[] = ROWS) {
   });
   const store = createActivityStore({
     host: relay.host,
-    storage: memoryStorage(),
+    storage: memoryStorage(saved),
   });
   const sent: ReadIntent[][] = [];
   const send = store.send;
@@ -146,6 +160,10 @@ test("rows read on the relay leave the Inbox and thread list", async () => {
   expect(h.unread.activity(CHANNEL).items?.map((item) => item.rootId)).toEqual([
     ROOT_B,
   ]);
+  // Top-level mentions go with their channel's row: read here, unread in
+  // the DM.
+  expect(h.unread.activity(CHANNEL).mentions).toEqual([]);
+  expect(h.unread.activity(DM).mentions).toHaveLength(1);
   // The same snapshot until something changes.
   expect(h.unread.inbox()).toBe(h.unread.inbox());
   const channel = { kind: "channel", channelId: CHANNEL } as const;
@@ -344,7 +362,55 @@ test("a channel's top-level fields follow its relay row too", async () => {
     observedCount: 1,
     coverage: "unknown",
   });
+  // A thread's own snapshot (its reply badge, Mark as read or unread)
+  // follows its thread row the same way.
+  const thread = (rootId: string) =>
+    ({ kind: "thread", channelId: CHANNEL, rootId }) as const;
+  expect(h.unread.snapshot(thread(ROOT_A))).toMatchObject({
+    observedCount: 0,
+    attentionCount: 0,
+    manual: "none",
+  });
+  expect(h.unread.snapshot(thread(ROOT_B))).toMatchObject({
+    observedCount: 3,
+    attentionCount: 1,
+  });
 });
+
+test.each([
+  { carried: true, cleared: [{ kind: "channel", channelId: DM }] },
+  // Before the carryover, NIP-RS still merges the other device's read.
+  { carried: false, cleared: [] },
+])(
+  "a row another device reads clears this device's Mark as unread on it once carried: $carried",
+  async ({ carried, cleared }) => {
+    const h = await setup([], ROWS, { v: 1, carried, mutesMoved: carried });
+    const local = h.base.snapshot.bind(h.base);
+    // Marked unread here: the DM and CHANNEL's timelines, not the threads.
+    // CHANNEL's row is already read when the list loads, as it is while
+    // its mark waits to reach the relay: only a row seen going read clears.
+    vi.spyOn(h.base, "snapshot").mockImplementation((target) => ({
+      ...local(target),
+      manual: target.kind === "thread" ? "none" : "local-only",
+    }));
+    await h.loaded();
+    expect(h.base.clearUnreadLocal).not.toHaveBeenCalled();
+    // Another device reads the DM and ROOT_B's thread.
+    h.relay.read({
+      rows: [
+        conversationRow(DM, { kind: "dm", unread: false, preview: hex("c") }),
+        threadRow(ROOT_B, CHANNEL, { unread: false, preview: hex("b") }),
+      ],
+      totals: totals({}),
+      next: null,
+      marker: "2.0",
+    });
+    await h.store.sync();
+    expect(vi.mocked(h.base.clearUnreadLocal).mock.calls).toEqual(
+      cleared.map((target) => [target]),
+    );
+  },
+);
 
 test("one unsubscribe leaves the same listener on its other targets", async () => {
   const h = await setup();

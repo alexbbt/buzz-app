@@ -76,12 +76,13 @@ function answer(
   );
 }
 
-function setup(carried: boolean) {
+/** `listReads`: how many `/buzz/v1` list reads succeed; the rest fail. */
+function setup(carried: boolean, listReads = 10) {
   const viewer = keypair();
   const relayKey = keypair();
   const peer = keypair();
   const relay = scriptedRelay();
-  for (let read = 0; read < 10; read++) relay.read(page());
+  for (let read = 0; read < listReads; read++) relay.read(page());
   const remote: RelayEvent[] = Array.from({ length: INSTALLS }, (_, at) =>
     signReadState(
       {
@@ -192,8 +193,8 @@ function setup(carried: boolean) {
 
 /** Start the way the app does (connect, then the sidebar asks for unread),
  * then reconnect. */
-async function measure(carried: boolean) {
-  const h = setup(carried);
+async function measure(carried: boolean, listReads?: number) {
+  const h = setup(carried, listReads);
   await idle();
   const connect = h.cost();
   await h.session.unread.ensure();
@@ -227,4 +228,13 @@ it("after the carryover, NIP-RS decrypts no other install's read state, at start
     status: "reconciled",
     completeness: "snapshot",
   });
+});
+
+it("while the relay's list can't be read, a carried session merges every install's reads again", async () => {
+  // The saved list answers at first. Its first read fails, so what NIP-RS
+  // stands in for needs every device's reads: that failure reads them at
+  // once, and so does each later read while the list stays unreadable.
+  const failing = await measure(true, 0);
+  expect(failing.connect).toEqual({ reads: 1, decrypts: INSTALLS });
+  expect(failing.reconnect).toEqual({ reads: 1, decrypts: INSTALLS });
 });
