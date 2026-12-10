@@ -259,20 +259,33 @@ it("binds a verified handle to its holder over a tagged namesake, in any case", 
   expect(bound("@asmith and @ASmith, with @asmith jones")).toEqual([
     { text: "@asmith", target: profileTarget(alice) },
     { text: "@ASmith", target: profileTarget(alice) },
-    { text: "@asmith jones", target: profileTarget(other) },
+    { text: "@asmith", target: profileTarget(alice) },
   ]);
-  // Send gives the longer name to its holder in any case, so the handle
-  // must not claim its prefix.
+  // A longer name someone gave themselves never captures a verified handle
+  // it starts with, in any case: send resolves it the same way.
   for (const mentions of [
     [alice, mic, other],
     [alice, other],
-  ]) {
-    for (const content of ["@ASmith jones", "@asmith Jones"])
-      expect(bound(content, { mentions })).toEqual([]);
-    expect(bound("@asmith jones", { mentions })).toEqual([
-      { text: "@asmith jones", target: profileTarget(other) },
-    ]);
-  }
+  ])
+    for (const content of ["@ASmith jones", "@asmith Jones", "@asmith jones"])
+      expect(bound(content, { mentions })).toEqual([
+        { text: content.slice(0, 7), target: profileTarget(alice) },
+      ]);
+  // A longer name the relay verified still outranks the handle.
+  const verifiedLonger = new Map(handleHolder).set(other, {
+    name: "asmith jones",
+    verified: {
+      displayName: "asmith jones",
+      username: "ajones",
+      status: "checked",
+    },
+  } as Profile);
+  expect(
+    profileMentionParts(
+      { ...row, content: "@asmith jones", mentions: [alice, other] },
+      verifiedLonger,
+    ).filter((part) => part.target),
+  ).toEqual([{ text: "@asmith jones", target: profileTarget(other) }]);
   // A hyphen continues a username, so a longer handle-like word binds no one,
   // even when the handle's holder is the only person tagged.
   expect(bound("@asmith-jones")).toEqual([]);

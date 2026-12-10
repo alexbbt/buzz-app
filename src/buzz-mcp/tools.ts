@@ -3437,13 +3437,27 @@ class Tools {
       for (const match of tags) {
         const at = (match.index ?? 0) + match[0].length;
         const rest = prose.slice(at).toLowerCase();
-        const name = longest.find(
+        const matches = longest.filter(
           (candidate) =>
             rest.startsWith(candidate) &&
             /^($|[\s,;!?:)\]}]|\.(?![a-z0-9_-]))/.test(
               rest.slice(candidate.length),
             ),
         );
+        // A verified handle outranks any longer name people gave themselves,
+        // as the app renders it: only a longer verified name beats it.
+        const strongest = (candidate: string) =>
+          Math.min(...(byName.get(candidate)?.values() ?? []));
+        const handle = matches.find(
+          (candidate) => strongest(candidate) === NAME_WEIGHT.verifiedUsername,
+        );
+        const name = handle
+          ? matches.find(
+              (candidate) =>
+                candidate === handle ||
+                strongest(candidate) < NAME_WEIGHT.displayName,
+            )
+          : matches[0];
         const found = name ? bestNamed(byName.get(name)) : [];
         if (found.length === 1) {
           keys.add(found[0] as string);

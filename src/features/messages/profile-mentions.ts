@@ -62,6 +62,9 @@ export function profileMentionParts(
   // Every username these people go by, checked or not: a hyphen continues a
   // username, so none of them names anyone when one follows it.
   const usernames = new Set<string>();
+  // Names the relay verified on a completed check: only these can outrank a
+  // verified handle they extend.
+  const verifiedNames = new Set<string>();
   for (const id of new Set(identities)) {
     const target = profileTarget(id);
     if (!target) continue;
@@ -69,7 +72,16 @@ export function profileMentionParts(
     const handle = frozen ? frozen.handle : checkedHandle(profiles?.get(id));
     for (const username of [handle, profiles?.get(id)?.verified?.username])
       if (username) usernames.add(username.toLowerCase());
+    const checked = profiles?.get(id)?.verified;
+    if (checked?.status === "checked")
+      for (const name of [
+        checked.displayName,
+        checked.fullName,
+        checked.username,
+      ])
+        if (name) verifiedNames.add(name.toLowerCase());
     if (handle) {
+      verifiedNames.add(handle.toLowerCase());
       const holders = handles.get(handle.toLowerCase()) ?? new Set<string>();
       holders.add(target);
       handles.set(handle.toLowerCase(), holders);
@@ -146,11 +158,18 @@ export function profileMentionParts(
     const handle = [...handles.keys()]
       .filter(reads)
       .sort((a, b) => b.length - a.length)[0];
-    // A longer name outranks the handle. Unqualified names bind in their own
-    // case only, so one written in another case stays plain, whole.
+    // A longer verified name outranks the handle; a longer name people gave
+    // themselves never does, so no profile can capture a verified handle.
+    // Unqualified names bind in their own case only, so one written in
+    // another case stays plain, whole.
     const longer =
       handle &&
-      candidates.find(([name]) => name.length > handle.length && reads(name));
+      candidates.find(
+        ([name]) =>
+          name.length > handle.length &&
+          verifiedNames.has(name.toLowerCase()) &&
+          reads(name),
+      );
     const candidate: readonly [string, ReadonlySet<string>] | undefined = longer
       ? named && named[0].length > (handle as string).length
         ? named

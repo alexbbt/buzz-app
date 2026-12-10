@@ -791,6 +791,49 @@ it("refuses to post a name it cannot resolve unless told who it means", async ()
   ]);
 });
 
+it("tags a verified handle over a longer name someone gave themselves", async () => {
+  const relay = keypair();
+  const [kai, mallory] = [keypair().pubkey, keypair().pubkey];
+  const { client, published } = fake([
+    event({
+      kind: 39002,
+      tags: [
+        ["d", "chan"],
+        ["p", kai, "", "member"],
+        ["p", mallory, "", "member"],
+        ["p", me, "", "bot"],
+      ],
+    }),
+    profile(mallory, "krivers please"),
+    event({ id: root }),
+    eventDto(
+      signed(relay, {
+        kind: 30382,
+        content: "",
+        created_at: 100,
+        tags: [
+          ["d", kai],
+          ["p", kai],
+          ["active", "true"],
+          ["issuer_label", "Example"],
+          ["verified_at", "100"],
+          ["display_name", "Kai Rivers"],
+          ["username", "krivers"],
+        ],
+      }),
+    ),
+  ]);
+  await callTool(
+    { ...client, relayAuthor: relay.pubkey },
+    { channel: "chan", root },
+    "send",
+    { audience: "everyone", text: "@krivers please review" },
+  );
+  const tags = published.at(-1)?.tags ?? [];
+  expect(tags).toContainEqual(["p", kai]);
+  expect(tags).not.toContainEqual(["p", mallory]);
+});
+
 it("quotes names in refusals and suggests a link for a name unsafe to repeat", async () => {
   for (const name of ["Eve\u202eevil", "E".repeat(65)]) {
     const eve = keypair().pubkey;
