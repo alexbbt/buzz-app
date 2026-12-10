@@ -3466,6 +3466,7 @@ export function createRelaySession(
           ).values(),
         ],
         invocationScope,
+        channels.settledMessage,
       ),
       /** UI eligibility only; signing/publication recheck the same role proof. */
       canRetry(event: Pick<EventData, "kind" | "tags">) {
