@@ -4,6 +4,7 @@ import {
   SidebarViewMenuItems,
   type SidebarViewFilter,
   type SidebarViewSort,
+  type SidebarViewSortModifier,
 } from "./SidebarViewMenus";
 import type { ChannelSummary } from "../../features/relay/contracts";
 import { SidebarActiveDialog } from "./SidebarActiveDialog";
@@ -95,6 +96,7 @@ type SidebarSectionProps = {
     | { available: boolean; open: (trigger: HTMLButtonElement) => void }
     | undefined;
   sort?: SidebarViewSort | undefined;
+  sortModifiers?: readonly SidebarViewSortModifier[] | undefined;
   /** Showing only conversations active within a window. */
   filter?: SidebarViewFilter | undefined;
   /** Conversations the filter hides, listed in its submenu to open. */
@@ -168,6 +170,7 @@ function SidebarSectionView({
   createSection,
   newMessage,
   sort,
+  sortModifiers,
   filter,
   hiddenChannels,
   dropRef,
@@ -191,6 +194,7 @@ function SidebarSectionView({
   const id = useId();
   const cancelRemove = useRef<HTMLButtonElement>(null);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
+  const closedWithPointerToggle = useRef(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [customFilterOpen, setCustomFilterOpen] = useState(false);
   const [display, setDisplay] = useSidebarCardDisplay(
@@ -219,6 +223,7 @@ function SidebarSectionView({
   const viewChoices = !!(
     sort ||
     unreadsFirstChoice ||
+    sortModifiers?.length ||
     filter ||
     displayChoice ||
     pluginFilter
@@ -296,7 +301,24 @@ function SidebarSectionView({
   const headingActions = (
     <>
       {showMenu && (
-        <MenuRoot open={menuOpen} onOpenChange={setMenuOpen}>
+        <MenuRoot
+          open={menuOpen}
+          onOpenChange={(next, { reason, event }) => {
+            closedWithPointerToggle.current =
+              !next &&
+              !inSubnav &&
+              reason === "trigger-press" &&
+              event instanceof MouseEvent &&
+              event.detail > 0 &&
+              window.matchMedia("(hover: hover)").matches;
+            if (closedWithPointerToggle.current) {
+              // The closing press would otherwise focus the hover-only button.
+              event.preventDefault();
+              actionsTrigger.current?.blur();
+            }
+            setMenuOpen(next);
+          }}
+        >
           <MenuTrigger
             ref={actionsTrigger}
             render={(props) => (
@@ -312,11 +334,13 @@ function SidebarSectionView({
             side={workspace || isPluginsSection ? "right" : "bottom"}
             align={workspace || isPluginsSection ? "start" : "end"}
             aria-label={`More actions for ${title}`}
+            finalFocus={() => !closedWithPointerToggle.current}
           >
             <SidebarViewMenuItems
               title={title}
               sort={sort}
               unreadsFirst={unreadsFirstChoice}
+              sortModifiers={sortModifiers}
               filter={filter}
               rowLimit={rowLimit}
               hidden={

@@ -29,6 +29,13 @@ export type SidebarViewSort = {
   change: (mode: SidebarSortMode) => void;
 };
 
+export type SidebarViewSortModifier = {
+  id: string;
+  label: string;
+  on: boolean;
+  set: (on: boolean) => void;
+};
+
 /** Preset windows for "active in the last N days". */
 const SIDEBAR_FILTER_COUNTS: readonly number[] = [1, 5, 10, 20];
 export const SIDEBAR_FILTER_DAYS = [1, 3, 7, 30] as const;
@@ -63,6 +70,7 @@ export function SidebarViewMenuItems({
   title,
   sort,
   unreadsFirst,
+  sortModifiers,
   filter,
   rowLimit,
   hidden,
@@ -72,6 +80,7 @@ export function SidebarViewMenuItems({
   title: string;
   sort?: SidebarViewSort | undefined;
   unreadsFirst?: { on: boolean; set: (on: boolean) => void } | undefined;
+  sortModifiers?: readonly SidebarViewSortModifier[] | undefined;
   filter?: SidebarViewFilter | undefined;
   rowLimit?:
     | {
@@ -87,7 +96,8 @@ export function SidebarViewMenuItems({
     | { value: "list" | "icons"; set: (value: "list" | "icons") => void }
     | undefined;
 }) {
-  if (!sort && !unreadsFirst && !filter && !rowLimit && !display) return null;
+  const hasSortToggles = !!unreadsFirst || !!sortModifiers?.length;
+  if (!sort && !hasSortToggles && !filter && !rowLimit && !display) return null;
   const contentFiltered = !!filter?.unreads || filter?.days !== undefined;
   const preset =
     filter?.days === undefined ||
@@ -111,7 +121,7 @@ export function SidebarViewMenuItems({
           : "all";
   return (
     <>
-      {(sort || unreadsFirst) && (
+      {(sort || hasSortToggles) && (
         <MenuSubmenu>
           <MenuSubmenuTrigger>
             <MenuIcon>
@@ -143,7 +153,7 @@ export function SidebarViewMenuItems({
                 ))}
               </MenuRadioGroup>
             )}
-            {sort && unreadsFirst && <MenuSeparator />}
+            {sort && hasSortToggles && <MenuSeparator />}
             {unreadsFirst && (
               <MenuCheckboxItem
                 checked={unreadsFirst.on}
@@ -152,6 +162,15 @@ export function SidebarViewMenuItems({
                 Unreads first
               </MenuCheckboxItem>
             )}
+            {sortModifiers?.map((modifier) => (
+              <MenuCheckboxItem
+                key={modifier.id}
+                checked={modifier.on}
+                onCheckedChange={(on) => modifier.set(on)}
+              >
+                {modifier.label}
+              </MenuCheckboxItem>
+            ))}
           </MenuSubmenuPopup>
         </MenuSubmenu>
       )}
@@ -294,7 +313,7 @@ export function SidebarViewMenuItems({
       )}
       {display && (
         <>
-          {(sort || unreadsFirst || filter || rowLimit) && <MenuSeparator />}
+          {(sort || hasSortToggles || filter || rowLimit) && <MenuSeparator />}
           <MenuGroup>
             <MenuGroupLabel emphasis="quiet">Layout</MenuGroupLabel>
             <MenuRadioGroup
