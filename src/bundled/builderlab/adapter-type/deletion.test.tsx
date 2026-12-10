@@ -263,3 +263,27 @@ it("tells a control only when its agent's answer is new or has changed", async (
   expect(heard).toEqual([false, true]);
   off?.();
 });
+
+it("keeps hiding Delete for a denial it knows when a new surface's read times out", async () => {
+  const h = await provider();
+  clock();
+  const xena = agentFor(X);
+  // A denial is known.
+  const first = render(<Card agents={h.agents} agent={xena} />);
+  await delay(0);
+  h.answer(0, { [X]: false });
+  await delay(0);
+  expect(deleteButton("Xena")).toBeNull();
+  first.unmount();
+  // A new surface after the cache expires asks again, and that read hangs.
+  await delay(4_000);
+  render(<Card agents={h.agents} agent={xena} />);
+  await delay(0);
+  expect(h.requests).toHaveBeenCalledTimes(2);
+  await delay(8_000);
+  expect(deleteButton("Xena")).toBeNull();
+  // The same denial arriving late changes nothing.
+  h.answer(1, { [X]: false });
+  await delay(0);
+  expect(deleteButton("Xena")).toBeNull();
+});
