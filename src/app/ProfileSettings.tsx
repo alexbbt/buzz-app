@@ -434,7 +434,7 @@ export function ProfileSettings({
                           if (
                             !profileEdited &&
                             latest.exists &&
-                            latest.profile.name.trim()
+                            (checkedName || latest.profile.name.trim())
                           )
                             next = {
                               ...latest.profile,

@@ -3411,6 +3411,11 @@ class Tools {
     const tags = [...prose.matchAll(/(^|\s)@/g)];
     if (!tags.length && !keys.size) return [];
     const members = await this.members(channel);
+    const outside = [...keys].filter(
+      (key) => !members.some((member) => member.pubkey === key),
+    );
+    if (outside.length)
+      throw new Error(`Not in this channel: ${outside.join(", ")}`);
     if (tags.length) {
       const directory = await this.directory(
         [...members.map((member) => member.pubkey), ...keys],
@@ -3460,17 +3465,14 @@ class Tools {
           `${plain.map(([key, written]) => `${written} won't show as a tag: ${who(key)}`).join("; ")}. Write that instead. Nothing was posted.`,
         );
       // A guessed name beside a recipient left untagged most likely meant them.
-      const untagged = explicit.map(pubkey).filter((key) => !tagged.has(key));
+      const untagged = [...new Set(explicit.map(pubkey))].filter(
+        (key) => !tagged.has(key),
+      );
       if (unknown.length && untagged.length)
         throw new Error(
           `No single channel member is ${unknown.join(", ")}, and ${untagged.length > 1 ? "these recipients don't" : "this recipient doesn't"} show as a tag: ${untagged.map(who).join("; ")}. Write that instead, or drop the @. Nothing was posted.`,
         );
     }
-    const outside = [...keys].filter(
-      (key) => !members.some((member) => member.pubkey === key),
-    );
-    if (outside.length)
-      throw new Error(`Not in this channel: ${outside.join(", ")}`);
     return [...keys].slice(0, 50);
   }
 
@@ -3914,12 +3916,13 @@ function taggingName(
   const names = [
     profile?.verified?.username,
     ...profileMentionNames(profile),
-  ].filter((name): name is string => !!name);
+  ].filter((name): name is string => !!name && !/[\r\n]/.test(name));
   const tags = (text: string) =>
     renderedTags(text, recipients, profiles).includes(key);
   const bare = names.find((name) => tags(`@${name}`));
   if (bare) return `@${bare}`;
-  return `@${names[0] ?? key} (${key})`;
+  const qualified = names[0] && `@${names[0]} (${key})`;
+  return qualified && tags(qualified) ? qualified : `nostr:${npubEncode(key)}`;
 }
 
 /** Who a name tags: everyone holding it in its strongest form. */

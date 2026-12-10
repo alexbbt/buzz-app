@@ -805,6 +805,7 @@ it("refuses a name that would notify without showing as a tag, and names what ta
     }),
     // His own profile still carries a name the app no longer shows.
     profile(will, "Will"),
+    event({ id: root }),
     eventDto(
       signed(relay, {
         kind: 30382,
@@ -834,6 +835,15 @@ it("refuses a name that would notify without showing as a tag, and names what ta
     ).rejects.toThrow(
       "@Will won't show as a tag: Will Pfleger is @wpfleger. Write that instead. Nothing was posted.",
     );
+  await expect(
+    callTool(tagged, context, "reply_in_subthread", {
+      audience: "everyone",
+      text: "thanks @Will",
+      parent: root,
+      mentions: [will],
+    }),
+  ).rejects.toThrow("@Will won't show as a tag");
+  expect(published).toEqual([]);
   await callTool(tagged, context, "send", {
     audience: "everyone",
     text: "thanks @wpfleger",

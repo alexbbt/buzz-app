@@ -106,17 +106,20 @@ function preserved({ exists, existing, profile }: ProfileRead, name?: string) {
 }
 
 /** What a background write would change in `read`: the synced name, when
- * kind:0 lacks the verified name, and the device zone, when the zone is still
- * to be shared and the writer keeps every other field. */
+ * kind:0 lacks the verified name and the sync wasn't refused, and the device
+ * zone, when the zone is still to be shared and the writer keeps every other
+ * field. */
 function plan(
   read: ProfileRead,
   zone: string | undefined,
   verified: VerifiedNames | undefined,
+  allowed: (name: string) => boolean,
 ) {
-  const name =
+  const wanted =
     verified && !carriesVerifiedName(read.existing, verified)
       ? verifiedProfileName(verified)
       : undefined;
+  const name = wanted && allowed(wanted) ? wanted : undefined;
   const keeps = preserved(read, name);
   return {
     name,
@@ -193,11 +196,13 @@ async function attemptReconcile({
   if (!head) return false;
   const deviceZone = sharing ? zone : undefined;
   const wanted = (current: ProfileRead) => {
-    const names = verified();
-    const next = plan(current, deviceZone, names);
-    const attempt = next.name && `${head.id}\n${next.name}`;
-    if (attempt && refused.has(attempt)) next.name = undefined;
-    return { ...next, attempt, sync: !!next.name && next.keeps };
+    const next = plan(
+      current,
+      deviceZone,
+      verified(),
+      (name) => !refused.has(`${head.id}\n${name}`),
+    );
+    return { ...next, sync: !!next.name && next.keeps };
   };
   // The zone is settled on this device once kind:0 has a `tz` key, an
   // opt-out included, or once it is shared. A profile without one that the
@@ -243,7 +248,7 @@ async function attemptReconcile({
   } catch {
     // Unpublished: a zone is left for the next trigger, a name for the next
     // session or a changed profile.
-    if (next.sync && next.attempt) refused.add(next.attempt);
+    if (name) refused.add(`${head.id}\n${name}`);
     return false;
   }
 }

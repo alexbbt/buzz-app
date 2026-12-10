@@ -522,6 +522,18 @@ it("does not retry a refused name sync for the same profile this session", async
   expect(publish).toHaveBeenCalledOnce();
 });
 
+it("writes nothing after a refused sync on a profile only the sync would keep", async () => {
+  const { publish, run } = reconcile(
+    { name: "emma", display_name: "Emma Why" },
+    { names: verified },
+  );
+  publish.mockRejectedValueOnce(new Error("refused"));
+  expect(await run()).toBe(false);
+  // Without the sync the writer would rewrite `name`, so the zone waits too.
+  expect(await run()).toBe(false);
+  expect(publish).toHaveBeenCalledOnce();
+});
+
 it("never interleaves a name sync with a time zone update", async () => {
   // Both read the same stale profile; run unchained, the second publish
   // would revert the first.
