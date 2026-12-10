@@ -91,10 +91,9 @@ export function profileMentionParts(
     for (const username of [handle, profiles?.get(id)?.verified?.username])
       if (username) usernames.add(username.toLowerCase());
     // A frozen copy's own names are the ones that bound when it was made.
-    for (const name of [
-      ...checkedNames(profiles?.get(id)),
-      ...(frozen ? (frozen.verified ?? frozen.names) : []),
-    ])
+    for (const name of frozen
+      ? (frozen.verified ?? frozen.names)
+      : checkedNames(profiles?.get(id)))
       verify(name, target);
     if (handle) {
       verify(handle, target);

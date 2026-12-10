@@ -464,3 +464,31 @@ it("lets frozen labels' verified names outrank a handle without profiles", () =>
     parts([kai, { id: mic, names: ["Kai Rivers"], verified: [] }]),
   ).toEqual([{ text: "@Kai", target: profileTarget(alice) }]);
 });
+
+it("binds frozen labels by their own names, not a live renamed profile", () => {
+  const labels = [
+    { id: alice, names: ["kai"], handle: "kai" },
+    { id: mic, names: ["Kai Rivers"] },
+  ];
+  const live = (displayName: string) =>
+    new Map<string, Profile>([
+      [
+        alice,
+        {
+          name: displayName,
+          verified: { displayName, username: "kai", status: "checked" },
+        } as Profile,
+      ],
+    ]);
+  const parts = (content: string, name: string) =>
+    profileMentionParts(
+      { ...row, content, mentions: [alice, mic], mentionLabels: labels },
+      live(name),
+    ).filter((part) => part.target);
+  expect(parts("@Kai Rivers Jr", "Kai Rivers Jr")).toEqual([
+    { text: "@Kai Rivers", target: profileTarget(mic) },
+  ]);
+  expect(parts("@Kai Rivers", "Kai Rivers")).toEqual([
+    { text: "@Kai Rivers", target: profileTarget(mic) },
+  ]);
+});
