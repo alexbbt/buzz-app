@@ -11,6 +11,7 @@ import {
 import { useClockPreference } from "../../shared/clock-preference";
 import { formatItemTimestamp } from "../../shared/datetime";
 import { useLocalDay } from "../../shared/use-local-day";
+import { MessageTimestamp, useMessageTimeVisible } from "./MessageTimestamp";
 import {
   ActivityOutcome,
   activityOutcomeLabel,
@@ -69,6 +70,8 @@ export function ActivityGroupPreview({
     working,
     outcomes,
   } = group;
+  const first = history[0] ?? row;
+  const showTime = useMessageTimeVisible(session?.channels, first.channelId);
   const live = useActivityIndicator(
     session,
     row,
@@ -188,6 +191,18 @@ export function ActivityGroupPreview({
         expanded={expanded}
         onToggle={onToggle}
         label={`${expanded ? "Collapse" : "Show"} activity history: ${summaryLabel}`}
+        timestamp={
+          <span
+            className={
+              showTime
+                ? "shrink-0 whitespace-nowrap text-caption text-subtle"
+                : "sr-only select-none"
+            }
+          >
+            <span className="sr-only select-none">Activity started </span>
+            <MessageTimestamp createdAt={first.createdAt} visible={showTime} />
+          </span>
+        }
         icon={
           <>
             <RemoteWorkIcon

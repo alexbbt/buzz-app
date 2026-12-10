@@ -28,6 +28,7 @@ export function ActivityDisclosure({
   container,
   interactive = true,
   expandedSummary,
+  timestamp,
 }: {
   expanded: boolean;
   onToggle: () => void;
@@ -40,6 +41,7 @@ export function ActivityDisclosure({
   container?: Ref<HTMLDivElement> | undefined;
   interactive?: boolean;
   expandedSummary?: ReactNode;
+  timestamp?: ReactNode;
 }) {
   return (
     <div
@@ -96,6 +98,7 @@ export function ActivityDisclosure({
             </button>
           </div>
         </div>
+        {!expanded && timestamp}
         {actions && <div hidden={!expanded}>{actions}</div>}
       </div>
       {expanded && (
