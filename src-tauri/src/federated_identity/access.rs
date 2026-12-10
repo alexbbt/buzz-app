@@ -819,7 +819,14 @@ mod tests {
         };
         let other = ("example.fi", "rev");
         assert_eq!(
-            call_with(&both, other, "wss://team.peer.example", "/goose/list", false).unwrap(),
+            call_with(
+                &both,
+                other,
+                "wss://team.peer.example",
+                "/goose/list",
+                false
+            )
+            .unwrap(),
             ("peer".into(), "https://peer.example/goose/list".into())
         );
         assert_eq!(
