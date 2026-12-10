@@ -102,8 +102,9 @@ export function createConfigSync(
     /** Discovery saw a config channel this sync does not hold, or a bound one
      * archived; the caller reselects and rebinds. */
     discovery?(metadata: RelayEvent): void;
-    /** A bound channel's members changed, with the owner still in it. */
-    roster?(channel: string): void;
+    /** A bound channel's roster, read or changed, with the owner still in
+     * it. */
+    roster?(channel: string, members: readonly string[]): void;
     /** A read or the sync could not confirm the binding. */
     problem?(problem: SyncProblem): void;
   }> = {},
@@ -817,7 +818,8 @@ export function createConfigSync(
     const entry = bound.get(tag(event, "d") ?? "");
     if (!entry) return;
     if (!lost(event)) {
-      if (event.kind === 39002) listeners.roster?.(entry.binding.channel);
+      if (event.kind === 39002)
+        listeners.roster?.(entry.binding.channel, tagValues(event, "p"));
       return;
     }
     unbind(entry);

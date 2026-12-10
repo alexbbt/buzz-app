@@ -211,7 +211,7 @@ function setup(
     } as never,
     sync: options.realSync
       ? createConfigSync(store, feed, "o", "c", {
-          roster: (id) => configs.rosterChanged(id),
+          roster: (id, members) => configs.rosterChanged(id, members),
         })
       : { bind, unbind: () => {}, dispose: () => {} },
     writer: createConfigWriter({
@@ -526,6 +526,67 @@ describe("a newly selected channel", () => {
     const f = setup({ refuse: "error: timed out" });
     await f.configs.attach([agent]);
     await f.configs.reconnected();
+    expect(f.ensure).toHaveBeenCalledTimes(2);
+  });
+
+  it("a connection moves settings in when the attach for a late schema failed", async () => {
+    const f = setup();
+    await f.configs.attach([agent]);
+    f.ensure.mockRejectedValueOnce(new Error("offline"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await f.configs.attach([
+      {
+        ...agent,
+        schema: { model: "string" },
+        config: { instructions: "local text", model: "m1" },
+      },
+    ]);
+    warn.mockRestore();
+    expect(f.configs.binding(agent.pubkey)?.settings).toBeUndefined();
+    await f.configs.reconnected();
+    expect(f.configs.binding(agent.pubkey)?.settings?.mode).toBe("synced");
+    const head = f.heads.get(await artifactD("buzz.agent.settings", channel));
+    expect(JSON.parse(head?.content ?? "null")).toMatchObject({
+      settings: { model: "m1" },
+    });
+  });
+
+  it("discovery selects again only for an older channel than a synced agent's", async () => {
+    const f = setup();
+    Object.assign(f.room, { createdAt: 100 });
+    await f.configs.attach([agent]);
+    const metadata = (id: string, createdAt: number) =>
+      signed(relayKey, {
+        kind: 39000,
+        content: "",
+        tags: [
+          ["d", id],
+          ["created_at", String(createdAt)],
+          ["t", "system"],
+          ["t", "agent-config"],
+          ["t", agent.pubkey],
+        ],
+      });
+    f.configs.discovered(metadata("1f0d1c52-3b5e-4c38-9d0b-5c1f8f1f6a7e", 200));
+    await f.configs.exclusive(agent.pubkey, async () => {});
+    expect(f.ensure).toHaveBeenCalledOnce();
+    // exclusive() clears its slot a tick after it resolves.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    f.configs.discovered(metadata("0a0d1c52-3b5e-4c38-9d0b-5c1f8f1f6a7e", 50));
+    await f.configs.exclusive(agent.pubkey, async () => {});
+    expect(f.ensure).toHaveBeenCalledTimes(2);
+  });
+
+  it("a roster without the agent attaches it again", async () => {
+    const f = setup();
+    await f.configs.attach([agent]);
+    f.configs.rosterChanged(channel, ["o", agent.pubkey]);
+    await f.configs.exclusive(agent.pubkey, async () => {});
+    expect(f.ensure).toHaveBeenCalledOnce();
+    // exclusive() clears its slot a tick after it resolves.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    f.configs.rosterChanged(channel, ["o"]);
+    await f.configs.exclusive(agent.pubkey, async () => {});
     expect(f.ensure).toHaveBeenCalledTimes(2);
   });
 

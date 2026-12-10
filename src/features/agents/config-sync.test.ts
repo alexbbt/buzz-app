@@ -361,8 +361,12 @@ describe("config sync over one NIP-AR sync", () => {
     const f = await twoChannels();
     f.relayFeed.state.batchFailures = Number.POSITIVE_INFINITY;
     f.reconnect();
-    await vi.waitFor(() => expect(f.roster).toHaveBeenCalledWith(channel));
-    await vi.waitFor(() => expect(f.roster).toHaveBeenCalledWith(f.other));
+    await vi.waitFor(() =>
+      expect(f.roster).toHaveBeenCalledWith(channel, expect.any(Array)),
+    );
+    await vi.waitFor(() =>
+      expect(f.roster).toHaveBeenCalledWith(f.other, expect.any(Array)),
+    );
     const [first, second, ...rest] = f.confirms();
     expect(first).toEqual(expect.arrayContaining([channel, f.other]));
     expect(second).toEqual(expect.arrayContaining([channel, f.other]));
@@ -377,8 +381,12 @@ describe("config sync over one NIP-AR sync", () => {
     const f = await twoChannels();
     f.relayFeed.state.batchFailures = 1;
     f.reconnect();
-    await vi.waitFor(() => expect(f.roster).toHaveBeenCalledWith(channel));
-    await vi.waitFor(() => expect(f.roster).toHaveBeenCalledWith(f.other));
+    await vi.waitFor(() =>
+      expect(f.roster).toHaveBeenCalledWith(channel, expect.any(Array)),
+    );
+    await vi.waitFor(() =>
+      expect(f.roster).toHaveBeenCalledWith(f.other, expect.any(Array)),
+    );
     expect(f.confirms()).toEqual([
       expect.arrayContaining([channel, f.other]),
       expect.arrayContaining([channel, f.other]),
@@ -438,7 +446,9 @@ describe("config sync over one NIP-AR sync", () => {
       ),
     );
     // The healthy channel was confirmed again, not just left as it was.
-    await vi.waitFor(() => expect(roster).toHaveBeenCalledWith(channel));
+    await vi.waitFor(() =>
+      expect(roster).toHaveBeenCalledWith(channel, expect.any(Array)),
+    );
     expect(problem).not.toHaveBeenCalledWith(
       expect.objectContaining({ channel }),
     );
@@ -787,7 +797,9 @@ describe("config sync over one NIP-AR sync", () => {
     ];
     relayFeed.set("loading");
     relayFeed.set("live", [await revision("A")]);
-    await vi.waitFor(() => expect(roster).toHaveBeenCalledWith(channel));
+    await vi.waitFor(() =>
+      expect(roster).toHaveBeenCalledWith(channel, expect.any(Array)),
+    );
   });
 });
 
@@ -1009,7 +1021,9 @@ describe("config sync without a sync", () => {
     f.spies.roster.mockClear();
     // Read before the access change, answered after the recovery.
     shared.release(archived());
-    await vi.waitFor(() => expect(f.spies.roster).toHaveBeenCalledWith(other));
+    await vi.waitFor(() =>
+      expect(f.spies.roster).toHaveBeenCalledWith(other, expect.any(Array)),
+    );
     await flush();
     expect(f.store.instructions(instructions)).toEqual({ ok: true, text: "A" });
     expect(f.spies.problem).not.toHaveBeenCalledWith(

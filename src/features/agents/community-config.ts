@@ -21,8 +21,10 @@ import {
   type SnapshotRead,
 } from "./agent-config-artifacts";
 import type { Mode } from "./agent-start";
+import { channelIdentity, compareChannelAge } from "../relay/channel-labels";
 import {
   agentSubject,
+  type ConfigChannel,
   type ConfigChannels,
   configSupport,
   createConfigChannels,
@@ -209,9 +211,9 @@ export async function communityConfig(
     discovery: (metadata) => configs?.discovered(metadata),
     problem: () => input.changed(),
     history: (channel, d) => configs?.historyChanged(channel, d),
-    roster: (channel) => configs?.rosterChanged(channel),
+    roster: (channel, members) => configs?.rosterChanged(channel, members),
   });
-  // Only a new connection binds every agent again, not each complete set.
+  // Only a new connection attaches again, not each complete set.
   const stopReconnected = feed.connected(() => void configs?.reconnected());
   const online = () => session.live.snapshot().status === "connected";
   configs = agentConfigs({
@@ -273,6 +275,8 @@ export function agentConfigs(
   const bindings = new Map<string, AgentBinding>();
   /** Each agent's selected channel and its sides there. */
   const sidesOf = new Map<string, ReadonlyMap<Side, WriteSide>>();
+  /** Each agent's selected channel as its last attach found it. */
+  const selected = new Map<string, ConfigChannel>();
   /** Each agent's attach in flight; attaches chain, so two never race. */
   const running = new Map<string, Promise<void>>();
   /** Agents whose queued attach hasn't begun. */
@@ -393,6 +397,7 @@ export function agentConfigs(
       signal,
     );
     if (disposed) return;
+    selected.set(agent.pubkey, channel);
     const before = sidesOf.get(agent.pubkey)?.values().next().value;
     const moved = before && before.expected.channel !== channel.id;
     const previous = moved ? sidesOf.get(agent.pubkey) : undefined;
@@ -517,10 +522,13 @@ export function agentConfigs(
     return work;
   }
 
-  /** Whether every side the agent has is bound and synced. */
+  /** Whether every side the agent's type syncs is bound and synced. */
   function settled(pubkey: string) {
-    const sides = Object.values(bindings.get(pubkey) ?? {});
-    return sides.length > 0 && sides.every((side) => side.mode === "synced");
+    const agent = agents.get(pubkey);
+    const binding = bindings.get(pubkey);
+    if (!agent || !binding) return false;
+    const which = agent.schema ? SIDES : (["instructions"] as const);
+    return which.every((side) => binding[side]?.mode === "synced");
   }
 
   /** The synced side, or a refusal: a side still local or unbound has no
@@ -582,8 +590,19 @@ export function agentConfigs(
       );
       if (labels.includes("team-config")) void refreshTeams();
       if (!labels.includes("agent-config")) return;
-      for (const pubkey of labels)
-        if (agents.has(pubkey) && !running.has(pubkey)) void start(pubkey);
+      const found = {
+        id: metadata.tags.find(([name]) => name === "d")?.[1] ?? "",
+        createdAt: channelIdentity(metadata).createdAt,
+      };
+      for (const pubkey of labels) {
+        if (!agents.has(pubkey) || running.has(pubkey)) continue;
+        // A younger duplicate never wins (NIP-CL), so a synced agent skips
+        // it instead of selecting again on each connection.
+        const current = selected.get(pubkey);
+        if (current && settled(pubkey) && compareChannelAge(current, found) < 0)
+          continue;
+        void start(pubkey);
+      }
     },
     /** Each connection attaches again only the agents not yet synced: a
      * first attach or a move that failed. A synced agent costs no read here,
@@ -605,10 +624,21 @@ export function agentConfigs(
         refreshTeams(),
       ]);
     },
-    /** A bound team channel's members changed. */
-    rosterChanged(channel: string) {
+    /** A bound channel's roster, read on each connection or changed. A team
+     * channel's discovery runs again; an agent missing from its own channel
+     * attaches again, which adds it back. */
+    rosterChanged(channel: string, members?: readonly string[]) {
       if (input.teams.get(owner, community)?.some((t) => t.channel === channel))
         void refreshTeams();
+      if (!members) return;
+      for (const [pubkey, current] of selected)
+        if (
+          current.id === channel &&
+          !members.includes(pubkey) &&
+          agents.has(pubkey) &&
+          !running.has(pubkey)
+        )
+          void start(pubkey);
     },
     /** Creates, edits or imports a team here, its home, online, then shows
      * what the relay has. */
