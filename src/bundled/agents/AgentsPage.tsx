@@ -231,7 +231,14 @@ export function AgentsPage({
   };
   const [selectedKey, setSelectedKey] = useState<string>();
   // A setup moved to a replacement key while it runs keeps its panel.
-  const [replaced, setReplaced] = useState<{ from: string; to: string }>();
+  /** Finish setup's replacements: the panel's own identity `from`, the setup
+   * it is on now, `to`, and the one before, `back`, which a failed save
+   * restores. */
+  const [replaced, setReplaced] = useState<{
+    from: string;
+    to: string;
+    back?: string;
+  }>();
   // Finish setup's failures, kept past its panel: a late one can land after
   // the owner chose another agent.
   const [setupFailures, setSetupFailures] = useState<Record<string, unknown>>(
@@ -353,13 +360,14 @@ export function AgentsPage({
     snapshot.agents.find((agent) => agent.pubkey === pubkey);
   // A failed save of Finish setup's replacement puts the original setup back
   // under the panel, which the selection follows so it keeps the error.
-  if (
-    selectedKey &&
-    replaced?.to === selectedKey &&
-    !find(selectedKey) &&
-    find(replaced.from)
-  )
-    setSelectedKey(replaced.from);
+  if (selectedKey && replaced?.to === selectedKey && !find(selectedKey)) {
+    const back = [replaced.back, replaced.from].find((key) => find(key));
+    if (back) {
+      setSelectedKey(back);
+      if (back !== replaced.from)
+        setReplaced({ from: replaced.from, to: back });
+    }
+  }
   const selected = find(selectedKey);
   const panelKey = (agent: Agent) =>
     replaced?.to === agent.pubkey ? replaced.from : agent.pubkey;
@@ -775,6 +783,7 @@ export function AgentsPage({
           setReplaced((prior) => ({
             from: prior?.to === from ? prior.from : from,
             to,
+            back: from,
           }));
           moved(from, to);
         }}

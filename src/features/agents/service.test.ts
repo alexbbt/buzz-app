@@ -16872,6 +16872,45 @@ describe("first-agent adoption", () => {
       expect(release).toHaveBeenCalledExactlyOnceWith({ pubkey: lost });
     });
 
+    it("never releases a recovered request on a setup that is still being saved, and releases nothing when that save fails", async () => {
+      const h = await start();
+      const release = vi.fn();
+      Object.assign(h.remote, { release });
+      let finish!: () => void;
+      const held = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      let fail = false;
+      const real = h.storage.set.bind(h.storage);
+      Object.assign(h.storage, {
+        set: async (key: string, value: string | null) => {
+          if (key === "buzz.agents.unfinished.v1") {
+            await held;
+            if (fail) throw new Error("quota");
+          }
+          return real(key, value);
+        },
+      });
+      const attempts = [first(h), first(h)];
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(release).not.toHaveBeenCalled();
+      fail = true;
+      finish();
+      await Promise.allSettled(attempts);
+      expect(release).not.toHaveBeenCalled();
+    });
+
+    it("publishes first-agent provenance for the winner an ordinary creation's recovered first-agent request adopts", async () => {
+      const h = await start();
+      const heard = vi.fn();
+      h.service.onFirstAgent(heard);
+      h.remote.provision.mockRejectedValueOnce(new AdoptExistingAgent(winner));
+      await expect(
+        h.service.create({ type: "example/cloud", name: "My agent" }),
+      ).rejects.toMatchObject({ pubkey: winner });
+      expect(heard).toHaveBeenCalledExactlyOnceWith(expect.any(String), winner);
+    });
+
     it("sends nothing more when the recovered setup can't be saved, releasing nothing", async () => {
       const h = await start();
       const release = vi.fn();

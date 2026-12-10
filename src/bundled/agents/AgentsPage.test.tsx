@@ -3834,6 +3834,46 @@ describe("when saving Finish setup's replacement fails", () => {
   });
 });
 
+it("keeps the panel on the latest saved setup, with its error, when a second replacement fails to save", async () => {
+  const user = userEvent.setup();
+  const sky: Agent = { ...agent("Sky", 4), place: "hosted", unfinished: true };
+  const sea: Agent = { ...agent("Sea", 5), place: "hosted", unfinished: true };
+  const reef: Agent = {
+    ...agent("Reef", 6),
+    place: "hosted",
+    unfinished: true,
+  };
+  const { agents, show } = setup([sky]);
+  agents.finish
+    .mockImplementationOnce(async (_, replaced) => {
+      show([sea]);
+      replaced?.(sea.pubkey);
+      await Promise.resolve();
+      throw new Error("Activation failed");
+    })
+    .mockImplementationOnce(async (_, replaced) => {
+      show([reef]);
+      replaced?.(reef.pubkey);
+      await Promise.resolve();
+      show([sea]);
+      throw new Error("Could not save the replacement");
+    });
+  await user.click(screen.getByText("Sky"));
+  await user.click(screen.getByRole("button", { name: "Finish setup" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Activation failed",
+  );
+  await user.click(screen.getByRole("button", { name: "Finish setup" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not save the replacement",
+  );
+  await user.click(screen.getByRole("button", { name: "Finish setup" }));
+  expect(agents.finish).toHaveBeenLastCalledWith(
+    sea.pubkey,
+    expect.any(Function),
+  );
+});
+
 it("keeps a failed Delete's agent and its warning on screen", async () => {
   const user = userEvent.setup();
   const ada = agent("Ada", 1);

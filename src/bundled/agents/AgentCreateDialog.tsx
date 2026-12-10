@@ -377,6 +377,9 @@ export function AgentCreateDialog({
           ""),
   );
   const nameTyped = useRef(false);
+  /** The agent the provider named in place of a new one, kept while adopting it
+   * fails, so the next try adopts it again instead of creating another. */
+  const adopted = useRef<string>(undefined);
   const migration = (item: RegisteredAgentType | undefined) => {
     if (!edited || !item || item.key === edited.type) return undefined;
     try {
@@ -658,6 +661,19 @@ export function AgentCreateDialog({
       setShowRemoteIntro(true);
       return;
     }
+    if (adopted.current && onAdopted) {
+      setPending(true);
+      setError("");
+      try {
+        await onAdopted(adopted.current);
+        adopted.current = undefined;
+      } catch (adopting) {
+        setFailure({ text: message(adopting), thrown: adopting });
+      } finally {
+        setPending(false);
+      }
+      return;
+    }
     setPending(true);
     setError("");
     // One destination per Save: the avatar uploads to the community bound
@@ -747,8 +763,11 @@ export function AgentCreateDialog({
       setPending(false);
       if (reason instanceof AdoptExistingAgent) {
         if (onAdopted) {
+          adopted.current = reason.pubkey;
           try {
-            return await onAdopted(reason.pubkey);
+            await onAdopted(reason.pubkey);
+            adopted.current = undefined;
+            return;
           } catch (adopting) {
             setFailure({ text: message(adopting), thrown: adopting });
             return;

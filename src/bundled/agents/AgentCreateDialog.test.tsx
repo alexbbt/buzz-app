@@ -3699,5 +3699,6 @@ it("stays open with the error and tries again when the adopted agent is not avai
   );
   await user.click(createButton());
   await waitFor(() => expect(onAdopted).toHaveBeenCalledTimes(2));
-  expect(agents.create).toHaveBeenCalledTimes(2);
+  expect(onAdopted).toHaveBeenLastCalledWith("9".repeat(64));
+  expect(agents.create).toHaveBeenCalledTimes(1);
 });

@@ -256,7 +256,9 @@ import {
   recordKey,
   recordText,
   readTeams,
+  parseUnfinished,
   readUnfinished,
+  UNFINISHED_KEY,
   setAttention,
   writeArchiveUnchecked,
   recentEntries,
@@ -3758,7 +3760,9 @@ export class AgentsService extends Service implements Agents {
           : binding.controller.signal,
       })
       .catch((reason) => {
-        throw adoption(reason) ?? reason;
+        const adopted = adoption(reason);
+        if (adopted) this.firstAgentIs(binding.scope, adopted.pubkey);
+        throw adopted ?? reason;
       });
     this.assertNewKey(pubkey, binding);
     if (
@@ -3799,7 +3803,8 @@ export class AgentsService extends Service implements Agents {
     });
     if (!found) return;
     if (this.unfinished.some((setup) => setup.pubkey === found.pubkey)) {
-      remote.release?.({ pubkey: found.pubkey });
+      if (await this.savedUnfinished(found.pubkey))
+        remote.release?.({ pubkey: found.pubkey });
       return;
     }
     this.assertNewKey(found.pubkey, binding);
@@ -6706,6 +6711,13 @@ export class AgentsService extends Service implements Agents {
         this.showUnfinished(readUnfinished(this.storage));
       throw error;
     });
+  }
+  /** Whether storage holds the setup of `pubkey`, read after every save under
+   * way: the setup shown here may still be on its way to storage. */
+  private async savedUnfinished(pubkey: string) {
+    return parseUnfinished(await this.storage.read(UNFINISHED_KEY)).some(
+      (setup) => setup.pubkey === pubkey,
+    );
   }
   private showUnfinished(unfinished: readonly Unfinished[]) {
     this.unfinished = freezeArray(unfinished);
