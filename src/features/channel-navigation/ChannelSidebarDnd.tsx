@@ -3,6 +3,7 @@ import {
   DragOverlay,
   PointerSensor,
   type CollisionDetection,
+  type DragMoveEvent,
   type Modifier,
   pointerWithin,
   useDndContext,
@@ -29,6 +30,7 @@ import type { SidebarRowKind } from "../../bundled/channels/sidebar-sections";
 import { NavigationSectionHeading } from "../../shared/design-system/ui/NavigationSection";
 import { Panel } from "../../shared/design-system/ui/Panel";
 import styles from "../../bundled/channels/Channels.module.css";
+import { trackAskChannelDrop } from "../solo/ask-channel-drop";
 
 const Writable = createContext(false);
 
@@ -128,12 +130,14 @@ const headerUnderPointer: Modifier[] = [
  * moves; those menus remain the keyboard path.
  */
 export function ChannelSidebarDnd({
+  scope,
   writable,
   onMove,
   onReorder,
   overlay,
   children,
 }: {
+  scope?: string;
   writable: boolean;
   onMove: (channelId: string, sectionKey: string) => void;
   onReorder: (sectionKey: string, overKey: string) => void;
@@ -146,10 +150,27 @@ export function ChannelSidebarDnd({
     headerless: boolean;
   }>();
   const sensors = useSensors(useSensor(PointerSensor, pointerSensorOptions));
+  const pointer = useRef<{ x: number; y: number } | undefined>(undefined);
+  const trackAsk = (event: DragMoveEvent) =>
+    trackAskChannelDrop(
+      scope,
+      event.active.data.current?.group ? undefined : pointer.current,
+    );
+  useEffect(
+    () => () => {
+      trackAskChannelDrop(scope);
+    },
+    [scope],
+  );
   return (
     <DndContext
       sensors={sensors}
-      collisionDetection={sidebarCollisions}
+      collisionDetection={(args) => {
+        // Drag deltas include sidebar scrolling; collision pointers stay in
+        // viewport coordinates, just like the avatar's bounds.
+        pointer.current = args.pointerCoordinates ?? undefined;
+        return sidebarCollisions(args);
+      }}
       // Open cards can run past the edge: start early and move fast.
       autoScroll={{ threshold: { x: 0, y: 0.15 }, acceleration: 20 }}
       // The sidebar's own status is its loading notice; drag announcements live outside it.
@@ -161,9 +182,20 @@ export function ChannelSidebarDnd({
           headerless: !!active.data.current?.headerless,
         })
       }
-      onDragCancel={() => setDragging(undefined)}
-      onDragEnd={({ active, over }) => {
+      onDragMove={trackAsk}
+      onDragCancel={() => {
         setDragging(undefined);
+        trackAskChannelDrop(scope);
+      }}
+      onDragEnd={(event) => {
+        const { active, over } = event;
+        setDragging(undefined);
+        const ask = trackAsk(event);
+        trackAskChannelDrop(scope);
+        if (ask) {
+          ask.drop(String(active.id));
+          return;
+        }
         if (!over) return;
         if (active.data.current?.group) {
           if (over.id !== active.id)

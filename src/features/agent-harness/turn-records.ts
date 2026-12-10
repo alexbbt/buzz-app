@@ -2,6 +2,7 @@
 // runtime. A protection plugin re-encodes them exactly, which is how it finds
 // each message to check, and remember, on its own.
 import { CONTEXT_TAG } from "../relay/context-size";
+import { VIEW_CONTEXT_TAG } from "../relay/message-view-context";
 import type { EventData } from "../relay/events";
 
 /** JSON with `<` and `>` escaped, so no text in it opens or closes a section. */
@@ -47,6 +48,7 @@ const READABLE = new Set([
   "e",
   "buzz:request",
   CONTEXT_TAG,
+  VIEW_CONTEXT_TAG,
   "buzz:sent-from-thread",
   "imeta",
   "t",
