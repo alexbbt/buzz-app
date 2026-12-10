@@ -1069,7 +1069,10 @@ export function ChannelInventory({
         kind: "conversation",
         channelId,
         ...(messageId ? { messageId } : {}),
-        ...(threadRootId ? { threadRootId } : {}),
+        // A page may claim the thread, as it may a link to it.
+        ...(messageId && threadRootId
+          ? { threadRootId, messageLink: true }
+          : {}),
         scope: {
           viewer,
           communityOrigin: scope.slice(0, -(viewer.length + 1)),

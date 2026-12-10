@@ -1,4 +1,9 @@
-import { parseOpenTarget, type OpenTarget } from "../navigation/targets";
+import type { Navigation } from "../navigation/controller";
+import {
+  parseOpenTarget,
+  type NavigationScope,
+  type OpenTarget,
+} from "../navigation/targets";
 import type { PagesReader } from "./service";
 
 type ConversationTarget = Extract<OpenTarget, { kind: "conversation" }>;
@@ -78,4 +83,52 @@ export async function offerMessageLink(
       removed.abort();
     }
   }
+}
+
+/** A thread the viewer chose from messages Buzz already holds, such as an
+ * Activity row, so its root is known without reading it again. */
+export type ChosenThread = Readonly<{
+  scope: NavigationScope;
+  channelId: string;
+  messageId: string;
+  threadRootId: string;
+}>;
+
+/** Offers a chosen thread to pages before a view that opens it in place,
+ * such as Activity's tabs, which make no visit a page could claim. */
+export type ThreadClaims = Readonly<{
+  /** Whether a page may claim a thread; without one, open it at once. */
+  available(): boolean;
+  /** Resolves true when a page claimed the thread and its page opened. */
+  offer(
+    thread: ChosenThread,
+    live: () => boolean,
+    signal: AbortSignal,
+  ): Promise<boolean>;
+}>;
+
+export function threadClaims(
+  pages: PagesReader,
+  navigation: Pick<Navigation, "open">,
+): ThreadClaims {
+  return {
+    available: () => claimsMessageLinks(pages),
+    async offer({ threadRootId, ...link }, live, signal) {
+      let claimed = false;
+      await offerMessageLink(
+        pages,
+        { version: 1, kind: "conversation", ...link },
+        threadRootId,
+        live,
+        signal,
+        1000,
+        (target) => {
+          claimed = true;
+          void navigation.open(target);
+          return true;
+        },
+      );
+      return claimed;
+    },
+  };
 }

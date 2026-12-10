@@ -99,7 +99,11 @@ export type OpenTarget = Readonly<{ join?: JoinPresentation }> &
         messageId?: string;
         /** Hint only. Resolve the actual root from verified message evidence. */
         threadRootId?: string;
-        /** Offer an activated message link to pages after conversation admission. */
+        /** Offer the visit to pages after conversation admission, as an
+         * activated message link is: a link, or a thread the viewer chose to
+         * open from a row, Activity, a notification or search. Routing
+         * state, not address; thread addresses Buzz keeps for its own tabs
+         * leave it out. */
         messageLink?: true;
         /** The message is shown in the channel timeline, sought even beyond its
          * newest page. With threadRootId the thread opens beside its root

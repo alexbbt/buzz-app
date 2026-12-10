@@ -266,14 +266,22 @@ Buzz offers an activated message link after it confirms live channel access and
 verifies the message and its thread root. `link` contains `scope`, `channelId`,
 `messageId`, and `threadRootId`. Both message IDs match for a top-level message.
 
+Buzz offers a thread the person chooses to open in the same way: a message's
+replies or reply count in Channels (not its Reply action), the channel
+activity card, Activity and its preview, a notification, and a search result.
+Activity offers its row before opening the row's tab, from the message and
+root it already holds. A thread your page opens inside its own conversation
+workspace is never offered, so it opens there.
+
 Return JSON params for your own page, or `undefined` to decline. Buzz keeps the
 link's scope and checks the params with `route.validate`. Active pages get offers
 in contribution-key order, with a shared budget of up to one second. Honor the
 `AbortSignal` when the visit, reader, session, or page registration changes, or
 when the budget ends. Your page still checks access to its own data.
 
-If no resolver supplies a valid route in time, Channels opens the message. The
-original link address and history visit stay the same. Back and Forward recheck
+If no resolver supplies a valid route in time, Channels opens the message, and
+Activity opens its tab. The original link address and history visit stay the
+same. Back and Forward recheck
 access and resolve the link again. Settings resumes an ordinary Channels visit.
 If Settings covered a contributed page, Buzz rechecks the link and preserves the
 page's local state when the same page and route return.

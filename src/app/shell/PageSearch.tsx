@@ -629,7 +629,8 @@ function CommunitySearch({
       scope,
       channelId,
       ...(messageId ? { messageId } : {}),
-      ...(threadRootId ? { threadRootId } : {}),
+      // A page may claim the thread, as it may a link to it.
+      ...(messageId && threadRootId ? { threadRootId, messageLink: true } : {}),
     });
   };
   const views =

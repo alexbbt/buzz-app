@@ -30,6 +30,8 @@ import { createRelaySession } from "../../features/relay/session";
 import type { RelaySnapshot, RelayData } from "../../features/relay/service";
 import type { Navigation } from "../../features/navigation/controller";
 import type { PageNavigation } from "../../features/navigation/service";
+import { threadClaims } from "../../features/pages/message-link";
+import type { PagesReader, RegisteredPage } from "../../features/pages/service";
 import { inboxRouteTarget, inboxTarget, type InboxRoute } from "./route";
 import type { ReadFilter, RelayEvent } from "../../features/relay/events";
 import { matchesEvent } from "../../features/relay/projection";
@@ -613,7 +615,7 @@ it("previews recent conversations and opens a row directly", async () => {
     scope: h.scope,
     channelId: "room",
     messageId: newest.messageId,
-    ...(newest.rootId && { threadRootId: newest.rootId }),
+    ...(newest.rootId && { threadRootId: newest.rootId, messageLink: true }),
   });
   fireEvent.click(screen.getByRole("button", { name: "Open Activity" }));
   expect(close).toHaveBeenCalledTimes(2);
@@ -985,6 +987,8 @@ function fixture(
     memberAgents?: 1 | 2;
     readCapability?: "read-only" | "unsupported";
     guest?: boolean;
+    /** Pages that may claim a row's thread. */
+    pages?: PagesReader;
   } = {},
 ) {
   const viewer = keypair(),
@@ -1389,6 +1393,10 @@ function fixture(
     clearCache: owner.clearCache,
   };
   const open = vi.fn<Navigation["open"]>(async () => ({ status: "opened" }));
+  const navigator = {
+    open,
+    snapshot: () => ({ entry: { id: "activity" } }),
+  } as unknown as Navigation;
   const focus = createConversationFocus();
   const host = {
     relay,
@@ -1572,7 +1580,8 @@ function fixture(
             <PageTabs {...props} host={host} focus={focus.publish} />
           )}
           relay={relay}
-          navigator={{ open } as unknown as Navigation}
+          navigator={navigator}
+          threads={options.pages && threadClaims(options.pages, navigator)}
         />
       </StrictMode>
     ),
@@ -4404,6 +4413,62 @@ it("replaces the tab the previous row opened", async () => {
   expect(row("Please review").closest("li")).toHaveAttribute("data-selected");
 });
 
+it("lets a page claim a thread row before its tab opens, and opens the tab when it declines", async () => {
+  let claim = true;
+  const seen: unknown[] = [];
+  const pages: RegisteredPage[] = [
+    {
+      pluginId: "example",
+      id: "board",
+      key: "example/board",
+      revision: "one",
+      title: "Board",
+      component: () => null,
+      route: {
+        version: 1,
+        validate: (params) => params === "board",
+        resolveMessageLink(link) {
+          seen.push(link);
+          return claim ? "board" : undefined;
+        },
+      },
+    },
+  ];
+  const h = fixture({
+    pages: { snapshot: () => pages, subscribe: () => () => {} },
+  });
+  render(h.view);
+  await waitFor(() => expect(rows()).toHaveLength(2));
+  const thread = rows().find((row) =>
+    row.textContent?.includes("A thread update"),
+  );
+  if (!thread) throw Error("Missing thread row");
+  const offered = {
+    scope: h.scope,
+    channelId: "room",
+    messageId: h.reply.id,
+    threadRootId: h.reply.tags.find((tag) => tag[0] === "e")?.[1],
+  };
+  fireEvent.click(within(thread).getByRole("button", { name: /^Open / }));
+  await waitFor(() =>
+    expect(h.open).toHaveBeenCalledWith({
+      version: 1,
+      kind: "page",
+      pluginId: "example",
+      pageId: "board",
+      scope: h.scope,
+      route: { version: 1, params: "board" },
+    }),
+  );
+  expect(seen).toEqual([offered]);
+  expect(queryReader()).not.toBeInTheDocument();
+  claim = false;
+  fireEvent.click(within(thread).getByRole("button", { name: /^Open / }));
+  expect(await findReader()).toBeInTheDocument();
+  expect(seen).toEqual([offered, offered]);
+  expect(h.open).toHaveBeenCalledOnce();
+});
+
 it("opens a DM row's whole conversation in a tab", async () => {
   const h = fixture({ withDm: true });
   render(h.view);
@@ -5488,6 +5553,7 @@ it("mixes hover reactions by time, preserves unread filtering, and opens the exa
     channelId: "room",
     messageId: target.id,
     threadRootId: h.root?.id,
+    messageLink: true,
   });
 });
 

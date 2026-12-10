@@ -214,7 +214,10 @@ export function bindMessageNotifications(
               scope: { viewer, communityOrigin: origin },
               channelId: message.channelId,
               messageId: message.messageId,
-              ...(attention.rootId ? { threadRootId: attention.rootId } : {}),
+              // A page may claim the thread, as it may a link to it.
+              ...(attention.rootId
+                ? { threadRootId: attention.rootId, messageLink: true }
+                : {}),
             },
           },
           valid,

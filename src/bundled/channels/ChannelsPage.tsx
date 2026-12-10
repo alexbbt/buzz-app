@@ -2223,6 +2223,24 @@ function ChannelWorkspace({
       tabState.leaveVisit();
       // Retire transient details first; selecting the thread is the last word.
       open(undefined);
+      // A page may claim the thread, as it may a link to it. Its address
+      // reads it here as a link's does, inline or in its tab, when none
+      // does. Reply stays here: it asks for this thread's reply box.
+      if (navigator && viewer && intent !== "reply" && linkClaims.current?.()) {
+        void navigator.open({
+          version: 1,
+          kind: "conversation",
+          channelId,
+          messageId,
+          threadRootId,
+          messageLink: true,
+          scope: {
+            viewer,
+            communityOrigin: scope.slice(0, -(viewer.length + 1)),
+          },
+        });
+        return;
+      }
       const target = navigator?.snapshot().entry.target;
       // Inline opens the thread over this conversation's composer, unless it
       // already has a tab, which is focused instead: never both.
