@@ -3429,7 +3429,8 @@ class Tools {
         true,
       );
       const byName = aliasesOf(directory);
-      const named = new Map<string, string>();
+      // Each resolved `@` span: where it starts, who it names, as written.
+      const named: { start: number; key: string; written: string }[] = [];
       const longest = [...byName.keys()].sort((a, b) => b.length - a.length);
       const unknown: { token: string; ambiguous: boolean }[] = [];
       const unknownText = () =>
@@ -3483,13 +3484,19 @@ class Tools {
         const at = start + 1;
         const rest = prose.slice(at).toLowerCase();
         // `@Name (<pubkey>)` names its member outright.
+        // Only one of that key's own names qualifies, as the app renders it;
+        // otherwise the lazy name could swallow an earlier `@name`.
         const qualified = QUALIFIED.exec(rest);
-        if (qualified) {
-          const key = qualified[2] as string;
-          if (!members.some((member) => member.pubkey === key))
-            throw new Error(`Not in this channel: ${key}`);
+        const key = qualified?.[2];
+        if (key && !members.some((member) => member.pubkey === key))
+          throw new Error(`Not in this channel: ${key}`);
+        if (qualified && key && byName.get(qualified[1] as string)?.has(key)) {
           keys.add(key);
-          named.set(key, `@${prose.slice(at, at + qualified[0].length)}`);
+          named.push({
+            start,
+            key,
+            written: `@${prose.slice(at, at + qualified[0].length)}`,
+          });
           continue;
         }
         const { name, found, captured } = resolve(rest);
@@ -3505,10 +3512,11 @@ class Tools {
         }
         if (found.length === 1) {
           keys.add(found[0] as string);
-          named.set(
-            found[0] as string,
-            `@${prose.slice(at, at + (name ?? "").length)}`,
-          );
+          named.push({
+            start,
+            key: found[0] as string,
+            written: `@${prose.slice(at, at + (name ?? "").length)}`,
+          });
         } else {
           const token = name ?? rest.match(/^[a-z0-9._-]+/)?.[0];
           if (token) unknown.push({ token, ambiguous: found.length > 1 });
@@ -3521,6 +3529,7 @@ class Tools {
       const recipients = [...keys];
       const profiles = shownProfiles(directory);
       const tagged = new Set(renderedTags(content, recipients, profiles));
+      const rendered = renderedTargets(content, recipients, profiles);
       // A suggested name must resolve to its person among every member, not
       // just render as theirs.
       const resolves = (name: string, key: string) => {
@@ -3529,12 +3538,15 @@ class Tools {
       };
       const who = (key: string) =>
         `${quoted(profiles.get(key)?.name || key)} is ${taggingName(key, recipients, profiles, resolves)}`;
-      // Each name written must show as its person's tag, or they are
-      // notified by a name the app shows as plain text.
-      const plain = [...named].filter(([key]) => !tagged.has(key));
+      // Each name written must show as its person's tag right where it is
+      // written, or they are notified by a name the app shows as plain text
+      // or as someone else.
+      const plain = named.filter(
+        ({ start, key }) => rendered.get(start) !== profileTarget(key),
+      );
       if (plain.length)
         throw new Error(
-          `${plain.map(([key, written]) => `${quoted(written)} won't show as a tag: ${who(key)}`).join("; ")}. Write that instead. Nothing was posted.`,
+          `${plain.map(({ key, written }) => `${quoted(written)} won't show as a tag: ${who(key)}`).join("; ")}. Write that instead. Nothing was posted.`,
         );
       // A guessed name beside an untagged recipient it could name (the start
       // of one of their names) most likely meant them. Other @text, such as
@@ -3988,6 +4000,24 @@ function renderedTags(
   for (const match of content.matchAll(/nostr:(npub1[02-9ac-hj-np-z]{58})/g))
     tagged.add(`nostr:${match[1]}`);
   return recipients.filter((key) => tagged.has(profileTarget(key) ?? ""));
+}
+
+/** Each tag's offset in the rendered body, with whom it shows. */
+function renderedTargets(
+  content: string,
+  recipients: readonly string[],
+  profiles: ReadonlyMap<string, Profile>,
+) {
+  const targets = new Map<number, string>();
+  let offset = 0;
+  for (const part of renderedProfileMentionParts(
+    { content, mentions: recipients },
+    profiles,
+  )) {
+    if (part.target) targets.set(offset, part.target);
+    offset += part.text.length;
+  }
+  return targets;
 }
 
 /** What to write so `key` shows as a tag beside `recipients`: the first of

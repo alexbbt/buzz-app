@@ -803,6 +803,9 @@ it.each([
   // A key-qualified name tags its member outright.
   [`hi @Bob (${bob})`, [], [bob]],
   [`hi @Bob (${"e".repeat(64)})`, [], "Not in this channel"],
+  // Only that key's own name qualifies it, so an earlier @name still counts.
+  [`hi @Alice Smith and @Bob (${bob})`, [], [alice, bob]],
+  [`hi @Alice Smith, ask Bob (${bob})`, [], [alice]],
   // A trimmed profile name still names its holder.
   ["hi @Alice Smith", [], [alice]],
 ] as const)(
@@ -1037,6 +1040,58 @@ it("suggests the qualified form for a name that would take a verified one", asyn
       { audience: "everyone", text: "hi @Kai Riv", mentions: [mallory] },
     ),
   ).rejects.toThrow(`"Kai Rivers please" is @Kai Rivers please (${mallory})`);
+});
+
+it("refuses names that would show as each other's tags", async () => {
+  const relay = keypair();
+  const [verified, other] = [keypair().pubkey, keypair().pubkey];
+  const { client, published } = fake([
+    event({
+      kind: 39002,
+      tags: [
+        ["d", "chan"],
+        ["p", verified, "", "member"],
+        ["p", other, "", "member"],
+        ["p", me, "", "bot"],
+      ],
+    }),
+    event({
+      kind: 0,
+      pubkey: other,
+      content: JSON.stringify({ name: "Al", display_name: "Sam Lee" }),
+    }),
+    event({ id: root }),
+    eventDto(
+      signed(relay, {
+        kind: 30382,
+        content: "",
+        created_at: 100,
+        tags: [
+          ["d", verified],
+          ["p", verified],
+          ["active", "true"],
+          ["issuer_label", "Example"],
+          ["verified_at", "100"],
+          ["display_name", "Sam"],
+          ["full_name", "Al Smith"],
+          ["username", "asmith"],
+        ],
+      }),
+    ),
+  ]);
+  const before = published.length;
+  await expect(
+    callTool(
+      { ...client, relayAuthor: relay.pubkey },
+      { channel: "chan", root },
+      "send",
+      {
+        audience: "everyone",
+        text: "@Sam Lee's draft and @Al Smith's notes",
+      },
+    ),
+  ).rejects.toThrow("won't show as a tag");
+  expect(published.length).toBe(before);
 });
 
 it("quotes names in refusals and suggests a link for a name unsafe to repeat", async () => {
