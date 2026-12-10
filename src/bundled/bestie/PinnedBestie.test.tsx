@@ -856,14 +856,23 @@ describe("a first hosted agent", () => {
     ).toBeVisible();
     expect(f.enqueue).toHaveBeenCalledOnce();
     expect(readView(f.scope, welcomed, null)).toBeNull();
-    // Choosing the agent that lost again asks the provider again.
-    cleanup();
-    f.choose(pollen);
-    f.mount();
-    await waitFor(() => expect(f.enqueue).toHaveBeenCalledTimes(2));
+    // The owner may still choose the agent that lost, and that choice stays.
+    act(() => {
+      f.choose(pollen);
+    });
     expect(
-      await screen.findByRole("textbox", { name: "Message Fizz" }),
+      await screen.findByRole("textbox", { name: "Message Pollen" }),
     ).toBeVisible();
+    cleanup();
+    f.mount();
+    expect(
+      await screen.findByRole("textbox", { name: "Message Pollen" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("article", { name: "Welcome to Buzz" }),
+    ).not.toBeInTheDocument();
+    expect(f.enqueue).toHaveBeenCalledOnce();
+    expect(f.send).not.toHaveBeenCalled();
   });
 
   it("ends on the claimed agent once it appears on a later inventory read, then stops", async () => {

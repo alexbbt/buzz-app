@@ -8,6 +8,7 @@ import {
   useMessageAvatarSize,
 } from "../../shared/theme/message-density";
 import {
+  clearView,
   replaceView,
   subscribeView,
   viewRevision,
@@ -25,6 +26,12 @@ const greetingKey = (agent: string) => `bestie-provider-welcome.v1:${agent}`;
 export function rememberFirstAgent(scope: string, agent: string) {
   writeView(scope, key(agent), { channel: null });
   writeView(scope, greetingKey(agent), true);
+}
+
+/** Drops `agent`'s first-agent provenance once another agent is the owner's
+ * first agent, so it stays an ordinary agent that nothing greets. */
+export function forgetFirstAgent(scope: string, agent: string) {
+  clearView(scope, key(agent), greetingKey(agent));
 }
 
 /** Whether this build's first-agent setup made `agent`, so its provider, when

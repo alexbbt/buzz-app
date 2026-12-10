@@ -9,7 +9,7 @@ import {
   savedAgentStore,
 } from "../../features/solo/default-agent";
 import { bestieChat, rememberWelcomedChat, welcomedChat } from "./chat";
-import { rememberFirstAgent } from "./FirstAgentWelcome";
+import { forgetFirstAgent, rememberFirstAgent } from "./FirstAgentWelcome";
 
 export type OwnerWelcome = NonNullable<RemoteAgentType["welcome"]>;
 
@@ -137,8 +137,7 @@ export function useOwnerWelcome({
       if (unclaimed) rememberFirstAgent(scope, claimed);
       if (claimedChat) rememberWelcomedChat(scope, claimed, claimedChat);
       await chooseDefaultAgent(session, scope, claimed);
-      // This agent keeps no receipt, so choosing it again asks again.
-      attempted.delete(id);
+      forgetFirstAgent(scope, agent);
     })().catch(() => attempted.delete(id));
   }, [session, scope, community, agent, channel, welcome]);
 }
