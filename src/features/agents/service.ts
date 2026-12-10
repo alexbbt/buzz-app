@@ -3797,11 +3797,11 @@ export class AgentsService extends Service implements Agents {
       community: relay,
       signal: binding.controller.signal,
     });
-    if (
-      !found ||
-      this.unfinished.some((setup) => setup.pubkey === found.pubkey)
-    )
+    if (!found) return;
+    if (this.unfinished.some((setup) => setup.pubkey === found.pubkey)) {
+      remote.release?.({ pubkey: found.pubkey });
       return;
+    }
     this.assertNewKey(found.pubkey, binding);
     const picture = recordPicture(found.picture);
     if (found.picture && !picture)
@@ -3817,6 +3817,7 @@ export class AgentsService extends Service implements Agents {
         ...(picture ? { picture } : {}),
       },
     ]);
+    remote.release?.({ pubkey: found.pubkey });
   }
 
   /** Before a first agent's request goes out, whether its owner still needs

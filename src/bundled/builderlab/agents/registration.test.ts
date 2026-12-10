@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   clearRegistration,
+  legacyReadable,
   pendingFirstAgent,
   registrationIntent,
 } from "./registration";
+import * as stable from "./stable-1014/registration";
 
 const ordinarySlot = (name: string) =>
   `buzz.builderlab.registration.v1:${JSON.stringify([target, "account", name])}`;
@@ -11,12 +13,17 @@ const saved = (key: string) => JSON.parse(localStorage.getItem(key) ?? "null");
 const community = { community: "wss://a.example" };
 
 const target = "https://builderlab.example/api/goose";
+let failing: string | undefined;
 
 beforeEach(() => {
+  failing = undefined;
   const values = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => values.set(key, value),
+    setItem: (key: string, value: string) => {
+      if (key === failing) throw new Error("quota");
+      values.set(key, value);
+    },
     removeItem: (key: string) => values.delete(key),
     get length() {
       return values.size;
@@ -52,14 +59,22 @@ it("keeps first-agent requests apart by community and from an ordinary one, leav
     }),
   );
   const ordinary = registrationIntent(target, "account", "My agent");
+  expect(ordinary.key).toBe("6f1c2a4e-1b2d-4c3e-8f40-0123456789ab");
+  expect(() =>
+    registrationIntent(target, "account", "My agent", undefined, {
+      community: "wss://a.example",
+    }),
+  ).toThrow("still pending");
+  clearRegistration(ordinary);
   const inA = registrationIntent(target, "account", "My agent", undefined, {
     community: "wss://a.example",
   });
-  const inB = registrationIntent(target, "account", "My agent", undefined, {
-    community: "wss://b.example",
-  });
-  expect(ordinary.key).toBe("6f1c2a4e-1b2d-4c3e-8f40-0123456789ab");
-  expect(new Set([ordinary.key, inA.key, inB.key]).size).toBe(3);
+  expect(inA.key).not.toBe(ordinary.key);
+  expect(() =>
+    registrationIntent(target, "account", "My agent", undefined, {
+      community: "wss://b.example",
+    }),
+  ).toThrow("still pending");
   expect(
     registrationIntent(target, "account", "My agent", undefined, {
       community: "wss://a.example",
@@ -118,7 +133,9 @@ it("also saves a first agent's request where an ordinary one for the name is rea
   expect(saved(ordinarySlot("Helper")).key).toBe(first.key);
 
   const ordinary = registrationIntent(target, "account", "Kept");
-  registrationIntent(target, "account", "Kept", undefined, community);
+  expect(() =>
+    registrationIntent(target, "account", "Kept", undefined, community),
+  ).toThrow("still pending");
   expect(saved(ordinarySlot("Kept")).key).toBe(ordinary.key);
 
   localStorage.setItem(ordinarySlot("Stale"), "{");
@@ -200,4 +217,121 @@ it("retires a first agent's request that the Stable build took to completion thr
     pendingFirstAgent(target, "account", "Other", community.community),
   ).toEqual(community);
   expect(localStorage.getItem(kept.storageKey)).not.toBeNull();
+});
+
+const firstAgentRecords = () =>
+  [...Array(localStorage.length).keys()]
+    .map((index) => localStorage.key(index) ?? "")
+    .filter((key) => key.includes("first-agent"));
+
+it("won't send a first agent's request without a saved copy for the Stable build, keeping the request and repairing the copy on retry with the same key", () => {
+  failing = ordinarySlot("Helper");
+  expect(() =>
+    registrationIntent(target, "account", "Helper", undefined, community),
+  ).toThrow("older version");
+  const [record] = firstAgentRecords();
+  const original = saved(record ?? "").key;
+  expect(saved(ordinarySlot("Helper"))).toBeNull();
+
+  failing = undefined;
+  const retried = registrationIntent(
+    target,
+    "account",
+    "Helper",
+    undefined,
+    community,
+  );
+  expect(retried.key).toBe(original);
+  expect(saved(ordinarySlot("Helper")).key).toBe(original);
+});
+
+it("defers a first agent's request while another request holds the ordinary slot, leaving both recoverable", () => {
+  const ordinary = registrationIntent(target, "account", "Helper");
+  expect(() =>
+    registrationIntent(target, "account", "Helper", undefined, community),
+  ).toThrow("still pending");
+  expect(saved(ordinarySlot("Helper")).key).toBe(ordinary.key);
+  expect(firstAgentRecords()).toHaveLength(1);
+  clearRegistration(ordinary);
+  const first = registrationIntent(
+    target,
+    "account",
+    "Helper",
+    undefined,
+    community,
+  );
+  expect(saved(ordinarySlot("Helper")).key).toBe(first.key);
+});
+
+it("points a saved first-agent setup at the copy the Stable build replays, so its completion retires that record", () => {
+  const first = registrationIntent(
+    target,
+    "account",
+    "Helper",
+    undefined,
+    community,
+  );
+  const pointer = legacyReadable(first);
+  expect(pointer.storageKey).toBe(ordinarySlot("Helper"));
+  expect(pointer.key).toBe(first.key);
+  stable.clearRegistration(pointer);
+  expect(saved(ordinarySlot("Helper"))).toBeNull();
+});
+
+it("completes in the Stable build by key alone: a different request's copy is left", () => {
+  const first = registrationIntent(
+    target,
+    "account",
+    "Helper",
+    undefined,
+    community,
+  );
+  const pointer = legacyReadable(first);
+  localStorage.setItem(
+    ordinarySlot("Helper"),
+    JSON.stringify({
+      key: "6f1c2a4e-1b2d-4c3e-8f40-0123456789ab",
+      createdAt: Date.now(),
+    }),
+  );
+  stable.clearRegistration(pointer);
+  expect(saved(ordinarySlot("Helper")).key).toBe(
+    "6f1c2a4e-1b2d-4c3e-8f40-0123456789ab",
+  );
+});
+
+it("completes in this build by removing only its own request's records", () => {
+  const first = registrationIntent(
+    target,
+    "account",
+    "Helper",
+    undefined,
+    community,
+  );
+  const other = registrationIntent(
+    target,
+    "account",
+    "Other",
+    undefined,
+    community,
+  );
+  clearRegistration(legacyReadable(first));
+  expect(saved(ordinarySlot("Helper"))).toBeNull();
+  expect(localStorage.getItem(first.storageKey)).toBeNull();
+  expect(saved(ordinarySlot("Other")).key).toBe(other.key);
+  expect(localStorage.getItem(other.storageKey)).not.toBeNull();
+
+  const again = registrationIntent(
+    target,
+    "account",
+    "Helper",
+    undefined,
+    community,
+  );
+  stable.clearRegistration(
+    stable.registrationIntent(target, "account", "Helper"),
+  );
+  const newer = stable.registrationIntent(target, "account", "Helper");
+  clearRegistration(again);
+  expect(saved(ordinarySlot("Helper")).key).toBe(newer.key);
 });

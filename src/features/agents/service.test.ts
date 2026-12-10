@@ -16858,6 +16858,32 @@ describe("first-agent adoption", () => {
       expect(prepared?.aborted).toBe(true);
     });
 
+    it("releases the recovered request's replay record only once its setup is saved", async () => {
+      const h = await start();
+      const release = vi.fn();
+      Object.assign(h.remote, { release });
+      release.mockImplementation(() =>
+        expect(entries(h.storage)).toContainEqual(
+          expect.objectContaining({ pubkey: lost }),
+        ),
+      );
+      h.remote.activate.mockRejectedValueOnce(new Error("offline"));
+      await expect(first(h)).rejects.toThrow("offline");
+      expect(release).toHaveBeenCalledExactlyOnceWith({ pubkey: lost });
+    });
+
+    it("sends nothing more when the recovered setup can't be saved, releasing nothing", async () => {
+      const h = await start();
+      const release = vi.fn();
+      Object.assign(h.remote, { release });
+      vi.spyOn(h.storage, "setItem").mockImplementation(() => {
+        throw new Error("quota");
+      });
+      await expect(first(h)).rejects.toThrow();
+      expect(release).not.toHaveBeenCalled();
+      expect(h.remote.provision).not.toHaveBeenCalled();
+    });
+
     it("keeps the first agent's provenance when the provider replayed its request for an ordinary creation", async () => {
       const h = await start();
       const heard = vi.fn();

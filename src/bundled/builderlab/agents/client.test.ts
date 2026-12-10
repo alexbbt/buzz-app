@@ -769,18 +769,18 @@ it("recovers a first agent whose response was lost when the same name is created
   expect(body(h, 1)).toEqual(body(h, 0));
   expect(h.retain).toHaveBeenCalledOnce();
 });
-it("replays both a first agent's request and an ordinary one pending for the name, clearing each on its own completion", async () => {
+it("sends a first agent's request only once the ordinary one pending for the name has completed, clearing each on its own completion", async () => {
   const h = await fixture();
-  const lost = () =>
-    vi.mocked(h.host.request).mockRejectedValueOnce(new Error("offline"));
-  lost();
+  const requests = () => vi.mocked(h.host.request).mock.calls.length;
+  vi.mocked(h.host.request).mockRejectedValueOnce(new Error("offline"));
   await expect(h.client.register("Helper", h.signal, h.retain)).rejects.toThrow(
     "Retry the same name",
   );
-  lost();
+  const sent = requests();
   await expect(
     h.client.register("Helper", h.signal, h.retain, undefined, { community }),
-  ).rejects.toThrow("Retry the same name");
+  ).rejects.toThrow("still pending");
+  expect(requests()).toBe(sent);
   vi.mocked(h.host.request).mockResolvedValue(
     response({
       status: 1,
@@ -798,25 +798,16 @@ it("replays both a first agent's request and an ordinary one pending for the nam
     undefined,
     community,
   );
+  expect(body(h, 1)).toEqual(body(h, 0));
+  await h.client.register("Helper", h.signal, h.retain, undefined, {
+    community,
+  });
   const copy = localStorage.getItem(
     `buzz.builderlab.registration.v1:${JSON.stringify(["https://builderlab.example/api/goose", "user", "Helper"])}`,
   );
-  expect(JSON.parse(copy ?? "{}").key).toBe(body(h, 1).idempotency_key);
-  await h.client.register(
-    "Helper",
-    h.signal,
-    h.retain,
-    undefined,
-    undefined,
-    undefined,
-    community,
-  );
-  const [ordinary, first, again, then] = [0, 1, 2, 3].map((call) =>
-    body(h, call),
-  );
-  expect(again).toEqual(ordinary);
-  expect(then).toEqual(first);
-  expect(then).toMatchObject({ first_agent: true });
+  expect(body(h, 2)).toMatchObject({ first_agent: true });
+  expect(body(h, 2).idempotency_key).not.toBe(body(h, 0).idempotency_key);
+  expect(copy).toBeNull();
   expect(localStorage.length).toBe(0);
 });
 it.each([
@@ -1531,4 +1522,44 @@ it("never takes a first agent's lost request in one community for an ordinary cr
   );
   expect(back.first).toEqual({ community });
   expect(body(h, 1)).toEqual(body(h, 0));
+});
+it("sends no registration while the first agent's copy for the older version can't be saved, and the retry replays the original key", async () => {
+  const h = await fixture();
+  const set = localStorage.setItem.bind(localStorage);
+  let broken = true;
+  vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+    if (
+      broken &&
+      key ===
+        `buzz.builderlab.registration.v1:${JSON.stringify(["https://builderlab.example/api/goose", "user", "Helper"])}`
+    )
+      throw new Error("quota");
+    set(key, value);
+  });
+  await expect(
+    h.client.register("Helper", h.signal, h.retain, undefined, { community }),
+  ).rejects.toThrow("older version");
+  expect(h.host.request).not.toHaveBeenCalledWith(
+    expect.objectContaining({ url: expect.stringContaining("register-agent") }),
+  );
+  broken = false;
+  vi.mocked(h.host.request).mockResolvedValue(
+    response({
+      status: 1,
+      agent_id: row.agent_id,
+      agent_pubkey: row.agent_pubkey,
+    }),
+  );
+  await h.client.register("Helper", h.signal, h.retain, undefined, {
+    community,
+  });
+  const requests = vi
+    .mocked(h.host.request)
+    .mock.calls.filter(([input]) => input.url.endsWith("register-agent"));
+  expect(requests).toHaveLength(1);
+  const key = JSON.parse(requests[0]?.[0].body ?? "{}").idempotency_key;
+  const copy = localStorage.getItem(
+    `buzz.builderlab.registration.v1:${JSON.stringify(["https://builderlab.example/api/goose", "user", "Helper"])}`,
+  );
+  expect(JSON.parse(copy ?? "{}").key).toBe(key);
 });

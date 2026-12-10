@@ -17,6 +17,7 @@ import {
   clearRegistration,
   pendingOrdinary,
   registrationExpired,
+  legacyReadable,
   type RegistrationIntent,
 } from "../agents/registration";
 import { sessionTarget, type BuilderlabSession } from "../session";
@@ -53,7 +54,8 @@ export function builderlabType(
     // Retain the backend ID for delete replay, including after backend removal.
     // This contains neither a credential nor an owner proof.
     const saved: Identity = { ...scope(), id };
-    if (registration) saved.registration = registration;
+    if (registration)
+      saved.registration = first ? legacyReadable(registration) : registration;
     if (first) saved.first = first;
     localStorage.setItem(PREFIX + pubkey, JSON.stringify(saved));
     return saved;
@@ -227,6 +229,11 @@ export function builderlabType(
             ...(agent.picture ? { picture: agent.picture } : {}),
           };
         }),
+      release: ({ pubkey }) => {
+        const saved = identity(pubkey);
+        if (saved?.registration && !saved.first)
+          clearRegistration(saved.registration);
+      },
       activate: ({ pubkey, auth, community, config, signal }) =>
         pinned(signal, async (signal) => {
           await session.ensureSignedIn(signal);

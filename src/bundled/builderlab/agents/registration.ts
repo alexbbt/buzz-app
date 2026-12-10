@@ -118,18 +118,21 @@ function validOrdinary(target: string, subject: string, name: string) {
 }
 
 /** Copies a first agent's request into the ordinary slot, which the Stable
- * build reads, so its retry replays the same key. A pending ordinary request
- * is never replaced; an expired or corrupt record may be. */
+ * build reads, so its retry replays the same key. Whether the slot now holds
+ * the request's key: it does not while another pending request holds it, which
+ * is never replaced, or while the write fails. An expired or corrupt record
+ * may be replaced. */
 function mirror(
   target: string,
   subject: string,
   name: string,
   intent: RegistrationIntent,
-) {
+): "held" | "occupied" | "failed" {
   const held = validOrdinary(target, subject, name);
   if (held) {
-    if (held.key === intent.key) markMirrored(intent.storageKey);
-    return;
+    if (held.key !== intent.key) return "occupied";
+    markMirrored(intent.storageKey);
+    return "held";
   }
   try {
     localStorage.setItem(
@@ -140,10 +143,11 @@ function mirror(
         ...(intent.picture ? { picture: intent.picture } : {}),
       }),
     );
-    markMirrored(intent.storageKey);
   } catch {
-    // Without the copy only this build can recover the first agent's request.
+    return "failed";
   }
+  markMirrored(intent.storageKey);
+  return "held";
 }
 
 /** An ordinary creation of this name that may have registered without its
@@ -215,7 +219,12 @@ export function registrationIntent(
       ? JSON.stringify([target, subject, name, FIRST_AGENT, first.community])
       : scopeKey(target, subject, name));
   const saved = savedIntent(storageKey);
-  if (saved) return saved;
+  const intent = saved ?? create(storageKey, picture);
+  if (first) requireMirror(target, subject, name, intent);
+  return intent;
+}
+
+function create(storageKey: string, picture?: string): RegistrationIntent {
   const now = Date.now();
   const key = crypto.randomUUID();
   try {
@@ -228,14 +237,32 @@ export function registrationIntent(
       "Could not save the pending creation. No new agent was registered.",
     );
   }
-  const created = {
+  return {
     storageKey,
     key,
     ...(picture ? { picture } : {}),
     createdAt: now,
   };
-  if (first) mirror(target, subject, name, created);
-  return created;
+}
+
+/** A first agent's request is sent only once the Stable build could replay it,
+ * so a downgrade never makes a second agent. Until then the request is kept
+ * and a retry repairs the copy under the same key. */
+function requireMirror(
+  target: string,
+  subject: string,
+  name: string,
+  intent: RegistrationIntent,
+) {
+  const outcome = mirror(target, subject, name, intent);
+  if (outcome === "occupied")
+    throw new Error(
+      "Another creation with this name is still pending. Retry it first. No new agent was registered.",
+    );
+  if (outcome === "failed")
+    throw new Error(
+      "Could not save a copy of the pending creation for the older version of Buzz. No new agent was registered. Try again.",
+    );
 }
 
 /** Whether `intent` may be too old for Beekeeper to replay: by its own age,
@@ -259,25 +286,50 @@ export function registrationExpired(intent: RegistrationIntent) {
   );
 }
 
+/** Retires `intent` and every other copy of the same request for the name:
+ * the first agent's own, in any community, and the ordinary one the Stable
+ * build reads. Each goes only while it holds the request's key, so a
+ * different request's record is never touched. */
 export function clearRegistration(intent: RegistrationIntent) {
+  const removeIfKey = (storageKey: string) => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+      if (saved?.key === intent.key) localStorage.removeItem(storageKey);
+    } catch {
+      // Retaining a completed key is safe: the server replays the same identity.
+    }
+  };
+  removeIfKey(intent.storageKey);
   try {
-    const saved = JSON.parse(localStorage.getItem(intent.storageKey) ?? "null");
-    if (saved?.key === intent.key) localStorage.removeItem(intent.storageKey);
-  } catch {
-    // Retaining a completed key is safe: the server replays the same identity.
-  }
-  try {
-    const [target, subject, name, kind] = JSON.parse(
+    const [target, subject, name] = JSON.parse(
       intent.storageKey.slice(PREFIX.length),
     );
-    const slot = ordinarySlot(target, subject, name);
-    const copy = JSON.parse(localStorage.getItem(slot) ?? "null");
-    if (kind === FIRST_AGENT && copy?.key === intent.key)
-      localStorage.removeItem(slot);
+    removeIfKey(ordinarySlot(target, subject, name));
+    const firstPrefix = `${ordinarySlot(target, subject, name).slice(0, -1)},${JSON.stringify(FIRST_AGENT)},`;
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const storageKey = localStorage.key(i);
+      if (storageKey?.startsWith(firstPrefix)) removeIfKey(storageKey);
+    }
     // What was pending beside it is still recoverable by Stable, too.
     const [other] = firstAgentIntents(target, subject, name);
     if (other) mirror(target, subject, name, other.intent);
   } catch {
     // The copy only helps the Stable build recover.
+  }
+}
+
+/** `intent` pointed at the ordinary copy the Stable build reads, when this
+ * build wrote one for it, so that build's completion of a saved setup retires
+ * the very record it would replay. */
+export function legacyReadable(intent: RegistrationIntent): RegistrationIntent {
+  try {
+    const [target, subject, name, kind] = JSON.parse(
+      intent.storageKey.slice(PREFIX.length),
+    );
+    if (kind !== FIRST_AGENT) return intent;
+    const copy = validOrdinary(target, subject, name);
+    return copy?.key === intent.key ? copy : intent;
+  } catch {
+    return intent;
   }
 }

@@ -838,3 +838,95 @@ it("does not take another community's lost first-agent request for an ordinary c
   ).rejects.toThrow("another community");
   expect(h.request).not.toHaveBeenCalled();
 });
+
+const ordinarySlotKey = () =>
+  pendingCreations().find((key) => !key.includes("first-agent")) ?? "";
+const slotKey = () => JSON.parse(storage.get(ordinarySlotKey()) ?? "null")?.key;
+
+it("sends a first agent's request only after a recovered ordinary request's slot is released while it still holds that request's key", async () => {
+  const h = await fixture();
+  h.request.mockRejectedValueOnce(new Error("offline"));
+  await expect(h.remote.provision(provision)).rejects.toThrow(
+    "Retry the same name",
+  );
+  h.request.mockResolvedValue(response(registration));
+  expect(await h.remote.recover?.({ name: "Helper", ...removal })).toEqual({
+    pubkey,
+  });
+  const ordinary = slotKey();
+  h.request.mockClear();
+  await expect(
+    h.remote.provision({ ...provision, firstAgent: true }),
+  ).rejects.toThrow("still pending");
+  expect(h.request).not.toHaveBeenCalled();
+  expect(slotKey()).toBe(ordinary);
+  expect(pendingFirstAgents()).toHaveLength(1);
+
+  h.remote.release?.({ pubkey });
+  expect(slotKey()).not.toBe(ordinary);
+  await h.remote.provision({ ...provision, firstAgent: true });
+  expect(h.bodies()[0]).toMatchObject({ first_agent: true });
+  expect(slotKey()).toBe(h.bodies()[0]?.idempotency_key);
+});
+
+it("leaves a slot that no longer holds the recovered request's key, so the first agent's request keeps waiting", async () => {
+  const h = await fixture();
+  h.request.mockRejectedValueOnce(new Error("offline"));
+  await expect(h.remote.provision(provision)).rejects.toThrow(
+    "Retry the same name",
+  );
+  h.request.mockResolvedValue(response(registration));
+  await h.remote.recover?.({ name: "Helper", ...removal });
+  const slot = ordinarySlotKey();
+  const other = "6f1c2a4e-1b2d-4c3e-8f40-0123456789ab";
+  storage.set(slot, JSON.stringify({ key: other, createdAt: Date.now() }));
+  h.remote.release?.({ pubkey });
+  expect(slotKey()).toBe(other);
+  h.request.mockClear();
+  await expect(
+    h.remote.provision({ ...provision, firstAgent: true }),
+  ).rejects.toThrow("still pending");
+  expect(h.request).not.toHaveBeenCalled();
+});
+
+it("sends no registration while the copy for the older version can't be saved, then repairs it on retry with the original key", async () => {
+  const h = await fixture();
+  const set = localStorage.setItem.bind(localStorage);
+  let broken = true;
+  vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+    if (
+      broken &&
+      key.endsWith(
+        JSON.stringify([
+          "https://builderlab.example/api/goose",
+          "account-a",
+          "Helper",
+        ]),
+      )
+    )
+      throw new Error("quota");
+    set(key, value);
+  });
+  await expect(
+    h.remote.provision({ ...provision, firstAgent: true }),
+  ).rejects.toThrow("older version");
+  expect(h.request).not.toHaveBeenCalled();
+  const [record] = pendingFirstAgents();
+  const original = JSON.parse(storage.get(record ?? "") ?? "{}").key;
+  broken = false;
+  h.request.mockResolvedValueOnce(response(registration));
+  await h.remote.provision({ ...provision, firstAgent: true });
+  expect(h.bodies()[0]?.idempotency_key).toBe(original);
+  expect(slotKey()).toBe(original);
+});
+
+it("points a saved first agent's setup at the copy the older version replays", async () => {
+  const h = await fixture();
+  h.request.mockResolvedValueOnce(response(registration));
+  await h.remote.provision({ ...provision, firstAgent: true });
+  const saved = JSON.parse(
+    storage.get(`buzz.builderlab.adapter-identity.v1:${pubkey}`) ?? "{}",
+  );
+  expect(saved.registration.storageKey).toBe(ordinarySlotKey());
+  expect(saved.registration.key).toBe(h.bodies()[0]?.idempotency_key);
+});

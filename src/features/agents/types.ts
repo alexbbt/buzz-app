@@ -1358,6 +1358,11 @@ export type RemoteAgentType = Readonly<{
       signal: AbortSignal;
     }>,
   ): Promise<Readonly<{ pubkey: string; picture?: string }> | undefined>;
+  /** Tells the provider that `pubkey`'s recovered setup is durably saved, so
+   * the replay record it kept for the request, which the setup no longer
+   * needs, goes while it still holds that request's key. A record that holds
+   * another key stays, and a first agent's request then waits for it. */
+  release?(input: Readonly<{ pubkey: string }>): void;
   /** Hands over the owner's attestation (NIP-OA), which the agent attaches to
    * what it signs. The provider publishes its profile with the name and
    * picture it was made with, and starts it. For a first agent that lost the
