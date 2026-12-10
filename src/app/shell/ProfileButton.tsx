@@ -55,11 +55,12 @@ import type {
   RegisteredAccountAction,
 } from "../../features/account-actions/service";
 import type { Communities } from "../../features/communities/service";
+import type { EventData } from "../../features/relay/events";
 import styles from "./ProfileButton.module.css";
 import * as communityApi from "../../features/communities/api";
 import {
   deviceTimeZone,
-  shareDeviceTimeZone,
+  reconcileProfile,
 } from "../../features/profiles/share-time-zone";
 import { TimeZoneChangePrompt } from "../../features/profiles/TimeZoneChangePrompt";
 
@@ -179,15 +180,60 @@ export function ProfileButton({
     readLiveStatus,
     readLiveStatus,
   );
+  const reconcilable =
+    !!profiles &&
+    !!viewer &&
+    !!selected &&
+    connection.status === "ready" &&
+    roster?.state === "verified" &&
+    (liveStatus === "connected" || liveStatus === "unavailable");
+  // The viewer's verified profile only once checked under the current
+  // authority; a head restored from disk never renames anyone.
+  const checkedVerified = () => {
+    if (!viewer || !profiles?.verifiedEvidence?.()?.checked.has(viewer))
+      return undefined;
+    const verified = profiles.snapshot().get(viewer)?.verified;
+    return verified?.status === "checked" ? verified : undefined;
+  };
+  // What the reconciler compares: the retained kind:0 and the checked names.
+  const readReconcileKey = () => {
+    const verified = checkedVerified();
+    return JSON.stringify([
+      viewer && profiles?.event?.(viewer)?.id,
+      verified?.displayName,
+      verified?.fullName,
+      verified?.username,
+    ]);
+  };
+  const reconcileKey = useSyncExternalStore(
+    profiles?.subscribe ?? noSubscription,
+    readReconcileKey,
+    readReconcileKey,
+  );
+  const reconcile = useEffectEvent(
+    (read: Promise<readonly EventData[]>, signal: AbortSignal) => {
+      if (!selected || !viewer || !session) return;
+      void reconcileProfile({
+        community: selected,
+        viewer,
+        communities,
+        read,
+        inspect: () => communityApi.inspectProfile(selected, session),
+        signal,
+        zone: deviceTimeZone(),
+        verified: checkedVerified,
+        publish: (profile, existing) =>
+          communityApi.publishProfile(selected, profile, existing),
+      });
+    },
+  );
   useEffect(() => {
-    if (
-      !profiles ||
-      !viewer ||
-      connection.status !== "ready" ||
-      roster?.state !== "verified" ||
-      (liveStatus !== "connected" && liveStatus !== "unavailable")
-    )
-      return;
+    if (!reconcilable || !profiles || !viewer || !session) return;
+    // Each roster change re-reads at this authority boundary.
+    void roster;
+    // The reconciler compares against the viewer's own verified profile, so
+    // it is always read and followed.
+    void profiles.ensure([viewer], "background").catch(() => {});
     // Roster setup can cancel earlier reads, and disk hydration can hold an old
     // profile. Refresh once at this authority boundary through the same session.
     const controller = new AbortController();
@@ -197,31 +243,21 @@ export function ProfileButton({
       signal: controller.signal,
     });
     read.catch(() => {});
-    // Local time is shared by default. This fresh read triggers it; a strong
+    // This fresh read triggers the background profile reconciler; a strong
     // read just before publishing supplies what is published.
-    if (selected)
-      void shareDeviceTimeZone({
-        community: selected,
-        viewer,
-        communities,
-        read,
-        inspect: () => communityApi.inspectProfile(selected, session),
-        signal: controller.signal,
-        zone: deviceTimeZone(),
-        publish: (profile, existing) =>
-          communityApi.publishProfile(selected, profile, existing),
-      });
+    reconcile(read, controller.signal);
     return () => controller.abort();
-  }, [
-    communities,
-    profiles,
-    viewer,
-    selected,
-    connection.status,
-    session,
-    roster,
-    liveStatus,
-  ]);
+  }, [reconcilable, profiles, viewer, session, roster]);
+  // A changed kind:0 (another device, a save) or a newly checked verified
+  // name reconciles again from what is retained in memory.
+  useEffect(() => {
+    if (!reconcilable || !profiles || !viewer) return;
+    void reconcileKey;
+    const event = profiles.event?.(viewer);
+    const controller = new AbortController();
+    reconcile(Promise.resolve(event ? [event] : []), controller.signal);
+    return () => controller.abort();
+  }, [reconcilable, reconcileKey, profiles, viewer]);
   const profile = selected ? communityProfile : localProfile;
   const displayName = profile?.name.trim();
   const name =
@@ -580,11 +616,14 @@ export function ProfileButton({
       </MenuRoot>
       {profiles &&
         selected &&
+        viewer &&
         connection.scope &&
         connection.status === "ready" && (
           <TimeZoneChangePrompt
             key={connection.scope}
             communities={communities}
+            community={selected}
+            viewer={viewer}
             scope={connection.scope}
             saved={communityProfile?.tz}
             hidden={settingsOpen}

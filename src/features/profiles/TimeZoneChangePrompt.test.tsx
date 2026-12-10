@@ -81,6 +81,8 @@ function Prompt({
   return (
     <TimeZoneChangePrompt
       communities={app}
+      community="https://community.example.org"
+      viewer="viewer"
       scope="https://community.example.org:viewer"
       saved={saved}
       hidden={hidden}

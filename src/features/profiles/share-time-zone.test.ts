@@ -10,7 +10,7 @@ import { newer, type EventData } from "../relay/events";
 import { keypair, profile } from "../relay/testing";
 import {
   resetSharedTimeZones,
-  shareDeviceTimeZone,
+  reconcileProfile,
   updateTimeZone,
   withDeviceTimeZone,
 } from "./share-time-zone";
@@ -41,7 +41,7 @@ function share(
   return {
     publish,
     inspect,
-    shared: shareDeviceTimeZone({
+    shared: reconcileProfile({
       community,
       viewer: viewer.pubkey,
       communities: {} as Communities,
@@ -292,7 +292,7 @@ it("remembers on this device that a community was settled, across launches", asy
     const publish = vi.fn(async () => {});
     const events = [profile(viewer, { name: "Mic" })];
     expect(
-      await next.shareDeviceTimeZone({
+      await next.reconcileProfile({
         community,
         viewer: viewer.pubkey,
         communities: {} as Communities,
@@ -334,6 +334,8 @@ function update(
     publish,
     content: () => content,
     updated: updateTimeZone({
+      community,
+      viewer: viewer.pubkey,
       communities: options.communities ?? ({} as Communities),
       zone: options.to ?? zone,
       inspect: async () => profileFromEvent(profile(viewer, content)),
@@ -393,4 +395,175 @@ it("publishes nothing and fails while a profile save is running", async () => {
   await expect(updated).rejects.toThrow();
   expect(publish).not.toHaveBeenCalled();
   endProfileSave(communities);
+});
+
+const verified = {
+  displayName: "Emma",
+  fullName: "Emma Youndtsmith",
+  username: "emma",
+};
+
+function reconcile(
+  content: Record<string, unknown>,
+  options: { names?: typeof verified; zone?: string } = {},
+) {
+  // The hosts' profile writer: the display name is written to both names.
+  let event = profile(viewer, content, 1);
+  const publish = vi.fn(
+    async (written: PersonalProfile, existing: Record<string, unknown>) => {
+      const name = written.name.trim();
+      event = profile(
+        viewer,
+        { ...existing, ...written, name, display_name: name },
+        event.created_at + 1,
+      );
+    },
+  );
+  const run = () =>
+    reconcileProfile({
+      community,
+      viewer: viewer.pubkey,
+      communities: {} as Communities,
+      read: Promise.resolve([event]),
+      inspect: async () => profileFromEvent(event),
+      publish,
+      zone: "zone" in options ? options.zone : zone,
+      verified: () => options.names,
+    });
+  return { publish, run, content: () => JSON.parse(event.content) };
+}
+
+it("syncs a stale name to the verified name and shares the zone in one write", async () => {
+  const { publish, run, content } = reconcile(
+    {
+      name: "Emma Why",
+      display_name: "Emma Why",
+      website: "https://example.org",
+    },
+    { names: verified },
+  );
+  expect(await run()).toBe(true);
+  expect(publish).toHaveBeenCalledOnce();
+  expect(content()).toMatchObject({
+    name: "Emma Youndtsmith",
+    display_name: "Emma Youndtsmith",
+    website: "https://example.org",
+    tz: zone,
+  });
+  // In step now: the next trigger publishes nothing.
+  expect(await run()).toBe(false);
+  expect(publish).toHaveBeenCalledOnce();
+});
+
+it.each([
+  [
+    "the full name",
+    { name: "Emma Youndtsmith", display_name: "Emma Youndtsmith", tz: "" },
+  ],
+  ["the display name", { name: "Emma", display_name: " Emma ", tz: "" }],
+  ["the username", { name: "emma", display_name: "emma", tz: "" }],
+])("leaves a profile that already carries %s alone", async (_case, content) => {
+  const { publish, run } = reconcile(content, { names: verified });
+  expect(await run()).toBe(false);
+  expect(publish).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["a distinct handle", { name: "emma", display_name: "Emma Why", tz: "" }],
+  ["an empty name", { name: "", tz: "" }],
+  ["no names", { tz: "" }],
+])("syncs %s, keeping the zone opt-out", async (_case, content) => {
+  const { run, content: saved } = reconcile(content, { names: verified });
+  expect(await run()).toBe(true);
+  expect(saved()).toMatchObject({
+    name: "Emma Youndtsmith",
+    display_name: "Emma Youndtsmith",
+    tz: "",
+  });
+});
+
+it("renames no one without a checked verified profile", async () => {
+  const { publish, run } = reconcile({ name: "Emma Why", tz: "" });
+  expect(await run()).toBe(false);
+  expect(publish).not.toHaveBeenCalled();
+});
+
+it("keeps the zone unsettled for a profile the writer cannot keep until its name syncs", async () => {
+  const stale = { name: "mic", display_name: "Mic" };
+  const first = reconcile(stale);
+  expect(await first.run()).toBe(false);
+  // Verification arrives: the name sync can now share the zone too.
+  const synced = reconcile(stale, { names: verified });
+  expect(await synced.run()).toBe(true);
+  expect(synced.content()).toMatchObject({
+    name: "Emma Youndtsmith",
+    tz: zone,
+  });
+});
+
+it("settles an opt-out on a profile the writer cannot keep", async () => {
+  expect(
+    await reconcile({ name: "mic", display_name: "Mic", tz: "" }).run(),
+  ).toBe(false);
+  // Another app strips `tz` and aligns the names: the opt-out still holds.
+  const later = reconcile({ name: "Mic" });
+  expect(await later.run()).toBe(false);
+  expect(later.publish).not.toHaveBeenCalled();
+});
+
+it("does not retry a refused name sync for the same profile this session", async () => {
+  const { publish, run } = reconcile(
+    { name: "Emma Why", tz: "" },
+    { names: verified },
+  );
+  publish.mockRejectedValueOnce(new Error("refused"));
+  expect(await run()).toBe(false);
+  expect(await run()).toBe(false);
+  expect(publish).toHaveBeenCalledOnce();
+});
+
+it("never interleaves a name sync with a time zone update", async () => {
+  // Both read the same stale profile; run unchained, the second publish
+  // would revert the first.
+  let event = profile(viewer, { name: "Emma Why", tz: "Pacific/Honolulu" }, 1);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const publish = vi.fn(
+    async (written: PersonalProfile, existing: Record<string, unknown>) => {
+      await held;
+      const name = written.name.trim();
+      event = profile(
+        viewer,
+        { ...existing, ...written, name, display_name: name },
+        event.created_at + 1,
+      );
+    },
+  );
+  const inspect = async () => profileFromEvent(event);
+  const synced = reconcileProfile({
+    community,
+    viewer: viewer.pubkey,
+    communities: {} as Communities,
+    read: Promise.resolve([event]),
+    inspect,
+    publish,
+    zone,
+    verified: () => verified,
+  });
+  const updated = updateTimeZone({
+    community,
+    viewer: viewer.pubkey,
+    communities: {} as Communities,
+    zone,
+    inspect,
+    publish,
+  });
+  await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce());
+  release();
+  expect(await synced).toBe(true);
+  expect(await updated).toBe(true);
+  expect(JSON.parse(event.content)).toMatchObject({
+    name: "Emma Youndtsmith",
+    tz: zone,
+  });
 });
