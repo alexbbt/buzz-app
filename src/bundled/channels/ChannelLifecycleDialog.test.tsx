@@ -220,3 +220,31 @@ it.each([
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   },
 );
+
+it.each([
+  ["public", "You can rejoin it anytime."],
+  ["private", "You may need an invitation to rejoin a private channel."],
+  [undefined, "You may need an invitation to rejoin a private channel."],
+] as const)(
+  "leaving a %s channel explains how to rejoin",
+  (visibility, rejoin) => {
+    render(
+      <ToastProvider>
+        <ChannelLifecycleDialog
+          channelId="id"
+          channelName="Fixture"
+          action="leave"
+          visibility={visibility}
+          lifecycle={capability()}
+          close={vi.fn()}
+          completed={vi.fn()}
+        />
+      </ToastProvider>,
+    );
+    expect(
+      screen.getByRole("dialog", { name: "Leave channel: Fixture" }),
+    ).toHaveAccessibleDescription(
+      `Leave this channel and remove it from your sidebar. ${rejoin}`,
+    );
+  },
+);
