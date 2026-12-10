@@ -26,15 +26,26 @@ fn text(value: &Value, max: usize) -> bool {
         .is_some_and(|s| s.encode_utf16().count() <= max)
 }
 
+/// A saved item's label: a stable id such as `reply`, never its display name.
+fn label(value: &Value) -> bool {
+    value.as_str().is_some_and(|id| {
+        (1..=32).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    })
+}
+
 /// The Buzz target dialect shared with beta desktop and mobile: `{eventId, channelId, preview, authorPubkey}`.
 fn validate_content(content: &Value, status: &str) -> Result<()> {
     let invalid = || "Invalid reminder".to_owned();
     let data = content.as_object().ok_or_else(invalid)?;
     if data
         .keys()
-        .any(|key| !["target", "note", "status"].contains(&key.as_str()))
+        .any(|key| !["target", "note", "status", "label"].contains(&key.as_str()))
         || data.get("status").and_then(Value::as_str) != Some(status)
         || data.get("note").is_some_and(|note| !text(note, 4096))
+        || data.get("label").is_some_and(|value| !label(value))
     {
         return Err(invalid());
     }
@@ -263,10 +274,20 @@ mod tests {
             validate_content(&json!({"target": target(), "status": "pending"}), "pending").is_ok()
         );
         assert!(validate_content(&json!({"note": "call", "status": "done"}), "done").is_ok());
+        // Saved items carry a label id; older clients must still read them.
+        assert!(validate_content(
+            &json!({"target": target(), "status": "pending", "label": "reply-later-2"}),
+            "pending"
+        )
+        .is_ok());
         // NIP-ER spec shape, unknown keys, status mismatch and empty records stay rejected.
         for bad in [
             json!({"target": {"id": "x", "a": "y", "relays": [], "preview": "p"}, "status": "pending"}),
             json!({"target": target(), "status": "pending", "extra": 1}),
+            json!({"target": target(), "status": "pending", "label": ""}),
+            json!({"target": target(), "status": "pending", "label": "Reply later"}),
+            json!({"target": target(), "status": "pending", "label": "a".repeat(33)}),
+            json!({"target": target(), "status": "pending", "label": 1}),
             json!({"target": target(), "status": "done"}),
             json!({"note": "", "status": "pending"}),
             json!("text"),
@@ -390,6 +411,13 @@ mod tests {
             |event: Value| host.with_key(move |secret, viewer| Ok(decrypt(secret, viewer, &event)));
         let normal = seal(&host, json!({"target": target(), "status": "pending"})).await;
         assert!(decode(normal).await.unwrap().is_some());
+        let labeled = seal(
+            &host,
+            json!({"target": target(), "status": "pending", "label": "bookmark"}),
+        )
+        .await;
+        let decoded = decode(labeled).await.unwrap().unwrap();
+        assert_eq!(decoded["content"]["label"], json!("bookmark"));
         let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}".repeat(100);
         let mut emoji = target();
         emoji["preview"] = json!(family);

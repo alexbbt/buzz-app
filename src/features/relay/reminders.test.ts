@@ -46,6 +46,10 @@ describe("NIP-ER reminder parsing", () => {
     expect(
       parseReminder(tagged, { target, status: "pending", extra: 1 }),
     ).toBeDefined();
+    expect(
+      parseReminder(tagged, { target, status: "pending", label: "reply" })
+        ?.label,
+    ).toBe("reply");
   });
 
   it("fails closed on off-shape plaintext", () => {
@@ -59,6 +63,8 @@ describe("NIP-ER reminder parsing", () => {
       { note: 3, status: "pending" },
       { target: { ...target, eventId: 1 }, status: "pending" },
       { target: { id: "x", a: "y", relays: [] }, status: "pending" },
+      { target, status: "pending", label: "Reply later" },
+      { target, status: "pending", label: "" },
     ])
       expect(parseReminder(tagged, content)).toBeUndefined();
     expect(
@@ -88,6 +94,7 @@ const wire = (
   createdAt: number,
   status: string,
   d = "r1",
+  label?: string,
 ): RelayEvent =>
   ({
     id,
@@ -95,7 +102,7 @@ const wire = (
     kind: 30300,
     created_at: createdAt,
     tags: [["d", d]],
-    content: JSON.stringify({ target, status }),
+    content: JSON.stringify({ target, status, label }),
     sig: "",
   }) as unknown as RelayEvent;
 
@@ -116,6 +123,7 @@ function harness(history: RelayEvent[] = []) {
           intent.createdAt,
           intent.content.status,
           intent.d,
+          intent.content.label,
         );
       },
     },
@@ -173,17 +181,19 @@ describe("reminder writes and reconciliation", () => {
     expect(h.head()).toMatchObject({ eventId: "0000", status: "pending" });
   });
 
-  it("runs overlapping Done and Snooze one after the other", async () => {
+  it("runs overlapping Done and Snooze one after the other, keeping the label", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: 100_000 });
-    const h = harness([wire("e0", 90, "pending")]);
+    const h = harness([wire("e0", 90, "pending", "r1", "bookmark")]);
     await h.model.capability.refresh();
     await Promise.all([
       h.model.capability.complete("r1"),
       h.model.capability.snooze("r1", 500),
     ]);
-    expect(h.signed.map((i) => [i.createdAt, i.content.status])).toEqual([
-      [100, "done"],
-      [101, "pending"],
+    expect(
+      h.signed.map((i) => [i.createdAt, i.content.status, i.content.label]),
+    ).toEqual([
+      [100, "done", "bookmark"],
+      [101, "pending", "bookmark"],
     ]);
     expect(h.head()).toMatchObject({ createdAt: 101, status: "pending" });
   });
