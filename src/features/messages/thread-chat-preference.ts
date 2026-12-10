@@ -1,8 +1,8 @@
 import type { DeviceSetting } from "../../shared/device-settings";
 import { devicePreference } from "./device-preference";
 
-/** Experimental, device-local: a thread opened in the main pane reads as a
- * flat chat, with Solo's column, rows and composer. Off by default. */
+/** Experimental, device-local: threads open in the main pane and read as a
+ * flat chat, and a channel can start one from a blank draft. Off by default. */
 export const threadChatPreference = devicePreference(
   "buzz-thread-chat.v1",
   "buzz-thread-chat-changed",
@@ -13,10 +13,10 @@ export const threadChatPreference = devicePreference(
 export const threadChatSetting = {
   key: "conversations.threads_as_chats",
   description:
-    "Experimental. Shows a thread opened in the main pane as a flat chat, like a Solo chat: one column, every reply in order, and the chat composer.",
+    "Experimental. Opens every new thread in the main pane as a flat chat, like a Solo chat: every reply in order and the chat composer. Channels get a New thread button that starts one from a blank draft.",
   schema: { type: "boolean" },
   applies:
-    "Threads in the main pane only; Solo chats and threads in the side pane or inline are unchanged.",
+    "Overrides where new threads open; threads already open in the side pane stay there, and Solo chats are unchanged.",
   read: () => ({
     value: threadChatPreference.read(),
     unsaved: threadChatPreference.unsaved(),

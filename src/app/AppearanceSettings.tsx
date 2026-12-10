@@ -607,7 +607,7 @@ export function AppearanceSettings({
             />
             <SwitchPreferenceRow
               label="Show threads as chats (experiment)"
-              description="A thread opened in the main pane reads like a Solo chat: one column, every reply in order, and the chat message box."
+              description="Threads open in the main pane and read like a Solo chat, every reply in order. Channels get a New thread button. Overrides Open threads in."
               checked={threadChat}
               onCheckedChange={threadChatPreference.set}
             />
