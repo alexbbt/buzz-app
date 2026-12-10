@@ -141,6 +141,7 @@ function verifiedProfileSettings(
 ) {
   const service = communities();
   service.snapshot().selected = "community-id";
+  const admission = { federated };
   const profiles = new Map<string, unknown>();
   const listeners = new Set<() => void>();
   const verify = (next: "checked" | "cached") => {
@@ -168,7 +169,7 @@ function verifiedProfileSettings(
     session: {
       viewer,
       live: {
-        snapshot: () => (federated ? { federated: true } : {}),
+        snapshot: () => (admission.federated ? { federated: true } : {}),
         subscribe: () => () => {},
       },
       profiles: {
@@ -200,6 +201,7 @@ function verifiedProfileSettings(
     service,
     ensure,
     publish,
+    admission,
     verify: (next: "checked" | "cached") => act(() => verify(next)),
   };
 }
@@ -284,6 +286,39 @@ it("keeps kind:0's names, unprotected, where the community did not admit the dev
       name: "Show my local time on my profile",
     }),
   );
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(publish).toHaveBeenCalledWith(
+      "community-id",
+      { name: "Signed name", picture: "", about: "" },
+      { tz: "" },
+      undefined,
+      undefined,
+      false,
+    ),
+  );
+});
+
+it("keeps kind:0's names when admission drops during the save", async () => {
+  const { publish, admission } = verifiedProfileSettings(
+    "Signed name",
+    "checked",
+  );
+  const user = userEvent.setup();
+
+  await user.click(
+    await screen.findByRole("checkbox", {
+      name: "Show my local time on my profile",
+    }),
+  );
+  vi.mocked(communityApi.inspectProfile).mockImplementation(async () => {
+    admission.federated = false;
+    return {
+      exists: true,
+      existing: {},
+      profile: { name: "Signed name", picture: "", about: "" },
+    };
+  });
   await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() =>
     expect(publish).toHaveBeenCalledWith(

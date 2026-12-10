@@ -443,12 +443,17 @@ export function ProfileSettings({
                           // Preserve fields outside this editor even if another client edited them.
                           const latest = await inspect(community.id);
                           if (!mounted.current) return;
+                          // Admission can drop while the save waits; write the
+                          // verified names only while it still holds.
+                          const admitted = readFederated()
+                            ? checkedName
+                            : undefined;
                           // A save about `tz` alone keeps fields another
                           // client changed since Settings opened.
                           if (
                             !profileEdited &&
                             latest.exists &&
-                            (checkedName || latest.profile.name.trim())
+                            (admitted || latest.profile.name.trim())
                           )
                             next = {
                               ...latest.profile,
@@ -456,11 +461,16 @@ export function ProfileSettings({
                               about: latest.profile.about?.trim() ?? "",
                             };
                           // Never write the old name back over the checked one.
-                          if (checkedName)
-                            next = { ...next, name: checkedName };
+                          if (admitted) next = { ...next, name: admitted };
+                          else if (checkedName)
+                            next = {
+                              ...next,
+                              name:
+                                latest.profile.name.trim() || persisted.name,
+                            };
                           // A locked name keeps its handle: the checked
                           // username, or kind:0's own under a cached head.
-                          const handle = checkedName
+                          const handle = admitted
                             ? verified?.username
                             : lockedName
                               ? keptHandle(latest.existing)
@@ -478,7 +488,7 @@ export function ProfileSettings({
                                 : latest.existing,
                             handle,
                             latest.signedAt,
-                            !!checkedName || latest.protected === true,
+                            !!admitted || latest.protected === true,
                           );
                           // Once dispatched, finish on this session even if Settings closes.
                           const confirmed = await inspect(community.id);
