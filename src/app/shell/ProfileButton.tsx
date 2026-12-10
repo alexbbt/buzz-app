@@ -187,10 +187,23 @@ export function ProfileButton({
     connection.status === "ready" &&
     roster?.state === "verified" &&
     (liveStatus === "connected" || liveStatus === "unavailable");
+  const readFederated = () => session?.live.snapshot()?.federated === true;
+  const federated = useSyncExternalStore(
+    session?.live.subscribe ?? noSubscription,
+    readFederated,
+    readFederated,
+  );
   // The viewer's verified profile only once checked under the current
-  // authority; a head restored from disk never renames anyone.
+  // authority, and only on a community that admitted this device through its
+  // own federated authorization: a head restored from disk, or a relay's
+  // say-so alone, never renames anyone.
   const checkedVerified = () => {
-    if (!viewer || !profiles?.verifiedEvidence?.()?.checked.has(viewer))
+    if (
+      !viewer ||
+      !selected ||
+      !federated ||
+      !profiles?.verifiedEvidence?.()?.checked.has(viewer)
+    )
       return undefined;
     const verified = profiles.snapshot().get(viewer)?.verified;
     return verified?.status === "checked" ? verified : undefined;

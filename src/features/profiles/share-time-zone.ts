@@ -56,6 +56,9 @@ function chained<T>(key: string, run: () => Promise<T>): Promise<T> {
 }
 // Name syncs the writer refused this session, per kind:0 event and names.
 const refused = new Set<string>();
+// Pairs whose name was synced this session: one rename each, so a relay
+// whose verified names keep changing can't keep re-signing kind:0.
+const renamed = new Set<string>();
 
 type ProfileRead = ReturnType<typeof profileFromEvent>;
 
@@ -223,7 +226,7 @@ async function attemptReconcile(
       current,
       deviceZone,
       verified(),
-      (names) => !refused.has(refusal(names)),
+      (names) => !renamed.has(key) && !refused.has(refusal(names)),
     );
     return { ...next, sync: !!next.synced && next.keeps };
   };
@@ -268,6 +271,7 @@ async function attemptReconcile(
     );
     trackBackgroundProfileWrite(communities, write);
     await write;
+    if (synced) renamed.add(key);
     if (next.tz) {
       pairs.add(key);
       storeSettled();
@@ -407,4 +411,5 @@ export function resetSharedTimeZones() {
   } catch {}
   chains.clear();
   refused.clear();
+  renamed.clear();
 }

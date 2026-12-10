@@ -1270,3 +1270,152 @@ it.each([
     else expect(item).not.toHaveTextContent("recommended");
   },
 );
+
+it.each([
+  ["admitted this device through its federated authorization", true, 1],
+  ["only let this device in", false, 0],
+] as const)(
+  "renames kind:0 from a checked verified profile only on a community that %s",
+  async (_case, federated, renames) => {
+    const { createRelaySession } = await import("../../features/relay/session");
+    const { eventDto } = await import("../../features/relay/events");
+    const { keypair, metadata, profile, roster, scriptedTransport, signed } =
+      await import("../../features/relay/testing");
+    const viewer = keypair();
+    const relay = keypair();
+    const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
+    let live!: import("../../features/relay/live").LiveCallbacks;
+    let sink:
+      | import("../../features/relay/verified-profile").VerifiedProfileSink
+      | undefined;
+    const owner = createRelaySession({
+      ...wire.transport,
+      verifiedProfiles: { pubkey: relay.pubkey, multipleIssuers: false },
+      readVerifiedProfileAuthority: async () => null,
+      subscribe(callbacks) {
+        live = callbacks;
+        return {
+          update() {},
+          retry() {},
+          dispose() {},
+          syncVerifiedProfiles(_filter, next) {
+            sink = next;
+            return () => {};
+          },
+        };
+      },
+    });
+    live.state({
+      status: "connected",
+      routes: [],
+      ...(federated ? { federated: true as const } : {}),
+    });
+    owner.session.channels.ensureList();
+    const initialRoster = wire.next();
+    resetSharedTimeZones();
+    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const held = { name: "kind0-name", about: "Keep me", tz: zone };
+    const publish = vi
+      .spyOn(communityApi, "publishProfile")
+      .mockResolvedValue(undefined);
+    const inspect = vi.spyOn(communityApi, "inspectProfile").mockResolvedValue({
+      exists: true,
+      existing: held,
+      profile: { name: "kind0-name", picture: "", about: "Keep me" },
+      signedAt: 1_700_000_001,
+    });
+    const connection = {
+      viewer: viewer.pubkey,
+      status: "ready",
+      session: owner.session,
+    };
+    const snapshot = {
+      viewer: viewer.pubkey,
+      selected: "https://community.test",
+      profile: { name: "Local only", picture: "" },
+    };
+    const presence = { status: "online", preference: "auto", error: null };
+    const subscribe = () => () => {};
+    const communities = {
+      subscribe,
+      snapshot: () => snapshot,
+      presence: { subscribe, snapshot: () => presence },
+      relay: { subscribe, snapshot: () => connection },
+    } as unknown as Communities;
+    const actions: readonly [] = [];
+    const accountActions = {
+      subscribe: () => () => {},
+      snapshot: () => actions,
+    } as unknown as AccountActionsService;
+    const view = render(
+      <ProfileButton
+        communities={communities}
+        accountActions={accountActions}
+        appearance={testAppearance}
+        settingsSelected={false}
+        onSettings={() => {}}
+      />,
+    );
+    const answer = async () => {
+      await act(async () => {
+        for (const request of wire.pending.splice(0))
+          request.respond(
+            request.filters[0]?.kinds?.[0] === 0
+              ? [profile(viewer, held, 1_700_000_001)]
+              : [],
+          );
+      });
+    };
+    try {
+      await act(async () => {
+        initialRoster.respond([
+          roster(relay, "a", [viewer.pubkey]),
+          metadata(relay, "a", "A"),
+        ]);
+      });
+      await waitFor(() =>
+        expect(owner.session.live.snapshot().roster.state).toBe("verified"),
+      );
+      for (let round = 0; round < 4; round += 1) await answer();
+      await waitFor(() => expect(sink).toBeDefined());
+      // Received but not yet confirmed by the sync's end: no rename.
+      const head = eventDto(
+        signed(relay, {
+          kind: 30382,
+          content: "",
+          created_at: 1_700_000_002,
+          tags: [
+            ["d", viewer.pubkey],
+            ["p", viewer.pubkey],
+            ["active", "true"],
+            ["display_name", "Verified Person"],
+            ["username", "vperson"],
+            ["issuer_label", "Example"],
+            ["verified_at", "1700000002"],
+          ],
+        }),
+      );
+      act(() => sink?.event(head));
+      await answer();
+      expect(publish).not.toHaveBeenCalled();
+      act(() => sink?.eose());
+      for (let round = 0; round < 4; round += 1) await answer();
+      await waitFor(() => expect(publish).toHaveBeenCalledTimes(renames));
+      if (renames)
+        expect(publish).toHaveBeenCalledWith(
+          "https://community.test",
+          { name: "Verified Person", picture: "", about: "Keep me" },
+          held,
+          "vperson",
+          1_700_000_001,
+        );
+      for (let round = 0; round < 2; round += 1) await answer();
+      expect(publish).toHaveBeenCalledTimes(renames);
+    } finally {
+      publish.mockRestore();
+      inspect.mockRestore();
+      view.unmount();
+      owner.dispose();
+    }
+  },
+);

@@ -579,6 +579,23 @@ it("does not retry a refused name sync for the same profile this session", async
   expect(publish).toHaveBeenCalledOnce();
 });
 
+it("renames kind:0 at most once per community this session", async () => {
+  const { publish, run } = reconcile(
+    { name: "Emma Why", tz: "" },
+    { names: verified },
+  );
+  expect(await run()).toBe(true);
+  // The relay's verified name changes again: no second rename.
+  const renamed = { ...verified, fullName: "Emma Other" };
+  const again = reconcile(
+    { name: "emma", display_name: "Emma Youndtsmith", tz: "" },
+    { names: renamed },
+  );
+  expect(await again.run()).toBe(false);
+  expect(again.publish).not.toHaveBeenCalled();
+  expect(publish).toHaveBeenCalledOnce();
+});
+
 it("tries a name sync again after it failed in transit", async () => {
   const { publish, run, content } = reconcile(
     { name: "Emma Why", tz: "" },
