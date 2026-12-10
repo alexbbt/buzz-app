@@ -574,6 +574,8 @@ export function createChannelStore(
       (head.notices ? listByteSize(head.notices) : 0),
   );
   const windows = new Map<string, WindowState>();
+  let retainedRevision = 0;
+  let retainedSeen = new Map<string, readonly RelayEvent[]>();
   const tails = new ByteLru<{
     events: readonly RelayEvent[];
     preview?: string | undefined;
@@ -5619,6 +5621,24 @@ export function createChannelStore(
       state.grantKept ??= rowIds(state);
     },
     retainedChannels: () => [...windows.keys()],
+    /** Changes whenever a window's retained events may differ from the last
+     * call: windows replace their event arrays, so array identity is enough. */
+    retainedRevision() {
+      let changed = retainedSeen.size !== windows.size;
+      if (!changed)
+        for (const [id, state] of windows)
+          if (retainedSeen.get(id) !== state.events) {
+            changed = true;
+            break;
+          }
+      if (changed) {
+        retainedRevision++;
+        retainedSeen = new Map(
+          [...windows].map(([id, state]) => [id, state.events]),
+        );
+      }
+      return retainedRevision;
+    },
     retainedEvent(id: string) {
       for (const state of windows.values()) {
         if (!authorized(state.channelId)) continue;

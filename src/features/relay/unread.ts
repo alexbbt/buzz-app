@@ -84,6 +84,25 @@ export type UnreadSnapshot = Readonly<{
 /** Whether a channel's sidebar row shows unread. Opening a channel quiets
  * its row (`row`); a muted channel still shows its mentions and messages
  * marked unread, and a muted DM still shows. */
+
+/** A Map that counts its changes, so readers can tell when it may differ. */
+class RevisedMap<K, V> extends Map<K, V> {
+  revision = 0;
+  override set(key: K, value: V) {
+    this.revision++;
+    return super.set(key, value);
+  }
+  override delete(key: K) {
+    const deleted = super.delete(key);
+    if (deleted) this.revision++;
+    return deleted;
+  }
+  override clear() {
+    if (this.size) this.revision++;
+    super.clear();
+  }
+}
+
 export function rowUnread(
   snapshot: UnreadSnapshot,
   dm: boolean,
@@ -513,7 +532,7 @@ export function createUnread({
   let error: string | undefined;
   let refresh: Promise<void> | undefined;
   const lifetime = new AbortController();
-  const events = new Map<string, RelayEvent>();
+  const events = new RevisedMap<string, RelayEvent>();
   // Per repair batch (its channel IDs): the newest created_at a complete read of
   // it returned. `events` only grows until a reset below, so a later repair needs
   // just what is newer; every path that empties or shrinks `events` clears this,
@@ -833,7 +852,7 @@ export function createUnread({
   // They are not counted evidence. Evicting one forgets the lookups it backs,
   // so a membership never outlives the means to observe its deletion. Callers
   // remember a lookup before witnessing it, so eviction always sees it.
-  const witnesses = new Map<string, RelayEvent>();
+  const witnesses = new RevisedMap<string, RelayEvent>();
   const conversationKey = (channelId: string, parentId: string) =>
     `${channelId}:${parentId}`;
   function witness(lookup: Lookup, event: RelayEvent) {
@@ -4105,6 +4124,8 @@ export function createUnread({
     // Private session evidence lookup; never seeds timeline windows or grants access.
     // Reference-only auxiliaries inherit every owning channel through the same
     // bounded, fail-closed ancestry used for retention.
+    /** Changes whenever `event` may answer differently. */
+    eventsRevision: () => events.revision + witnesses.revision,
     event(id: string) {
       if (closed) return;
       const witnessed = witnesses.get(id);

@@ -526,7 +526,7 @@ it("real session publishes attributed-owner edits and deletion through its trust
   expect(owner.session.channels.window("c").rows).toEqual([]);
 });
 
-it("resolves pending reaction operations once per outbox snapshot, however many messages ask", async () => {
+it("resolves pending reaction operations once per outbox snapshot and evidence revision, however many messages ask", () => {
   const targets = Array.from({ length: 25 }, (_, index) =>
     signed(viewer, {
       kind: 7,
@@ -541,6 +541,8 @@ it("resolves pending reaction operations once per outbox snapshot, however many 
   const loaded = new Map<string, RelayEvent>(
     targets.map((event) => [event.id, event]),
   );
+  // Stands in for the session's retained-evidence revision.
+  let evidence = 0;
   const find = vi.fn((id: string) => loaded.get(id));
   const item = (
     event: RelayEvent,
@@ -575,6 +577,15 @@ it("resolves pending reaction operations once per outbox snapshot, however many 
     find,
     () => [],
     () => {},
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    () => `${evidence}`,
   );
   const rows = Array.from({ length: 200 }, (_, index) =>
     index < targets.length
@@ -585,6 +596,9 @@ it("resolves pending reaction operations once per outbox snapshot, however many 
     rows.map((id) => messages.unconfirmedReactions(snapshot, id));
 
   const answers = ask();
+  expect(find).toHaveBeenCalledTimes(deletions.length);
+  // Unchanged snapshot and evidence: answered again without resolving.
+  ask();
   expect(find).toHaveBeenCalledTimes(deletions.length);
   expect(answers.filter((operations) => operations.length)).toHaveLength(
     targets.length,
@@ -612,11 +626,12 @@ it("resolves pending reaction operations once per outbox snapshot, however many 
   });
   snapshot = [item(late, "failed")];
   expect(ask().every((operations) => !operations.length)).toBe(true);
+  // Its reaction loads in the same task, with no outbox change.
   loaded.set("f".repeat(64), {
     ...(targets[0] as RelayEvent),
     id: "f".repeat(64),
   });
-  await Promise.resolve();
+  evidence++;
   expect(messages.unconfirmedReactions(snapshot, root.id)).toEqual([
     item(late, "failed"),
   ]);

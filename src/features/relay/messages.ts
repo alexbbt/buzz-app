@@ -88,6 +88,9 @@ export function createMessages(
     channelId: string,
     rootId: string,
   ) => ((agentPubkey: string) => boolean) | undefined,
+  /** Changes whenever `find` may answer differently. Without it, nothing
+   * resolved from `find` is reused between calls. */
+  evidenceRevision?: () => string,
 ) {
   const writer = (
     kind: number,
@@ -537,11 +540,12 @@ export function createMessages(
   };
   // Every message row asks which unconfirmed reaction operations name it.
   // Resolving a deletion's target scans loaded events, so answer all rows from
-  // one pass over the outbox. A deletion's target may load after the pass, so
-  // the answer lives only until the current task's microtasks have run.
+  // one pass over the outbox, reused while the outbox snapshot and the
+  // evidence `find` reads stay the same.
   let operationsByTarget:
     | {
         raw: readonly OutgoingEvent[];
+        evidence: string;
         byTarget: ReadonlyMap<string, readonly OutgoingEvent[]>;
       }
     | undefined;
@@ -553,7 +557,13 @@ export function createMessages(
     return original?.kind === 7 ? reactionTargetId(original) : undefined;
   };
   const unconfirmedReactions = (raw: readonly OutgoingEvent[]) => {
-    if (operationsByTarget?.raw === raw) return operationsByTarget.byTarget;
+    const evidence = evidenceRevision?.();
+    if (
+      evidence !== undefined &&
+      operationsByTarget?.raw === raw &&
+      operationsByTarget.evidence === evidence
+    )
+      return operationsByTarget.byTarget;
     const byTarget = new Map<string, OutgoingEvent[]>();
     for (const item of raw) {
       if (
@@ -568,11 +578,8 @@ export function createMessages(
       if (items) items.push(item);
       else byTarget.set(target, [item]);
     }
-    const built = { raw, byTarget };
-    operationsByTarget = built;
-    queueMicrotask(() => {
-      if (operationsByTarget === built) operationsByTarget = undefined;
-    });
+    operationsByTarget =
+      evidence === undefined ? undefined : { raw, evidence, byTarget };
     return byTarget;
   };
   return Object.freeze({

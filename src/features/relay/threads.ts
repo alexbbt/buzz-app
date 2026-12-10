@@ -1243,6 +1243,8 @@ export function createThreadView({
       }
     }
   }
+  let revisionCount = 0;
+  let revisionSeen: readonly (readonly RelayEvent[])[] = [];
   return {
     channelId,
     // Staged verified IDs allow immediate live delete-of-overlay access checks,
@@ -1252,6 +1254,19 @@ export function createThreadView({
       staged.find((event) => event.id === id) ??
       selectionStaged.find((event) => event.id === id),
     events: () => [...remote, ...staged, ...selectionStaged],
+    /** Changes whenever `event` or `events` may answer differently: the view
+     * replaces these arrays and never edits one in place. */
+    revision() {
+      if (
+        revisionSeen[0] !== remote ||
+        revisionSeen[1] !== staged ||
+        revisionSeen[2] !== selectionStaged
+      ) {
+        revisionSeen = [remote, staged, selectionStaged];
+        revisionCount++;
+      }
+      return revisionCount;
+    },
     receive,
     purge,
     /** What a later view of this thread may show at once: a settled ordinary

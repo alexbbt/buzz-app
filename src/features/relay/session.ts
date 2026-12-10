@@ -512,6 +512,26 @@ export function createRelaySession(
   let retainedChannelEvents: () => readonly RelayEvent[] = () => [];
   let retainedChannelEvent: (id: string) => RelayEvent | undefined = () =>
     undefined;
+  let retainedChannelRevision: () => number = () => 0;
+  let unreadRevision: () => number = () => 0;
+  let localWritesSeen: readonly OutgoingEvent[] | undefined;
+  let localWritesCount = 0;
+  const localWritesRevision = () => {
+    const raw = rawLocal();
+    if (raw !== localWritesSeen) {
+      localWritesSeen = raw;
+      localWritesCount++;
+    }
+    return localWritesCount;
+  };
+  /** Changes whenever retained evidence that local() and find() read may
+   * differ: session-owned evidence (localEpoch), channel windows and threads. */
+  const evidenceRevision = () =>
+    `${localEpoch}:${retainedChannelRevision()}:${unreadRevision()}:${[
+      ...threads,
+    ]
+      .map((thread) => thread.revision())
+      .join(".")}`;
   function retainedThreadEvent(id: string) {
     for (const thread of threads) {
       if (!canAccess(thread.channelId)) continue;
@@ -606,13 +626,12 @@ export function createRelaySession(
   let shownLocal = EMPTY_LOCAL_WRITES;
   // Every outbox change notifies several views, and each reads local(). The
   // answer is reused while nothing it was computed from can have changed:
-  // the outbox snapshot, retained evidence (localEpoch, with a microtask as a
-  // backstop for stores that change without a bump) and each channel's access
-  // as it was consulted. Anything doubtful recomputes.
+  // the outbox snapshot, retained evidence (evidenceRevision) and each
+  // channel's access as it was consulted. Anything doubtful recomputes.
   let localMemo:
     | {
         raw: readonly OutgoingEvent[];
-        epoch: number;
+        evidence: string;
         access: ReadonlyMap<string, boolean>;
       }
     | undefined;
@@ -623,9 +642,10 @@ export function createRelaySession(
       localMemo = undefined;
       return shownLocal;
     }
+    const evidence = evidenceRevision();
     if (
       localMemo?.raw === raw &&
-      localMemo.epoch === localEpoch &&
+      localMemo.evidence === evidence &&
       [...localMemo.access].every(([id, allowed]) => canAccess(id) === allowed)
     )
       return shownLocal;
@@ -646,12 +666,7 @@ export function createRelaySession(
       next.some((item, index) => item !== shownLocal[index])
     )
       shownLocal = freezeArray(next);
-    const epoch = localEpoch;
-    localMemo = { raw, epoch, access };
-    // Retained windows and unread evidence can change without a bump here.
-    queueMicrotask(() => {
-      if (localMemo?.epoch === epoch) localMemo = undefined;
-    });
+    localMemo = { raw, evidence, access };
     return shownLocal;
   };
   const localViews = writes
@@ -1439,6 +1454,7 @@ export function createRelaySession(
   );
   canAccess = channels.canAccess;
   retainedChannelEvent = channels.retainedEvent;
+  retainedChannelRevision = channels.retainedRevision;
   retainedChannelEvents = channels.retainedEvents;
   const repositories = repoDestinations(async (filters, signal) => {
     const bound = AbortSignal.any([signal, lifetime.signal]);
@@ -1639,6 +1655,7 @@ export function createRelaySession(
     notify,
     follows: threadFollows,
   });
+  unreadRevision = unread.eventsRevision;
   const inboxFeed = createInboxFeed({
     reactionReader: {
       read: (filters, settings) =>
@@ -3569,6 +3586,9 @@ export function createRelaySession(
           ).values(),
         ],
         invocationScope,
+        // find() also reads the local writes, which can change apart from the
+        // outbox snapshot a caller holds.
+        () => `${evidenceRevision()}:${localWritesRevision()}`,
       ),
       /** UI eligibility only; signing/publication recheck the same role proof. */
       canRetry(event: Pick<EventData, "kind" | "tags">) {
@@ -5031,6 +5051,7 @@ export function createRelaySession(
       archives.dispose();
     },
     retainedChannels: channels.retainedChannels,
+    retainedRevision: channels.retainedRevision,
     diagnostics: () => ({
       ...channels.diagnostics(),
       profiles: profiles.stats(),
