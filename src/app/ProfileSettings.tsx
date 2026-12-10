@@ -242,6 +242,17 @@ export function ProfileSettings({
     () =>
       viewer ? session?.profiles.snapshot().get(viewer)?.verified : undefined,
   );
+  // Only a community that admitted this device through its own federated
+  // authorization gets the verified name, as the background sync does;
+  // anywhere else a save keeps kind:0's names and adds no protection.
+  const readFederated = () => session?.live.snapshot()?.federated === true;
+  const federated = useSyncExternalStore(
+    useCallback(
+      (listener: () => void) => session?.live.subscribe(listener) ?? (() => {}),
+      [session],
+    ),
+    readFederated,
+  );
   const profileGeneration = useProfileGeneration(session?.profiles);
   useEffect(() => {
     void profileGeneration;
@@ -259,7 +270,9 @@ export function ProfileSettings({
   // head, lock the name over a valid signed name, which every save keeps; an
   // empty signed name stays editable so it can be repaired.
   const checkedName =
-    verified?.status === "checked" ? verifiedName?.name : undefined;
+    verified?.status === "checked" && federated
+      ? verifiedName?.name
+      : undefined;
   const lockedName =
     checkedName || persisted.name.trim() ? verifiedName : undefined;
   const savedName = checkedName ?? persisted.name;

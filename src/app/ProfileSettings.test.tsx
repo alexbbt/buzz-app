@@ -136,6 +136,8 @@ it("loads and publishes the selected community profile before updating the local
 function verifiedProfileSettings(
   signedName: string,
   status: "checked" | "cached" | null,
+  /** The community admitted this device through NIP-FI. */
+  federated = true,
 ) {
   const service = communities();
   service.snapshot().selected = "community-id";
@@ -165,6 +167,10 @@ function verifiedProfileSettings(
     generation: 1,
     session: {
       viewer,
+      live: {
+        snapshot: () => (federated ? { federated: true } : {}),
+        subscribe: () => () => {},
+      },
       profiles: {
         snapshot: () => profiles,
         subscribe: (listener: () => void) => {
@@ -265,6 +271,28 @@ it("saves the checked verified name on a time zone change alone", async () => {
       "verified",
       undefined,
       true,
+    ),
+  );
+});
+
+it("keeps kind:0's names, unprotected, where the community did not admit the device", async () => {
+  const { publish } = verifiedProfileSettings("Signed name", "checked", false);
+  const user = userEvent.setup();
+
+  await user.click(
+    await screen.findByRole("checkbox", {
+      name: "Show my local time on my profile",
+    }),
+  );
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(publish).toHaveBeenCalledWith(
+      "community-id",
+      { name: "Signed name", picture: "", about: "" },
+      { tz: "" },
+      undefined,
+      undefined,
+      false,
     ),
   );
 });
