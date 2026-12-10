@@ -190,6 +190,7 @@ function setup({ archived = [] as string[] } = {}) {
     agentLibrary: {
       snapshot: () => agents,
       subscribe: () => () => {},
+      retain: () => () => {},
       refresh: async () => {},
     },
     emoji: {
