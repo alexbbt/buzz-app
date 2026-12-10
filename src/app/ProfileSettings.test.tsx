@@ -194,7 +194,7 @@ function verifiedProfileSettings(
   };
 }
 
-it("shows the verified name read-only and keeps the signed name when saving", async () => {
+it("shows the checked verified name read-only and saves it", async () => {
   const { ensure, publish } = verifiedProfileSettings("Signed name", "checked");
   const user = userEvent.setup();
 
@@ -211,10 +211,41 @@ it("shows the verified name read-only and keeps the signed name when saving", as
   await waitFor(() =>
     expect(publish).toHaveBeenCalledWith(
       "community-id",
-      { name: "Signed name", picture: "", about: "Bio" },
+      { name: "Verified Name", picture: "", about: "Bio" },
       { tz: device },
     ),
   );
+});
+
+it("saves the checked verified name on a time zone change alone", async () => {
+  const { publish } = verifiedProfileSettings("Signed name", "checked");
+  const user = userEvent.setup();
+
+  await user.click(
+    await screen.findByRole("checkbox", {
+      name: "Show my local time on my profile",
+    }),
+  );
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(publish).toHaveBeenCalledWith(
+      "community-id",
+      { name: "Verified Name", picture: "", about: "" },
+      { tz: "" },
+    ),
+  );
+});
+
+it("has nothing to save once an edit beside a locked name is undone", async () => {
+  verifiedProfileSettings("Signed name", "checked");
+  const user = userEvent.setup();
+
+  const about = await screen.findByLabelText("Profile description (optional)");
+  await waitFor(() => expect(about).toBeEnabled());
+  await user.type(about, "B");
+  expect(screen.getByRole("button", { name: "Save" })).toBeVisible();
+  await user.clear(about);
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 });
 
 it("keeps the signed name when verification arrives after a name edit", async () => {
@@ -245,20 +276,22 @@ it("keeps the signed name when verification arrives after a name edit", async ()
   );
 });
 
-it("keeps an empty signed name editable for repair when verified", async () => {
+it("locks an empty signed name under a checked verified name and saves it", async () => {
   const { publish } = verifiedProfileSettings("", "checked");
   const user = userEvent.setup();
 
   const name = await screen.findByLabelText("Display name");
-  await waitFor(() => expect(name).toBeEnabled());
-  expect(name).not.toHaveAttribute("readonly");
-  expect(name).toHaveValue("");
-  await user.type(name, "Repaired");
+  await waitFor(() => expect(name).toHaveValue("Verified Name"));
+  expect(name).toHaveAttribute("readonly");
+  await user.type(
+    screen.getByLabelText("Profile description (optional)"),
+    "Bio",
+  );
   await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() =>
     expect(publish).toHaveBeenCalledWith(
       "community-id",
-      { name: "Repaired", picture: "", about: "" },
+      { name: "Verified Name", picture: "", about: "Bio" },
       { tz: device },
     ),
   );

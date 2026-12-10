@@ -254,11 +254,16 @@ export function ProfileSettings({
         status: verified.status,
       }
     : undefined;
-  // Lock the name only over a valid signed name, which every save keeps;
-  // an empty signed name stays editable so it can be repaired.
-  const lockedName = persisted.name.trim() ? verifiedName : undefined;
+  // A checked verified name is what every save writes. With only a cached
+  // head, lock the name over a valid signed name, which every save keeps; an
+  // empty signed name stays editable so it can be repaired.
+  const checkedName =
+    verified?.status === "checked" ? verifiedName?.name : undefined;
+  const lockedName =
+    checkedName || persisted.name.trim() ? verifiedName : undefined;
+  const savedName = checkedName ?? persisted.name;
   const edited = lockedName
-    ? { ...(draft ?? persisted), name: persisted.name }
+    ? { ...(draft ?? persisted), name: savedName }
     : (draft ?? persisted);
   const profile = previewReady ? edited : { name: "", picture: "", about: "" };
   // A profile without a `tz` key gets this device's zone by default, so the
@@ -273,7 +278,13 @@ export function ProfileSettings({
       : undefined;
   const tz = tzDraft === undefined ? persistedTz : (tzDraft ?? undefined);
   const tzChanged = tzDraft !== undefined && tz !== persistedTz;
-  const profileEdited = draft !== null && !profilesEqual(edited, persisted);
+  // A locked name is never the user's edit, so only the rest can be dirty.
+  const profileEdited =
+    draft !== null &&
+    !profilesEqual(
+      edited,
+      lockedName ? { ...persisted, name: savedName } : persisted,
+    );
   const hasChanges = profileEdited || tzChanged;
   // A dispatched save continues after Settings closes, so it is not
   // discardable. Before then (the fresh read), closing would drop the edit.
@@ -430,6 +441,9 @@ export function ProfileSettings({
                               name: latest.profile.name.trim(),
                               about: latest.profile.about?.trim() ?? "",
                             };
+                          // Never write the old name back over the checked one.
+                          if (checkedName)
+                            next = { ...next, name: checkedName };
                           setDispatched(true);
                           await communityApi.publishProfile(
                             community.id,
