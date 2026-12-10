@@ -10,7 +10,7 @@ import {
   scriptedRelay,
   totals,
 } from "./activity-relay-fixture";
-import { keypair, metadata, roster } from "./testing";
+import { keypair, message, metadata, roster } from "./testing";
 // The real host codec with an ephemeral identity, as read-state.test.ts does.
 import {
   decodeReadState,
@@ -52,9 +52,34 @@ const idle = async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
+/** Whether `event` matches `filter`: kind, `#h`/`#d` scope and `since`. */
+const matches = (filter: ReadFilter, event: RelayEvent) =>
+  !!filter.kinds?.includes(event.kind) &&
+  (["h", "d"] as const).every((name) => {
+    const wanted = filter[`#${name}`];
+    const value = event.tags.find(([tag]) => tag === name)?.[1];
+    return !wanted || (value !== undefined && wanted.includes(value));
+  }) &&
+  event.created_at >= (filter.since ?? 0);
+
+/** The relay's answer: read state from the installs, anything else from
+ * `events` as the filters scope it. */
+function answer(
+  filters: readonly ReadFilter[],
+  events: readonly RelayEvent[],
+  readState: (filters: readonly ReadFilter[]) => Promise<RelayEvent[]>,
+) {
+  if (filters.some((filter) => filter.kinds?.includes(30078)))
+    return readState(filters);
+  return events.filter((event) =>
+    filters.some((filter) => matches(filter, event)),
+  );
+}
+
 function setup(carried: boolean) {
   const viewer = keypair();
   const relayKey = keypair();
+  const peer = keypair();
   const relay = scriptedRelay();
   for (let read = 0; read < 10; read++) relay.read(page());
   const remote: RelayEvent[] = Array.from({ length: INSTALLS }, (_, at) =>
@@ -79,10 +104,19 @@ function setup(carried: boolean) {
       ? remote.filter((event) => named.includes(d(event) ?? ""))
       : remote;
   });
+  // The viewer's roster, as a complete roster read returns it: the carryover
+  // moves only once one has committed (`rosterAsOf`). An empty answer would
+  // drop the channel, leaving the evidence gate nothing to check.
+  const listed = [
+    roster(relayKey, CHANNEL, [viewer.pubkey, peer.pubkey], 10),
+    metadata(relayKey, CHANNEL, CHANNEL, 10),
+  ];
+  // What the unread repair reads in the channel: one message from another
+  // member, read by the installs' position (50). It gives NIP-RS sampled
+  // evidence there, the carryover's other gate.
+  const history = [message(peer, CHANNEL, "hello", 40)];
   const query = vi.fn(async (filters: readonly ReadFilter[]) =>
-    filters.some((filter) => filter.kinds?.includes(30078))
-      ? ownReads(filters)
-      : [],
+    answer(filters, [...listed, ...history], ownReads),
   );
   const readStateSnapshot = vi.fn(async () => ownReads());
   let live: LiveCallbacks | undefined;
@@ -120,10 +154,12 @@ function setup(carried: boolean) {
     },
   );
   owners.push(owner);
-  live?.receive([
-    roster(relayKey, CHANNEL, [viewer.pubkey], 10),
-    metadata(relayKey, CHANNEL, CHANNEL, 10),
-  ]);
+  live?.receive(listed);
+  // Connected, as the app is at start. The roster catch-up commits a complete
+  // read (the carryover's roster gate) and the unread repair samples the
+  // channel (its evidence gate), so an uncarried session moves at start.
+  live?.state({ status: "connected", routes: [] });
+  live?.established();
   /** NIP-RS work since the last call: read-state reads and decrypts. */
   let last = { reads: 0, decrypts: 0 };
   const cost = () => {
@@ -154,9 +190,12 @@ function setup(carried: boolean) {
   };
 }
 
-/** Start the way the app does (the sidebar asks for unread), then reconnect. */
+/** Start the way the app does (connect, then the sidebar asks for unread),
+ * then reconnect. */
 async function measure(carried: boolean) {
   const h = setup(carried);
+  await idle();
+  const connect = h.cost();
   await h.session.unread.ensure();
   await idle();
   const start = h.cost();
@@ -164,12 +203,15 @@ async function measure(carried: boolean) {
   h.reconnect();
   await idle();
   const reconnect = h.cost();
-  return { start, reconnect, sync };
+  return { connect, start, reconnect, sync };
 }
 
 it("after the carryover, NIP-RS decrypts no other install's read state, at start or on reconnect", async () => {
   const before = await measure(false);
   const after = await measure(true);
+  // Connecting reads no NIP-RS: the sidebar's ask does, as before.
+  expect(before.connect).toEqual({ reads: 0, decrypts: 0 });
+  expect(after.connect).toEqual({ reads: 0, decrypts: 0 });
   // Before the carryover, NIP-RS must load in full: the move reads it.
   expect(before.start.reads).toBe(1);
   expect(before.start.decrypts).toBe(INSTALLS);
