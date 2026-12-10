@@ -112,22 +112,6 @@ async function discover(f: ReturnType<typeof setup>, id: string) {
   await f.configs.exclusive(agent.pubkey, async () => {});
 }
 
-/** Relay-signed metadata for the agent's config channel `id`, created at
- * `createdAt`. */
-function configMetadata(id: string, createdAt: number) {
-  return signed(relayKey, {
-    kind: 39000,
-    content: "",
-    tags: [
-      ["d", id],
-      ["created_at", String(createdAt)],
-      ["t", "system"],
-      ["t", "agent-config"],
-      ["t", agent.pubkey],
-    ],
-  });
-}
-
 /** Lets exclusive() clear its slot, a tick after it resolves, and any
  * attach begin. */
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -571,55 +555,15 @@ describe("a newly selected channel", () => {
     });
   });
 
-  it("discovery selects again only for an older channel than a synced agent's", async () => {
-    const f = setup();
-    Object.assign(f.room, { createdAt: 100 });
-    await f.configs.attach([agent]);
-    f.configs.discovered(
-      configMetadata("1f0d1c52-3b5e-4c38-9d0b-5c1f8f1f6a7e", 200),
-    );
-    await tick();
-    expect(f.ensure).toHaveBeenCalledOnce();
-    f.configs.discovered(
-      configMetadata("0a0d1c52-3b5e-4c38-9d0b-5c1f8f1f6a7e", 50),
-    );
-    await f.configs.exclusive(agent.pubkey, async () => {});
-    expect(f.ensure).toHaveBeenCalledTimes(2);
-  });
-
-  it("a retirement lets a younger channel that discovery skipped win", async () => {
-    const f = setup();
-    Object.assign(f.room, { createdAt: 100 });
-    await f.configs.attach([agent]);
-    const younger = "1f0d1c52-3b5e-4c38-9d0b-5c1f8f1f6a7e";
-    f.configs.discovered(configMetadata(younger, 200));
-    await tick();
-    expect(f.ensure).toHaveBeenCalledOnce();
-    f.configs.retired(channel);
-    // The writer now selects the younger channel. The fixture's channel is
-    // one object, so it changes only after the retirement matched it.
-    Object.assign(f.room, { id: younger, createdAt: 200 });
-    await f.configs.exclusive(agent.pubkey, async () => {});
-    expect(f.ensure).toHaveBeenCalledTimes(2);
-    expect(f.bind.mock.lastCall?.[0]).toEqual(
-      expect.arrayContaining([expect.objectContaining({ channel: younger })]),
-    );
-    expect(f.configs.binding(agent.pubkey)?.instructions?.mode).toBe("synced");
-  });
-
-  it("a retirement selects again once per connection", async () => {
+  it("a connection selects again for a retired channel's agent", async () => {
     const f = setup();
     await f.configs.attach([agent]);
     f.configs.retired(channel);
-    await f.configs.exclusive(agent.pubkey, async () => {});
-    expect(f.ensure).toHaveBeenCalledTimes(2);
-    // The same channel is selected and retires again: no loop.
-    f.configs.retired(channel);
-    await tick();
-    expect(f.ensure).toHaveBeenCalledTimes(2);
     expect(f.configs.binding(agent.pubkey)).toBeUndefined();
+    await tick();
+    expect(f.ensure).toHaveBeenCalledOnce();
     await f.configs.reconnected();
-    expect(f.ensure).toHaveBeenCalledTimes(3);
+    expect(f.ensure).toHaveBeenCalledTimes(2);
     expect(f.configs.binding(agent.pubkey)?.instructions?.mode).toBe("synced");
   });
 
@@ -632,20 +576,15 @@ describe("a newly selected channel", () => {
           release = resolve;
         }),
     );
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const attached = f.configs.attach([agent]);
     await vi.waitFor(() => expect(f.bind).toHaveBeenCalledOnce());
-    // The retirement's own retry fails, so only the guard decides.
-    f.ensure.mockRejectedValueOnce(new Error("offline"));
     f.configs.retired(channel);
     release();
     await attached;
-    await f.configs.exclusive(agent.pubkey, async () => {});
-    warn.mockRestore();
-    expect(f.ensure).toHaveBeenCalledTimes(2);
     expect(f.configs.binding(agent.pubkey)).toBeUndefined();
     await tick();
     await f.configs.reconnected();
+    expect(f.ensure).toHaveBeenCalledTimes(2);
     expect(f.configs.binding(agent.pubkey)?.instructions?.mode).toBe("synced");
   });
 

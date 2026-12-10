@@ -94,8 +94,6 @@ export function importedTeamId(
 
 export type ConfigChannel = Readonly<{
   id: string;
-  /** The relay's creation time, for NIP-CL's oldest-channel rule. */
-  createdAt?: number | undefined;
   archived: boolean;
   members?: readonly string[] | undefined;
 }>;
@@ -283,7 +281,6 @@ export type ConfigChannels = ReturnType<typeof createConfigChannels>;
 
 const view = (channel: ChannelSummary): ConfigChannel => ({
   id: channel.id,
-  createdAt: channel.createdAt,
   archived: !!channel.archived,
   members: channel.members,
 });

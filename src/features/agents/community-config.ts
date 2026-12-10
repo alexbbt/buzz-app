@@ -21,7 +21,6 @@ import {
   type SnapshotRead,
 } from "./agent-config-artifacts";
 import type { Mode } from "./agent-start";
-import { channelIdentity, compareChannelAge } from "../relay/channel-labels";
 import {
   agentSubject,
   type ConfigChannel,
@@ -278,10 +277,6 @@ export function agentConfigs(
   const sidesOf = new Map<string, ReadonlyMap<Side, WriteSide>>();
   /** Each agent's selected channel as its last attach found it. */
   const selected = new Map<string, ConfigChannel>();
-  /** Agents a retirement selected again since this connection: once each,
-   * so a channel that stays denied cannot select, bind and retire in a
-   * loop. */
-  const reselected = new Set<string>();
   /** Each agent's attach in flight; attaches chain, so two never race. */
   const running = new Map<string, Promise<void>>();
   /** Agents whose queued attach hasn't begun. */
@@ -596,19 +591,8 @@ export function agentConfigs(
       );
       if (labels.includes("team-config")) void refreshTeams();
       if (!labels.includes("agent-config")) return;
-      const found = {
-        id: metadata.tags.find(([name]) => name === "d")?.[1] ?? "",
-        createdAt: channelIdentity(metadata).createdAt,
-      };
-      for (const pubkey of labels) {
-        if (!agents.has(pubkey) || running.has(pubkey)) continue;
-        // A younger duplicate never wins (NIP-CL), so a synced agent skips
-        // it instead of selecting again on each connection.
-        const current = selected.get(pubkey);
-        if (current && settled(pubkey) && compareChannelAge(current, found) < 0)
-          continue;
-        void start(pubkey);
-      }
+      for (const pubkey of labels)
+        if (agents.has(pubkey) && !running.has(pubkey)) void start(pubkey);
     },
     /** Each connection attaches again only the agents not yet synced: a
      * first attach or a move that failed. A synced agent costs no read here,
@@ -616,7 +600,6 @@ export function agentConfigs(
      * channel is the sync's to confirm, and a channel selected while
      * disconnected reaches `discovered` through the sync's rediscovery. */
     async reconnected() {
-      reselected.clear();
       const idle = [...agents.keys()].filter(
         (pubkey) => !running.has(pubkey) && !settled(pubkey),
       );
@@ -637,18 +620,15 @@ export function agentConfigs(
         void refreshTeams();
     },
     /** Sync retired a bound channel: a denial or the owner's removal. Its
-     * agents forget the selection, so they count as unsynced, and select
-     * again once: a younger channel discovery skipped meanwhile can win. */
+     * agents forget the selection, so they count as unsynced and the next
+     * connection selects again. Not at once: a channel that stays denied
+     * would select, bind and retire in a loop. */
     retired(channel: string) {
-      for (const [pubkey, current] of selected) {
-        if (current.id !== channel) continue;
-        selected.delete(pubkey);
-        bindings.delete(pubkey);
-        if (agents.has(pubkey) && !reselected.has(pubkey)) {
-          reselected.add(pubkey);
-          void start(pubkey);
+      for (const [pubkey, current] of selected)
+        if (current.id === channel) {
+          selected.delete(pubkey);
+          bindings.delete(pubkey);
         }
-      }
       input.changed();
     },
     /** Creates, edits or imports a team here, its home, online, then shows
