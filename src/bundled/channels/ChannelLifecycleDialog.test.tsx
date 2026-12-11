@@ -222,11 +222,11 @@ it.each([
 );
 
 it.each([
-  ["public", "You can rejoin it anytime."],
-  ["private", "You may need an invitation to rejoin a private channel."],
-  [undefined, "You may need an invitation to rejoin a private channel."],
+  ["public", ""],
+  ["private", " You may need an invitation to rejoin a private channel."],
+  [undefined, " You may need an invitation to rejoin a private channel."],
 ] as const)(
-  "leaving a %s channel explains how to rejoin",
+  "leaving a %s channel warns about rejoining only when it may need an invitation",
   (visibility, rejoin) => {
     render(
       <ToastProvider>
@@ -244,7 +244,7 @@ it.each([
     expect(
       screen.getByRole("dialog", { name: "Leave channel: Fixture" }),
     ).toHaveAccessibleDescription(
-      `Leave this channel and remove it from your sidebar. ${rejoin}`,
+      `Leave this channel and remove it from your sidebar.${rejoin}`,
     );
   },
 );

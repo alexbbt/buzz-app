@@ -125,7 +125,7 @@ export function ChannelLifecycleDialog({
     action === "archive" && autoJoin
       ? `${copy.detail} It’s a starter channel, so new members will be added to it again once it’s unarchived. To stop that, turn off Starter channel for new members in Settings first.`
       : action === "leave" && noun === "channel" && visibility === "public"
-        ? "Leave this channel and remove it from your sidebar. You can rejoin it anytime."
+        ? "Leave this channel and remove it from your sidebar."
         : copy.detail;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

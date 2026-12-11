@@ -420,17 +420,17 @@ it("keeps a paused delete's confirmation open in place of the failure toast, the
 });
 
 it.each([
-  [{}, "You can rejoin it anytime."],
+  [{}, ""],
   [
     { archived: true },
-    "You may need an invitation to rejoin a private channel.",
+    " You may need an invitation to rejoin a private channel.",
   ],
   [
     { metadataCached: true },
-    "You may need an invitation to rejoin a private channel.",
+    " You may need an invitation to rejoin a private channel.",
   ],
 ] as const)(
-  "promises a rejoin only for a live, unarchived public channel (%o)",
+  "drops the invitation warning only for a live, unarchived public channel (%o)",
   (extra, rejoin) => {
     const view = mount(fixture().relay, true);
     act(() =>
@@ -442,7 +442,7 @@ it.each([
     expect(
       screen.getByRole("dialog", { name: "Leave channel: News" }),
     ).toHaveAccessibleDescription(
-      `Leave this channel and remove it from your sidebar. ${rejoin}`,
+      `Leave this channel and remove it from your sidebar.${rejoin}`,
     );
   },
 );
